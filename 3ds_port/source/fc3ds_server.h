@@ -22,7 +22,7 @@
 // released, it runs setup (net/ruleset-or-load/map-gen) to completion
 // asynchronously, with no further gating, then parks at the first
 // interactive turn boundary.
-void fc3ds_server_start(void);
+void fc3ds_server_start(bool is_new_3ds);
 
 // ---- start choice (New Game / Load Game) ----
 //

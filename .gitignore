@@ -24,3 +24,10 @@ claude-memories/
 crash_dump.dmp
 __pycache__/
 a.out
+
+# --- Root-level investigation scratch (hardware/emulator screenshots, one-off
+# analysis scripts) - these belong in a session's local scratch space, not history.
+# Scoped to root only; 3ds_port/gfx/ art is tracked separately above.
+/*.bmp
+/*.png
+/analyze.py

@@ -244,7 +244,7 @@ int main(int argc, char* argv[])
     DiploInfo ui_diplo_info;
 
     // Initialize the Freeciv game engine
-    init_freeciv();
+    init_freeciv(isNew3DS);
 
     // Main loop
     while (aptMainLoop())
@@ -1023,7 +1023,7 @@ int main(int argc, char* argv[])
             case UI_MAP:
             default:
                 render_top_screen(have_sel ? &sel_info : NULL, sel_x, sel_y, selected_unit_id,
-                                  last_touch_px, last_touch_py, ui_goto_armed);
+                                  last_touch_px, last_touch_py, ui_goto_armed, cam_x, cam_y);
                 break;
             }
             if (show_busy_indicator) render_busy_indicator(SCREEN_WIDTH_TOP);
@@ -1078,6 +1078,8 @@ int main(int argc, char* argv[])
     // does a clean libctru shutdown (proper APT close handshake), which
     // returns to the Homebrew Launcher without a crash or hang.
     fc3ds_server_shutdown();
+
+    render_deinit();
 
     if (g_spriteSheet) {
         C2D_SpriteSheetFree(g_spriteSheet);

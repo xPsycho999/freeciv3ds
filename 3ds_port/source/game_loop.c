@@ -42,18 +42,22 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <time.h>
 uid_t getuid(void) { return 1000; }
 uid_t geteuid(void) { return 1000; }
 char *basename(char *path) {
     char *base = strrchr(path, '/');
     return base ? base + 1 : path;
 }
+clock_t clock(void) {
+    return (clock_t)(osGetTime() / 10);
+}
 
 #define SOC_ALIGN      0x1000
 #define SOC_BUFFERSIZE 0x100000
 static u32 *soc_buffer = NULL;
 
-void init_freeciv(void)
+void init_freeciv(bool is_new_3ds)
 {
     // Initialize the SOC service so the Freeciv server's socket calls
     // (server_open_socket, and the fc_select() in its main loop) work.
@@ -85,7 +89,7 @@ void init_freeciv(void)
 
     // Spawn the (cooperatively-gated) Freeciv server coroutine thread -
     // see fc3ds_server.c/.h.
-    fc3ds_server_start();
+    fc3ds_server_start(is_new_3ds);
 }
 
 void step_freeciv(u32 kDown, u32 kHeld)
@@ -113,6 +117,11 @@ void get_map_dimensions(int *w, int *h)
         *w = wld.map.xsize;
         *h = wld.map.ysize;
     }
+}
+
+bool game_map_is_empty(void)
+{
+    return map_is_empty();
 }
 
 // --- Native-coordinate tile access -----------------------------------------
@@ -890,6 +899,38 @@ void get_tile_info(int x, int y, TileInfo *out)
         struct tile *w_tile = mapstep(&(wld.map), ptile, DIR8_WEST);
         int w_owner = (w_tile && w_tile->owner) ? player_index(w_tile->owner) : -1;
         out->border_w = (w_owner != out->tile_owner);
+    }
+}
+
+void get_minimap_tile_info(int x, int y, MinimapTileInfo *out)
+{
+    out->terrain = get_tile_type(x, y);
+    out->visibility = 2; // Default to Seen if no POV player exists
+    out->unit_owner = -1;
+    out->city_owner = -1;
+
+    struct tile *ptile = port_native_tile(x, y);
+    if (!ptile) {
+        return;
+    }
+
+    struct player *pov = get_pov_player();
+    if (pov) {
+        out->visibility = tile_get_known(ptile, pov);
+    }
+
+    if (out->visibility > 0) {
+        struct city *pcity = tile_city(ptile);
+        if (pcity) {
+            out->city_owner = player_index(city_owner(pcity));
+        }
+
+        if (out->visibility == 2 && ptile->units && unit_list_size(ptile->units) > 0) {
+            struct unit *punit = unit_list_get(ptile->units, 0);
+            if (punit) {
+                out->unit_owner = player_index(unit_owner(punit));
+            }
+        }
     }
 }
 
