@@ -82,6 +82,14 @@ typedef struct {
     bool border_w;
 } TileInfo;
 
+typedef struct {
+    TerrainType terrain;
+    int visibility;
+    int unit_owner;
+    int city_owner;
+} MinimapTileInfo;
+
+
 // Cap on how many garrisoned units a CityInfo snapshot can enumerate
 // individually (handoff.md §3) - population loop clamps to this.
 #define CITY_MAX_GARRISON 16
@@ -213,7 +221,7 @@ typedef struct {
     ClauseInfo clauses[DIPLO_MAX_CLAUSES];
 } DiploInfo;
 
-void init_freeciv(void);
+void init_freeciv(bool is_new_3ds);
 void step_freeciv(u32 kDown, u32 kHeld);
 void deinit_freeciv(void);
 
@@ -244,6 +252,12 @@ int get_save_files(SaveFile *out, int max);
 
 void get_map_dimensions(int *w, int *h);
 
+// True when the Freeciv map structure has not been created yet (map_is_empty())
+// - e.g. during world generation on Turn 1 of a New Game, or before any game
+// is loaded. render.c uses this to defer texture allocation until real map
+// dimensions are available, preventing the 40x40 race-condition fallback.
+bool game_map_is_empty(void);
+
 // Whether the map wraps on each axis (WRAPX/WRAPY topology flags). The port
 // renders/selects in native coordinates; callers use these to wrap seam-crossing
 // neighbour lookups, touch mapping and the camera. False before the map exists.
@@ -258,6 +272,7 @@ TerrainType get_tile_type(int x, int y);
 
 // Fill *out with the terrain/unit/city state of tile (x, y).
 void get_tile_info(int x, int y, TileInfo *out);
+void get_minimap_tile_info(int x, int y, MinimapTileInfo *out);
 
 // Fill *out with the given city's display state, if it exists and is owned
 // by the pov player; otherwise out->valid = false and the rest is zeroed.

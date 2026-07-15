@@ -34,6 +34,11 @@ INCLUDES	:=	include
 GRAPHICS	:=	gfx
 ROMFS		:=	romfs
 GFXBUILD	:=	$(ROMFS)/gfx
+
+APP_TITLE	:=	Freeciv 3DS
+APP_DESCRIPTION	:=	Freeciv turn-based strategy game
+APP_AUTHOR	:=	xPsycho999
+ICON		:=	../freeciv/data/icons/48x48/freeciv-client.png
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------

@@ -21,8 +21,7 @@ tested on a New 3DS — see [Hardware](#hardware)).
   turns, founding cities and waging war.
 - **Two-screen UI** — the bottom screen renders the map (`citro2d`, 60 FPS): terrain with
   cardinal-matched tiling, per-type unit and city sprites, coastlines, fog-of-war, owner-tinted
-  borders, and road/rail/river/resource/hut/pollution overlays. The top screen is a HUD (turn,
-  selected tile, government, controls).
+  borders, and road/rail/river/resource/hut/pollution overlays. The top screen is a HUD featuring a **real-time Minimap**, along with turn, selected tile, government, and control info.
 - **Unit control** — D-Pad / Circle-Pad pan; touch selects a tile 1:1; touch your own unit to arm it,
   D-Pad moves it (8 directions, corner = diagonal), moving into an enemy attacks/conquers. **Multi-turn
   goto**: arm a unit, tap **GOTO**, tap a destination — the engine's own pathfinder routes it and
@@ -88,11 +87,11 @@ Prerequisites: the [devkitPro](https://devkitpro.org/) 3DS toolchain (`devkitARM
 
 This is unsigned homebrew, so it needs a console running **custom firmware** (e.g.
 [Luma3DS](https://github.com/LumaTeam/Luma3DS)); it launches from the Homebrew Launcher. There is no
-New-3DS-only dependency in the code — the only New-3DS-specific step is an optional CPU clock boost
-(`APT_CheckNew3DS` → `osSetSpeedupEnable`) that simply does nothing on older hardware.
+strict New-3DS-only dependency in the code, though it takes advantage of New 3DS features — specifically a CPU clock boost
+(`osSetSpeedupEnable`) and **Core Affinity** (pinning the Freeciv engine thread to the spare ARM11 core) — which gracefully fall back to default behavior on older hardware.
 
 - **New 3DS / New 3DS XL / New 2DS XL** — developed and tested here. The faster ARM11 (with the clock
-  boost) and the larger 256 MB RAM comfortably run the engine, AI and a full-size map.
+  boost and Core Affinity) and the larger 256 MB RAM comfortably run the engine, AI, and a full-size map without stalling the renderer.
 - **Old 3DS / 3DS XL / 2DS** — expected to work (nothing in the port is New-3DS-only), but **currently
   untested**. Without the clock boost, world generation and AI turns will be noticeably slower, and the
   smaller 128 MB RAM may require a smaller map — the L+R "dev" quick-game preset (tiny map) is a good

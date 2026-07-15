@@ -8,6 +8,7 @@ extern C2D_SpriteSheet g_spriteSheet;
 
 // Must be called once after C2D_Prepare().
 void render_init(void);
+void render_deinit(void);
 
 // sel is the info for the currently selected tile (may be NULL if none selected).
 // armed_unit_id is the unit D-Pad/B/X/Y currently act on, or -1 if none - the
@@ -18,7 +19,7 @@ void render_init(void);
 // goto_armed is true while main.c is waiting for the next map tap to supply
 // a goto destination (handoff.md §2c) - swaps the control hint accordingly.
 void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit_id,
-                       int touch_px, int touch_py, bool goto_armed);
+                       int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y);
 
 // sel_x/sel_y is the selected tile, or -1 for none.
 // touch_px/touch_py draws a crosshair at the last raw touch point (-1 = none).

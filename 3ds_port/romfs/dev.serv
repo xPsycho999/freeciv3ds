@@ -2,7 +2,11 @@ rulesetdir classic
 set topology ""        # overhead - matches the square renderer (STATUS.md O5)
 set mapsize XYSIZE
 set xsize 20
-set ysize 14           # tiny map => fast gen AND fast AI contact
+set ysize 16           # tiny map => fast gen AND fast AI contact. 16 is Freeciv's actual floor
+                        # (MAP_MIN_LINEAR_SIZE, common/map.h) - the previous "14" silently failed
+                        # validation and fell back to a much taller ~20x64 map instead (found
+                        # 2026-07-15 via a hardware freeciv_out.log pull: "Value out of range: 14
+                        # (min: 16; max: 2375)"), defeating the "tiny/fast" point of this preset.
 set landmass 85        # mostly land: one shared continent
 set startpos ALL       # every player starts on the same continent -> contact in a few tiles
 set techlevel 90       # techlevel N grants N *random* techs, one at a time, each drawn only from

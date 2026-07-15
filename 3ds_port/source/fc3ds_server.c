@@ -112,7 +112,7 @@ static void fc3ds_server_coro(void *arg)
     srv_main();
 }
 
-void fc3ds_server_start(void)
+void fc3ds_server_start(bool is_new_3ds)
 {
     LightEvent_Init(&s_ev_go, RESET_ONESHOT);
     LightEvent_Init(&s_ev_parked, RESET_STICKY);
@@ -128,7 +128,8 @@ void fc3ds_server_start(void)
 
     s32 priority = 0;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
-    s_srv_thread = threadCreate(fc3ds_server_coro, NULL, 512 * 1024, priority + 1, -1, false);
+    int dest_core = is_new_3ds ? 2 : -1;
+    s_srv_thread = threadCreate(fc3ds_server_coro, NULL, 512 * 1024, priority + 1, dest_core, false);
 
     // Registered once; the pause/resume it drives is a no-op if a suspend
     // arrives before the server thread reaches its first park (fc3ds_server_

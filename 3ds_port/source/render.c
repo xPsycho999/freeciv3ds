@@ -1,13 +1,49 @@
 #include "render.h"
 #include "game_loop.h"
+#include "fc3ds_server.h"
 #include "sprites.h"
 #include <citro2d.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
 #include <ctype.h>
 #include <string.h>
 
 C2D_SpriteSheet g_spriteSheet;
 static C2D_TextBuf g_textBuf;
+
+static C2D_TextBuf s_staticTextBuf;
+static C2D_Text s_txt_title;
+static C2D_Text s_txt_sel_tile_label;
+static C2D_Text s_txt_empty;
+static C2D_Text s_txt_tap_map_hint;
+static C2D_Text s_txt_selected_dpad_move;
+static C2D_Text s_txt_selected_actions_hint;
+static C2D_Text s_txt_goto_button_hint;
+static C2D_Text s_txt_goto_destination_hint;
+static C2D_Text s_txt_goto_cancel_hint;
+static C2D_Text s_txt_controls_hint_1;
+static C2D_Text s_txt_controls_hint_2;
+static C2D_Text s_txt_tap_row_hint;
+static C2D_Text s_txt_now_queue_hint;
+static C2D_Text s_txt_close;
+static C2D_Text s_txt_buy;
+static C2D_Text s_txt_y_unit_out;
+static C2D_Text s_txt_research_title;
+static C2D_Text s_txt_tax_science_title;
+static C2D_Text s_txt_gov_title;
+static C2D_Text s_txt_diplo_title;
+static C2D_Text s_txt_accept;
+static C2D_Text s_txt_cancel;
+static C2D_Text s_txt_choose_player_header;
+static C2D_Text s_txt_choose_research_header;
+static C2D_Text s_txt_tax_science_rates_header;
+static C2D_Text s_txt_choose_government_header;
+static C2D_Text s_txt_tech_tree_header;
+static C2D_Text s_txt_gov_revolt_hint;
+static C2D_Text s_txt_no_clauses_hint;
+static C2D_Text s_txt_y_tree_view;
+static C2D_Text s_txt_y_flat_list;
 
 typedef struct {
     const char *normalized_name;
@@ -132,6 +168,71 @@ static int get_unit_sprite(const char *rule_name)
 void render_init(void)
 {
     g_textBuf = C2D_TextBufNew(4096);
+
+    s_staticTextBuf = C2D_TextBufNew(4096);
+    C2D_TextParse(&s_txt_title, s_staticTextBuf, "Freeciv 3DS");
+    C2D_TextParse(&s_txt_sel_tile_label, s_staticTextBuf, "Selected tile");
+    C2D_TextParse(&s_txt_empty, s_staticTextBuf, "Empty");
+    C2D_TextParse(&s_txt_tap_map_hint, s_staticTextBuf, "Tap the map to select a tile.");
+    C2D_TextParse(&s_txt_selected_dpad_move, s_staticTextBuf, "Selected - D-Pad: move");
+    C2D_TextParse(&s_txt_selected_actions_hint, s_staticTextBuf, "B: Fortify/Sentry  X: Action");
+    C2D_TextParse(&s_txt_goto_button_hint, s_staticTextBuf, "Y: Disband  GOTO: multi-turn");
+    C2D_TextParse(&s_txt_goto_destination_hint, s_staticTextBuf, "Goto: tap the destination tile");
+    C2D_TextParse(&s_txt_goto_cancel_hint, s_staticTextBuf, "B, or tap the unit again: cancel");
+    C2D_TextParse(&s_txt_controls_hint_1, s_staticTextBuf, "Pan: D-Pad/Circle   SELECT: find units");
+    C2D_TextParse(&s_txt_controls_hint_2, s_staticTextBuf, "A: End Turn  L: Research  R: Rates");
+    C2D_TextParse(&s_txt_tap_row_hint, s_staticTextBuf, "Tap a row below: change build");
+    C2D_TextParse(&s_txt_now_queue_hint, s_staticTextBuf, "NOW (tap left) builds immediately; QUEUE (right) appends.");
+    C2D_TextParse(&s_txt_close, s_staticTextBuf, "Close");
+    C2D_TextParse(&s_txt_buy, s_staticTextBuf, "Buy");
+    C2D_TextParse(&s_txt_y_unit_out, s_staticTextBuf, "Y: unit out");
+    C2D_TextParse(&s_txt_research_title, s_staticTextBuf, "Research");
+    C2D_TextParse(&s_txt_tax_science_title, s_staticTextBuf, "Tax & Science");
+    C2D_TextParse(&s_txt_gov_title, s_staticTextBuf, "Government");
+    C2D_TextParse(&s_txt_diplo_title, s_staticTextBuf, "Diplomacy");
+    C2D_TextParse(&s_txt_accept, s_staticTextBuf, "Accept");
+    C2D_TextParse(&s_txt_cancel, s_staticTextBuf, "Cancel");
+    C2D_TextParse(&s_txt_choose_player_header, s_staticTextBuf, "Choose player");
+    C2D_TextParse(&s_txt_choose_research_header, s_staticTextBuf, "Choose research");
+    C2D_TextParse(&s_txt_tax_science_rates_header, s_staticTextBuf, "Tax / Science Rates");
+    C2D_TextParse(&s_txt_choose_government_header, s_staticTextBuf, "Choose government");
+    C2D_TextParse(&s_txt_tech_tree_header, s_staticTextBuf, "Tech tree (by tier)");
+    C2D_TextParse(&s_txt_gov_revolt_hint, s_staticTextBuf, "Tap a government to revolt");
+    C2D_TextParse(&s_txt_no_clauses_hint, s_staticTextBuf, "(no clauses proposed yet)");
+    C2D_TextParse(&s_txt_y_tree_view, s_staticTextBuf, "Y: Tree View");
+    C2D_TextParse(&s_txt_y_flat_list, s_staticTextBuf, "Y: Flat List");
+
+    C2D_TextOptimize(&s_txt_title);
+    C2D_TextOptimize(&s_txt_sel_tile_label);
+    C2D_TextOptimize(&s_txt_empty);
+    C2D_TextOptimize(&s_txt_tap_map_hint);
+    C2D_TextOptimize(&s_txt_selected_dpad_move);
+    C2D_TextOptimize(&s_txt_selected_actions_hint);
+    C2D_TextOptimize(&s_txt_goto_button_hint);
+    C2D_TextOptimize(&s_txt_goto_destination_hint);
+    C2D_TextOptimize(&s_txt_goto_cancel_hint);
+    C2D_TextOptimize(&s_txt_controls_hint_1);
+    C2D_TextOptimize(&s_txt_controls_hint_2);
+    C2D_TextOptimize(&s_txt_tap_row_hint);
+    C2D_TextOptimize(&s_txt_now_queue_hint);
+    C2D_TextOptimize(&s_txt_close);
+    C2D_TextOptimize(&s_txt_buy);
+    C2D_TextOptimize(&s_txt_y_unit_out);
+    C2D_TextOptimize(&s_txt_research_title);
+    C2D_TextOptimize(&s_txt_tax_science_title);
+    C2D_TextOptimize(&s_txt_gov_title);
+    C2D_TextOptimize(&s_txt_diplo_title);
+    C2D_TextOptimize(&s_txt_accept);
+    C2D_TextOptimize(&s_txt_cancel);
+    C2D_TextOptimize(&s_txt_choose_player_header);
+    C2D_TextOptimize(&s_txt_choose_research_header);
+    C2D_TextOptimize(&s_txt_tax_science_rates_header);
+    C2D_TextOptimize(&s_txt_choose_government_header);
+    C2D_TextOptimize(&s_txt_tech_tree_header);
+    C2D_TextOptimize(&s_txt_gov_revolt_hint);
+    C2D_TextOptimize(&s_txt_no_clauses_hint);
+    C2D_TextOptimize(&s_txt_y_tree_view);
+    C2D_TextOptimize(&s_txt_y_flat_list);
 }
 
 // Distinct per-player colors (index 0..). -1 -> neutral gray.
@@ -174,8 +275,182 @@ static void draw_text(float x, float y, float scale, u32 color, const char *str)
     draw_text_z(x, y, 0.0f, scale, color, str);
 }
 
+// --- Minimap Globals ---
+//
+// The minimap is drawn as per-tile C2D_DrawRectSolid rects (run-length-encoded per
+// row), NOT as a GPU texture. The texture approach was abandoned after a long
+// investigation (handoff §§4-11): on real hardware, C2D_DrawImage sampled our
+// dynamically-built RGBA8 texture rotated 90° and anisotropically scaled, in a way
+// that could not be reliably corrected (Azahar renders it differently again, so it
+// was untestable on the emulator). Rects use the exact same coordinate system as the
+// camera viewfinder — which always drew correctly — so orientation and alignment are
+// correct by construction. s_map_w*s_map_h <= 2904 for a default map, well under
+// C2D_DEFAULT_MAX_OBJECTS (4096); run-length encoding keeps the real rect count far
+// lower, so 60 FPS is safe.
+static u32 *s_minimap_colors = NULL;   // [s_map_w * s_map_h], row-major C2D_Color32
+static int s_map_w = 0, s_map_h = 0;
+static bool s_minimap_initialized = false;
+static int s_current_scan_y = 0;
+
+static inline u32 dim_color(u32 color)
+{
+    u32 r = (color & 0xFF) >> 1;
+    u32 g = ((color >> 8) & 0xFF) >> 1;
+    u32 b = ((color >> 16) & 0xFF) >> 1;
+    u32 a = (color >> 24) & 0xFF;
+    return r | (g << 8) | (b << 16) | (a << 24);
+}
+
+static u32 get_minimap_tile_color(const MinimapTileInfo *info)
+{
+    if (info->visibility == 0) {
+        return C2D_Color32(0, 0, 0, 255);
+    }
+
+    u32 color = C2D_Color32(0, 0, 0, 255);
+    switch (info->terrain) {
+    case TERRAIN_OCEAN:
+        color = C2D_Color32(0x00, 0x33, 0x66, 0xFF);
+        break;
+    case TERRAIN_GRASSLAND:
+        color = C2D_Color32(0x3B, 0x7A, 0x3B, 0xFF);
+        break;
+    case TERRAIN_PLAINS:
+        color = C2D_Color32(0x8B, 0x9B, 0x4F, 0xFF);
+        break;
+    case TERRAIN_DESERT:
+        color = C2D_Color32(0xD2, 0xB4, 0x8C, 0xFF);
+        break;
+    case TERRAIN_TUNDRA:
+        color = C2D_Color32(0x80, 0x9A, 0x90, 0xFF);
+        break;
+    case TERRAIN_SWAMP:
+        color = C2D_Color32(0x20, 0x40, 0x30, 0xFF);
+        break;
+    case TERRAIN_JUNGLE:
+        color = C2D_Color32(0x1B, 0x4D, 0x1B, 0xFF);
+        break;
+    case TERRAIN_HILLS:
+        color = C2D_Color32(0x5E, 0x6D, 0x3B, 0xFF);
+        break;
+    case TERRAIN_FOREST:
+        color = C2D_Color32(0x22, 0x55, 0x22, 0xFF);
+        break;
+    case TERRAIN_MOUNTAINS:
+        color = C2D_Color32(0x60, 0x60, 0x60, 0xFF);
+        break;
+    case TERRAIN_ARCTIC:
+        color = C2D_Color32(0xE0, 0xF0, 0xFF, 0xFF);
+        break;
+    default:
+        color = C2D_Color32(0, 0, 0, 255);
+        break;
+    }
+
+    if (info->visibility == 2) {
+        if (info->unit_owner >= 0) {
+            color = owner_color(info->unit_owner);
+        }
+        if (info->city_owner >= 0) {
+            color = owner_color(info->city_owner);
+        }
+    } else if (info->visibility == 1) {
+        if (info->city_owner >= 0) {
+            color = owner_color(info->city_owner);
+        }
+        color = dim_color(color);
+    }
+
+    return color;
+}
+
+static void init_minimap_if_needed(void)
+{
+    if (s_minimap_initialized) return;
+    int turn = get_game_turn();
+    if (turn <= 0) return;
+
+    // Defer until the Freeciv world-gen is complete – game_map_is_empty() wraps
+    // the internal map_is_empty() check (see game_loop.c / game_loop.h).
+    // Without this guard, the minimap gets sized at the fallback 40x40 before the
+    // server finishes generating the real map, causing a squashed layout on New Game.
+    if (game_map_is_empty()) return;
+
+    get_map_dimensions(&s_map_w, &s_map_h);
+    if (s_map_w <= 0 || s_map_h <= 0) return;
+
+    s_minimap_colors = (u32*)malloc(s_map_w * s_map_h * sizeof(u32));
+    if (!s_minimap_colors) return;
+
+    // Start every tile as opaque "unknown" black so the panel reads as a solid
+    // radar screen until the progressive scan fills in real terrain.
+    for (int i = 0; i < s_map_w * s_map_h; i++) {
+        s_minimap_colors[i] = C2D_Color32(0, 0, 0, 0xFF);
+    }
+
+    s_current_scan_y = 0;
+    s_minimap_initialized = true;
+}
+
+static void update_minimap_slice(int rows_per_frame)
+{
+    if (get_game_turn() <= 0) {
+        if (s_minimap_initialized) render_deinit();
+        return;
+    }
+
+    if (!s_minimap_initialized) {
+        init_minimap_if_needed();
+        if (!s_minimap_initialized) return;
+    }
+
+    if (fc3ds_server_is_busy()) return;
+
+    int start_y = s_current_scan_y;
+    int end_y = start_y + rows_per_frame;
+    if (end_y > s_map_h) {
+        end_y = s_map_h;
+    }
+
+    for (int y = start_y; y < end_y; y++) {
+        for (int x = 0; x < s_map_w; x++) {
+            MinimapTileInfo info;
+            get_minimap_tile_info(x, y, &info);
+            s_minimap_colors[y * s_map_w + x] = get_minimap_tile_color(&info);
+        }
+    }
+
+    s_current_scan_y = end_y;
+    if (s_current_scan_y >= s_map_h) {
+        s_current_scan_y = 0;
+    }
+}
+
+void render_deinit(void)
+{
+    if (s_minimap_initialized) {
+        if (s_minimap_colors) {
+            free(s_minimap_colors);
+            s_minimap_colors = NULL;
+        }
+        s_minimap_initialized = false;
+    }
+    if (s_staticTextBuf) {
+        C2D_TextBufDelete(s_staticTextBuf);
+        s_staticTextBuf = NULL;
+    }
+}
+
+static void draw_hollow_rect(float x, float y, float w, float h, float thickness, u32 color)
+{
+    C2D_DrawRectSolid(x, y, 0.5f, w, thickness, color);
+    C2D_DrawRectSolid(x, y + h - thickness, 0.5f, w, thickness, color);
+    C2D_DrawRectSolid(x, y, 0.5f, thickness, h, color);
+    C2D_DrawRectSolid(x + w - thickness, y, 0.5f, thickness, h, color);
+}
+
 void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit_id,
-                       int touch_px, int touch_py, bool goto_armed)
+                       int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y)
 {
     C2D_TextBufClear(g_textBuf);
 
@@ -186,10 +461,13 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
     char line[96];
     int turn = get_game_turn();
 
+    // Scan slice of minimap
+    update_minimap_slice(5);
+
     // --- Title bar ---
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
     C2D_DrawRectSolid(0, 30, 0.0f, 400, 2,  C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
-    draw_text(8, 5, 0.85f, white, "Freeciv 3DS");
+    C2D_DrawText(&s_txt_title, C2D_WithColor, 8, 5, 0.0f, 0.85f, 0.85f, white);
     if (turn > 0) {
         snprintf(line, sizeof(line), "Turn %d", turn);
         draw_text(310, 8, 0.6f, white, line);
@@ -204,7 +482,7 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
     draw_text(8, 40, 0.7f, white, line);
 
     // --- Selected tile panel ---
-    draw_text(8, 68, 0.6f, label, "Selected tile");
+    C2D_DrawText(&s_txt_sel_tile_label, C2D_WithColor, 8, 68, 0.0f, 0.6f, 0.6f, label);
     if (sel && sel_x >= 0) {
         snprintf(line, sizeof(line), "(%d, %d)", sel_x, sel_y);
         draw_text(150, 68, 0.6f, dim, line);
@@ -225,20 +503,24 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
             y += 26;
 
             if (armed_unit_id >= 0) {
+                // Keep each line clear of the minimap panel's left edge (x=228):
+                // the actions are split across the lines rather than one long row
+                // (the old single "B: Fortify/Sentry  X: Action  Y: Disband" ran
+                // under the map).
                 u32 selected = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
-                draw_text(8, y, 0.55f, selected, "Selected - D-Pad: move");
+                C2D_DrawText(&s_txt_selected_dpad_move, C2D_WithColor, 8, y, 0.0f, 0.55f, 0.55f, selected);
                 y += 20;
-                draw_text(8, y, 0.5f, selected, "B: Fortify/Sentry  X: Action  Y: Disband");
+                C2D_DrawText(&s_txt_selected_actions_hint, C2D_WithColor, 8, y, 0.0f, 0.5f, 0.5f, selected);
                 y += 20;
-                draw_text(8, y, 0.5f, selected, "GOTO button: set multi-turn route");
+                C2D_DrawText(&s_txt_goto_button_hint, C2D_WithColor, 8, y, 0.0f, 0.5f, 0.5f, selected);
                 y += 22;
             }
         }
         if (sel->city_owner < 0 && sel->unit_owner < 0) {
-            draw_text(8, y, 0.6f, dim, "Empty");
+            C2D_DrawText(&s_txt_empty, C2D_WithColor, 8, y, 0.0f, 0.6f, 0.6f, dim);
         }
     } else {
-        draw_text(8, 96, 0.55f, label, "Tap the map to select a tile.");
+        C2D_DrawText(&s_txt_tap_map_hint, C2D_WithColor, 8, 96, 0.0f, 0.55f, 0.55f, label);
     }
 
     // --- Controls hint ---
@@ -246,12 +528,92 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
         // Overrides the normal hint entirely while armed (handoff.md §2c) -
         // this is the only input that matters until the next map tap lands.
         u32 warn = C2D_Color32(0xFF, 0xD0, 0x40, 0xFF);
-        draw_text(8, 200, 0.55f, warn, "Goto: tap the destination tile");
-        draw_text(8, 218, 0.5f, warn, "B, or tap the unit again: cancel");
+        C2D_DrawText(&s_txt_goto_destination_hint, C2D_WithColor, 8, 200, 0.0f, 0.55f, 0.55f, warn);
+        C2D_DrawText(&s_txt_goto_cancel_hint, C2D_WithColor, 8, 218, 0.0f, 0.5f, 0.5f, warn);
     } else {
-        draw_text(8, 200, 0.5f, label, "Pan: D-Pad/Circle   SELECT: find units");
-        draw_text(8, 218, 0.5f, label, "A: End Turn  L: Research  R: Rates");
+        C2D_DrawText(&s_txt_controls_hint_1, C2D_WithColor, 8, 200, 0.0f, 0.5f, 0.5f, label);
+        C2D_DrawText(&s_txt_controls_hint_2, C2D_WithColor, 8, 218, 0.0f, 0.5f, 0.5f, label);
     }
+
+    // --- Minimap drawing ---
+    if (s_minimap_initialized) {
+        // Minimap panel box. Kept to the right of x=228 so it clears the persistent
+        // left-column text ("Selected tile (NN, NN)" value ends ~x220, the "Unit: ..."
+        // line ends ~x210) — earlier it started at x=180 and the map grey overlapped
+        // that text. Map is scaled uniformly to fit inside PANEL_W x PANEL_H and
+        // centered in the box.
+        const float PANEL_X = 228.0f, PANEL_Y = 40.0f, PANEL_W = 168.0f, PANEL_H = 180.0f;
+        float scale_x = PANEL_W / s_map_w;
+        float scale_y = PANEL_H / s_map_h;
+        float S = scale_x < scale_y ? scale_x : scale_y;
+        if (S < 1.0f) S = 1.0f;
+
+        float dest_x = PANEL_X + (PANEL_W - s_map_w * S) / 2.0f;
+        float dest_y = PANEL_Y + (PANEL_H - s_map_h * S) / 2.0f;
+
+        // Draw solid background to clearly show map edges
+        C2D_DrawRectSolid(dest_x, dest_y, 0.0f, s_map_w * S, s_map_h * S, C2D_Color32(20, 30, 40, 255));
+
+        // Draw the map as per-tile rects, run-length-encoded per row: merge a run of
+        // consecutive same-colour tiles into one wide rect (a mostly-uniform row -
+        // ocean, or unexplored - collapses to a handful of rects). Same coordinate
+        // system as the viewfinder below, so they align by construction. A tile rect
+        // is drawn 1px oversized (ceilf) to avoid seams from fractional S.
+        float tile_px = ceilf(S);
+        for (int ty = 0; ty < s_map_h; ty++) {
+            int rx = 0;
+            while (rx < s_map_w) {
+                u32 c = s_minimap_colors[ty * s_map_w + rx];
+                int run = 1;
+                while (rx + run < s_map_w &&
+                       s_minimap_colors[ty * s_map_w + rx + run] == c) {
+                    run++;
+                }
+                C2D_DrawRectSolid(dest_x + rx * S, dest_y + ty * S, 0.1f,
+                                  run * S + (tile_px - S), tile_px, c);
+                rx += run;
+            }
+        }
+
+        // Draw camera frustum
+        float viewport_w_tiles = 320.0f / 30.0f;
+        float viewport_h_tiles = 240.0f / 30.0f;
+
+        float tile_cam_x = (float)cam_x / 30.0f;
+        float tile_cam_y = (float)cam_y / 30.0f;
+
+        if (map_wraps_x()) {
+            tile_cam_x = fmodf(tile_cam_x, (float)s_map_w);
+            if (tile_cam_x < 0.0f) tile_cam_x += s_map_w;
+        } else {
+            if (tile_cam_x < 0.0f) tile_cam_x = 0.0f;
+            if (tile_cam_x + viewport_w_tiles > s_map_w) tile_cam_x = s_map_w - viewport_w_tiles;
+        }
+
+        if (map_wraps_y()) {
+            tile_cam_y = fmodf(tile_cam_y, (float)s_map_h);
+            if (tile_cam_y < 0.0f) tile_cam_y += s_map_h;
+        } else {
+            if (tile_cam_y < 0.0f) tile_cam_y = 0.0f;
+            if (tile_cam_y + viewport_h_tiles > s_map_h) tile_cam_y = s_map_h - viewport_h_tiles;
+        }
+
+        u32 frustum_color = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+
+        if (map_wraps_x() && (tile_cam_x + viewport_w_tiles > s_map_w)) {
+            float first_w_tiles = (float)s_map_w - tile_cam_x;
+            float second_w_tiles = viewport_w_tiles - first_w_tiles;
+
+            draw_hollow_rect(dest_x + tile_cam_x * S, dest_y + tile_cam_y * S,
+                             first_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
+            draw_hollow_rect(dest_x, dest_y + tile_cam_y * S,
+                             second_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
+        } else {
+            draw_hollow_rect(dest_x + tile_cam_x * S, dest_y + tile_cam_y * S,
+                             viewport_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
+        }
+    }
+
     (void)touch_px; (void)touch_py;
 }
 // Neighbour lookups for coastline / terrain-edge matching. Coordinates are
@@ -784,7 +1146,7 @@ void render_city_top(const CityInfo *info, int garrison_sel)
         draw_text(8, 168, 0.5f, label, "In city: (no units)");
     }
 
-    draw_text(8, 212, 0.5f, label, "Tap a row below: change build");
+    C2D_DrawText(&s_txt_tap_row_hint, C2D_WithColor, 8, 212, 0.0f, 0.5f, 0.5f, label);
     draw_text(8, 228, 0.5f, label,
               info->garrison_count > 0 ? "B: Close  L/R: pick  Y: take out" : "B: Close");
 }
@@ -858,10 +1220,10 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
         snprintf(line, sizeof(line), "Buy (%d g)", info->buy_cost);
         draw_text(12, PANEL_FOOTER_Y + 6, 0.55f, C2D_Color32(0x60, 0xE0, 0x60, 0xFF), line);
     } else {
-        draw_text(12, PANEL_FOOTER_Y + 6, 0.55f, dim, "Buy");
+        C2D_DrawText(&s_txt_buy, C2D_WithColor, 12, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, dim);
     }
-    draw_text(110, PANEL_FOOTER_Y + 8, 0.42f, dim, "Y: unit out");
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    C2D_DrawText(&s_txt_y_unit_out, C2D_WithColor, 110, PANEL_FOOTER_Y + 8, 0.0f, 0.42f, 0.42f, dim);
+    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
 
 void render_civ_top(const CivInfo *civ, const char *title)
@@ -875,7 +1237,11 @@ void render_civ_top(const CivInfo *civ, const char *title)
 
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
     C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
-    draw_text(8, 5, 0.85f, white, title);
+    C2D_Text *title_txt = &s_txt_research_title;
+    if (strcmp(title, "Tax & Science") == 0) title_txt = &s_txt_tax_science_title;
+    else if (strcmp(title, "Government") == 0) title_txt = &s_txt_gov_title;
+    else if (strcmp(title, "Diplomacy") == 0) title_txt = &s_txt_diplo_title;
+    C2D_DrawText(title_txt, C2D_WithColor, 8, 5, 0.0f, 0.85f, 0.85f, white);
 
     snprintf(line, sizeof(line), "Gold: %d", civ->gold);
     draw_text(8, 44, 0.65f, white, line);
@@ -911,7 +1277,7 @@ void render_research_panel(const TechOption *opts, int n, int scroll)
     u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, "Choose research");
+    C2D_DrawText(&s_txt_choose_research_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
 
     ScrollRow rows[PANEL_ROWS_VISIBLE];
     int visible = 0;
@@ -925,8 +1291,8 @@ void render_research_panel(const TechOption *opts, int n, int scroll)
     draw_scroll_list(8, rows, visible);
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "Y: Tree View");
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    C2D_DrawText(&s_txt_y_tree_view, C2D_WithColor, 12, PANEL_FOOTER_Y + 8, 0.0f, 0.42f, 0.42f, dim);
+    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
 
 // Shared row-walk for the tiered tech-tree view (handoff.md §8.4), used
@@ -959,7 +1325,7 @@ void render_tech_tree_panel(const TechNode *nodes, int n, int scroll)
     char label[8];
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, "Tech tree (by tier)");
+    C2D_DrawText(&s_txt_tech_tree_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
 
     int idx = 0, tier_row = 0, display_row = 0;
     while (idx < n && display_row < PANEL_ROWS_VISIBLE) {
@@ -1002,8 +1368,8 @@ void render_tech_tree_panel(const TechNode *nodes, int n, int scroll)
     }
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "Y: Flat List");
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    C2D_DrawText(&s_txt_y_flat_list, C2D_WithColor, 12, PANEL_FOOTER_Y + 8, 0.0f, 0.42f, 0.42f, dim);
+    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
 
 int techtree_hit_test(const TechNode *nodes, int n, int scroll, int px, int py)
@@ -1050,7 +1416,7 @@ void render_rates_panel(const CivInfo *civ)
     char line[48];
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, "Tax / Science Rates");
+    C2D_DrawText(&s_txt_tax_science_rates_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
 
     snprintf(line, sizeof(line), "Tax:      %d%%", civ->tax);
     draw_text(8, RATES_TAX_Y, 0.6f, white, line);
@@ -1068,7 +1434,7 @@ void render_rates_panel(const CivInfo *civ)
     draw_text(8, RATES_SCI_Y + 30, 0.5f, dim, line);
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
 
 void render_government_panel(const GovOption *opts, int n, int scroll, int current_gov_id)
@@ -1081,7 +1447,7 @@ void render_government_panel(const GovOption *opts, int n, int scroll, int curre
     u32 cur   = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, "Choose government");
+    C2D_DrawText(&s_txt_choose_government_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
 
     ScrollRow rows[PANEL_ROWS_VISIBLE];
     int visible = 0;
@@ -1097,8 +1463,8 @@ void render_government_panel(const GovOption *opts, int n, int scroll, int curre
     draw_scroll_list(8, rows, visible);
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "Tap an available government to revolt");
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    C2D_DrawText(&s_txt_gov_revolt_hint, C2D_WithColor, 12, PANEL_FOOTER_Y + 8, 0.0f, 0.38f, 0.38f, dim);
+    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
 
 void render_processing_overlay(int screen_w, int screen_h, ProcessingReason reason)
@@ -1253,7 +1619,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
 
     if (stage == 1) {
-        draw_text(8, 5, 0.6f, white, "Choose player");
+        C2D_DrawText(&s_txt_choose_player_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
 
         ScrollRow rows[PANEL_ROWS_VISIBLE];
         int visible = 0;
@@ -1268,7 +1634,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
         draw_scroll_list(8, rows, visible);
 
         C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-        draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+        C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
         return;
     }
 
@@ -1303,13 +1669,13 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     }
     draw_scroll_list(8, rows, visible);
     if (diplo->clause_count == 0) {
-        draw_text(8, PANEL_LIST_Y + 2, 0.45f, dim, "(no clauses proposed yet)");
+        C2D_DrawText(&s_txt_no_clauses_hint, C2D_WithColor, 8, PANEL_LIST_Y + 2, 0.0f, 0.45f, 0.45f, dim);
     }
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(8, PANEL_FOOTER_Y + 6, 0.5f, accent, "Accept");
-    draw_text(DIPLO_FOOTER_SPLIT1 + 8, PANEL_FOOTER_Y + 6, 0.5f, white, "Cancel");
-    draw_text(DIPLO_FOOTER_SPLIT2 + 8, PANEL_FOOTER_Y + 6, 0.5f, white, "Close");
+    C2D_DrawText(&s_txt_accept, C2D_WithColor, 8, PANEL_FOOTER_Y + 6, 0.0f, 0.5f, 0.5f, accent);
+    C2D_DrawText(&s_txt_cancel, C2D_WithColor, DIPLO_FOOTER_SPLIT1 + 8, PANEL_FOOTER_Y + 6, 0.0f, 0.5f, 0.5f, white);
+    C2D_DrawText(&s_txt_close, C2D_WithColor, DIPLO_FOOTER_SPLIT2 + 8, PANEL_FOOTER_Y + 6, 0.0f, 0.5f, 0.5f, white);
 }
 
 void render_start_menu(void)
