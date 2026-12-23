@@ -270,6 +270,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
     srv_init();
     init_game_seed();
+    srvarg.ruleset = "classic"; // as in fc3ds_server.c
     srvarg.script_filename = argv[1];
     srvarg.port = 5600 + getpid() % 4000;
     srv_main();

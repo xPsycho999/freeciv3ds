@@ -85,6 +85,11 @@ static void fc3ds_server_coro(void *arg)
         strncpy(srvarg.load_filename, s_pending_load_filename,
                 sizeof(srvarg.load_filename) - 1);
         srvarg.load_filename[sizeof(srvarg.load_filename) - 1] = '\0';
+    } else {
+        // The ruleset start.serv and dev.serv ask for. Without this the engine
+        // first loads its own default, civ2civ3, only to replace it, which is
+        // nearly half the wait for a new game.
+        srvarg.ruleset = "classic";
     }
 
     init_game_seed();
