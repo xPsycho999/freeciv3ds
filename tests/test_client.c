@@ -1,0 +1,277 @@
+// Plays real games through the client's game_loop.c on a PC, without a 3DS.
+// Run it with scripts/check.sh. Usage: test_client <file.serv> <turns>
+//
+// The engine calls freeciv3ds_process_pending_actions() from its main loop at
+// the point where the 3DS client's requests are applied. Here that name is
+// taken by the test, which runs its checks there and calls the client's own
+// function (renamed when game_loop.c is compiled) to apply its requests.
+#include "fc_config.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "actions.h"
+#include "city.h"
+#include "extras.h"
+#include "game.h"
+#include "map.h"
+#include "player.h"
+#include "srv_main.h"
+#include "terrain.h"
+#include "tile.h"
+#include "unit.h"
+#include "unittools.h"
+
+#include "game_loop.h"
+
+extern void client_process_pending_actions(void);
+extern struct player *get_pov_player(void);
+
+static int s_checks, s_failures, s_turns;
+
+#define CHECK(cond, ...) do { \
+    s_checks++; \
+    if (!(cond)) { \
+        s_failures++; \
+        printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+        printf(__VA_ARGS__); \
+        putchar('\n'); \
+    } \
+} while (0)
+
+void fc3ds_server_start(bool is_new_3ds) {}
+void fc3ds_server_mark_work_pending(void) {}
+
+static struct unit *find_unit(struct tile *ptile, const char *name, int not_id)
+{
+    unit_list_iterate(ptile->units, punit) {
+        if (!strcmp(unit_rule_name(punit), name) && punit->id != not_id) {
+            return punit;
+        }
+    } unit_list_iterate_end;
+    return NULL;
+}
+
+static const char *press_x(int unit_id)
+{
+    static char notice[64];
+    notice[0] = '\0';
+    freeciv_request_unit_action(unit_id, UNIT_ACTION_CONTEXT);
+    client_process_pending_actions();
+    freeciv_take_action_notice(notice, sizeof(notice));
+    return notice;
+}
+
+// Every unit in the starting stack can be selected, starting with a founder.
+static void test_selection(struct tile *home, int x, int y)
+{
+    int founder = select_founder_on_tile(x, y);
+    struct unit *punit = game_unit_by_number(founder);
+    CHECK(punit && unit_can_do_action(punit, ACTION_FOUND_CITY),
+          "a new game doesn't select a unit that can found a city");
+    CHECK(select_pov_unit_on_tile(x, y, founder, false) == founder,
+          "holding the stylus changes the selection");
+
+    int size = unit_list_size(home->units), reached = 1;
+    for (int id = select_pov_unit_on_tile(x, y, founder, true);
+         id != founder && reached <= size;
+         id = select_pov_unit_on_tile(x, y, id, true)) {
+        reached++;
+    }
+    CHECK(reached == size, "taps reach %d of %d stacked units", reached, size);
+
+    TileInfo info;
+    get_tile_info(x, y, &info);
+    tile_info_show_unit(&info, x, y, founder);
+    CHECK(info.unit_id == founder, "the selected unit isn't the one shown");
+}
+
+// X and its message agree with what the engine allows, on every land tile.
+static void test_x_on_every_tile(struct unit *worker)
+{
+    static const enum extra_cause causes[] = { EC_ROAD, EC_IRRIGATION, EC_MINE };
+    static const enum unit_activity acts[] = { ACTIVITY_GEN_ROAD, ACTIVITY_IRRIGATE,
+                                               ACTIVITY_MINE };
+    struct tile *home = unit_tile(worker);
+    int wrong = 0;
+
+    whole_map_iterate(&(wld.map), ptile) {
+        if (is_ocean_tile(ptile) || tile_city(ptile) || unit_list_size(ptile->units)) {
+            continue;
+        }
+        worker->tile = ptile;
+        bool can = false;
+        for (int i = 0; i < 3; i++) {
+            struct extra_type *target = next_extra_for_tile(ptile, causes[i],
+                                                            unit_owner(worker), worker);
+            can = can || (target
+                          && can_unit_do_activity_targeted(&(wld.map), worker, acts[i],
+                                                           activity_default_action(acts[i]),
+                                                           target));
+        }
+        bool says_building = !strncmp(press_x(worker->id), "Building", 8);
+        bool builds = worker->activity != ACTIVITY_IDLE;
+        wrong += builds != can || says_building != can;
+        set_unit_activity(worker, ACTIVITY_IDLE, ACTION_NONE);
+    } whole_map_iterate_end;
+    worker->tile = home;
+    CHECK(wrong == 0, "X disagrees with the engine on %d tiles", wrong);
+}
+
+static void test_tile_details(int x, int y)
+{
+    TileDetails details;
+    get_tile_details(x, y, &details);
+    CHECK(details.explored && details.terrain[0], "no terrain on the home tile");
+    CHECK(details.food + details.shields + details.trade > 0, "home tile yields nothing");
+
+    int w, h, leaks = 0;
+    get_map_dimensions(&w, &h);
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            TileInfo info;
+            get_tile_info(x, y, &info);
+            get_tile_details(x, y, &details);
+            leaks += details.explored != (info.visibility != 0)
+                     || (!details.explored && details.terrain[0]);
+        }
+    }
+    CHECK(leaks == 0, "%d tiles show terrain the player hasn't explored, or hide it", leaks);
+}
+
+static void test_found_city(struct player *pov, struct tile *home, int x, int y)
+{
+    int first = select_founder_on_tile(x, y);
+    press_x(first);
+    CHECK(city_list_size(pov->cities) == 1 && !game_unit_by_number(first),
+          "X on Settlers didn't found a city");
+    MessageLine msg;
+    CHECK(get_message_lines(&msg, 1) == 1 && strstr(msg.text, "You have founded"),
+          "Freeciv's message about the new city isn't in the log");
+
+    struct unit *second = find_unit(home, "Settlers", first);
+    if (second) {
+        CHECK(!strcmp(press_x(second->id), "There is already a city here"),
+              "no reason given for a second city on the same tile");
+        adjc_iterate(&(wld.map), home, ptile) {
+            if (!is_ocean_tile(ptile) && !tile_city(ptile)) {
+                second->tile = ptile;
+                const char *notice = press_x(second->id);
+                CHECK(!strcmp(notice, "Too close to another city"),
+                      "next to a city, X says \"%s\"", notice);
+                second->tile = home;
+                break;
+            }
+        } adjc_iterate_end;
+    }
+}
+
+static bool save_exists(const char *file)
+{
+    return access(file, F_OK) == 0;
+}
+
+static void save_as(const char *name)
+{
+    freeciv_request_save_game(name);
+    client_process_pending_actions();
+}
+
+static void test_save_names(void)
+{
+    static SaveFile files[8];
+    char fallback[64];
+    snprintf(fallback, sizeof(fallback), "3ds-T%d.sav.gz", game.info.turn);
+
+    save_as("???");
+    CHECK(save_exists(fallback), "an unusable name doesn't fall back to %s", fallback);
+    save_as("Mein Spiel \xC3\xBC/../2");
+    CHECK(save_exists("Mein_Spiel______2.sav.gz"), "special characters aren't replaced");
+    save_as("a-name-that-is-longer-than-the-forty-characters-allowed");
+    CHECK(save_exists("a-name-that-is-longer-than-the-forty-cha.sav.gz"), "long name not cut");
+    CHECK(get_save_files(files, 8) >= 3, "the load screen doesn't list the new saves");
+    CHECK(!strncmp(files[0].filename, "a-name-", 7) && !strncmp(files[1].filename, "Mein_", 5)
+          && !strcmp(files[2].filename, fallback),
+          "saves aren't listed newest first: %s, %s, %s",
+          files[0].filename, files[1].filename, files[2].filename);
+}
+
+static void check_messages(void)
+{
+    MessageLine lines[HUD_MESSAGE_LINES];
+    int n = get_message_lines(lines, HUD_MESSAGE_LINES);
+    printf("  top screen on turn %d:\n", game.info.turn);
+    for (int i = 0; i < n; i++) {
+        CHECK(lines[i].text[0] && strlen(lines[i].text) < MESSAGE_LINE_LEN
+              && !strstr(lines[i].text, "[l "),
+              "bad message line \"%s\"", lines[i].text);
+        printf("    [T%d] %s\n", lines[i].turn, lines[i].text);
+    }
+}
+
+static void finish(void)
+{
+    printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
+    fflush(stdout);
+    _exit(s_failures ? 1 : 0);
+}
+
+void freeciv3ds_process_pending_actions(void)
+{
+    static int last_turn = 0;
+    struct player *pov = get_pov_player();
+
+    if (server_state() != S_S_RUNNING || map_is_empty() || !pov) {
+        return;
+    }
+    if (game.info.turn == last_turn) {
+        return;
+    }
+    if (last_turn == 0) {
+        struct tile *home = unit_tile(unit_list_get(pov->units, 0));
+        int x, y;
+        index_to_native_pos(&x, &y, tile_index(home));
+
+        test_selection(home, x, y);
+        test_tile_details(x, y);
+        struct unit *worker = find_unit(home, "Workers", -1);
+        if (worker) {
+            test_x_on_every_tile(worker);
+        }
+        struct unit *explorer = find_unit(home, "Explorer", -1);
+        if (explorer) {
+            CHECK(!strcmp(press_x(explorer->id), "Explorer: nothing to do here"),
+                  "no message for a unit without an X action");
+        }
+        test_found_city(pov, home, x, y);
+        test_save_names();
+    } else {
+        check_messages();
+    }
+
+    last_turn = game.info.turn;
+    if (last_turn > s_turns) {
+        CivInfo civ;
+        get_civ_info(&civ);
+        printf("  after %d turns: gold %d (%+d), %s in %d turns\n", s_turns, civ.gold,
+               civ.gold_per_turn, civ.research_name, civ.research_turns);
+        CHECK(civ.research_name[0], "no research target after %d turns", s_turns);
+        finish();
+    }
+    force_end_of_sniff = TRUE; // what the A button does
+}
+
+int main(int argc, char **argv)
+{
+    s_turns = atoi(argv[2]);
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    srv_init();
+    init_game_seed();
+    srvarg.script_filename = argv[1];
+    srvarg.port = 5600 + getpid() % 4000;
+    srv_main();
+    return 1;
+}

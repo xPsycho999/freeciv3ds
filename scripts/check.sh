@@ -1,0 +1,47 @@
+#!/bin/bash
+# Test the client's game logic on this PC: compiles 3ds_port/source/game_loop.c
+# against a native Freeciv and plays short games through it. Takes about a
+# minute, needs no devkitPro. Exits non-zero if a check fails.
+# Needs the patched freeciv/ clone and its build-native/ (see README.md).
+set -e
+cd "$(dirname "$0")/.."
+ROOT=$PWD; FC=$ROOT/freeciv; NB=$FC/build-native
+[ -f "$NB/server/.libs/libfreeciv-srv.a" ] || { echo "No native Freeciv in $NB, see README.md" >&2; exit 1; }
+
+OUT=$ROOT/tests/build
+rm -rf "$OUT"; mkdir -p "$OUT/sdmc:/3ds/freeciv/saves"
+# The client changes into its save folder; keep "sdmc:/..." valid from there.
+# As root, Freeciv runs as the user id game_loop.c's getuid() stub returns.
+chmod 777 "$OUT/sdmc:/3ds/freeciv/saves"
+ln -s "$OUT/sdmc:" "$OUT/sdmc:/3ds/freeciv/saves/sdmc:"
+
+INC="-I$ROOT/tests -I$ROOT/3ds_port/source -I$NB -I$NB/gen_headers -I$FC/gen_headers/enums"
+for d in . utility common common/aicore common/networking common/scriptcore server server/advisors \
+         server/generator server/ruleset server/savegame server/scripting ai \
+         dependencies/lua-5.5/src dependencies/tinycthread; do
+  INC="$INC -I$FC/$d -I$NB/$d"
+done
+CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST $INC"
+$CC -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
+    -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
+$CC -c tests/test_client.c -o "$OUT/test_client.o"
+# These two replace the library's copies, which were built without the hooks.
+$CC -c "$FC/server/sernet.c" -o "$OUT/sernet.o"
+$CC -c "$FC/server/notify.c" -o "$OUT/notify.o"
+# libtool adds whatever libraries this machine's Freeciv was configured with.
+(cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -o "$OUT/test_client" "$OUT"/*.o \
+   ./libfreeciv-srv.la ../common/libfreeciv.la ../dependencies/cvercmp/libcvercmp.la -lm)
+
+export FREECIV_DATA_PATH=$FC/data HOME=$OUT
+status=0
+run() { # <name> <serv file> <turns>
+  # The 3DS build only has gzip. rulesetdir resets this, so set it afterwards.
+  sed 's/^start$/set compresstype LIBZ\nstart/' "3ds_port/romfs/$2" > "$OUT/$1.serv"
+  (cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 120 "$OUT/test_client" "$OUT/$1.serv" "$3" \
+     < /dev/null > "$OUT/$1.log" 2>&1) || { status=1; tail -5 "$OUT/$1.log"; }
+  echo "== $1: $(grep -aE '^(OK|FAILED|FAIL) ?|: .* checks' "$OUT/$1.log" | tr '\n' ' ')"
+}
+run dev-game dev.serv 25
+run new-game start.serv 12
+echo "Full output: tests/build/*.log"
+exit $status

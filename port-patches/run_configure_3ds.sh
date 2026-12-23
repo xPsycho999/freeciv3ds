@@ -25,6 +25,14 @@ export LDFLAGS="-L$DEVKITPRO/libctru/lib -L$DEVKITPRO/portlibs/3ds/lib"
 export PKG_CONFIG_PATH="$DEVKITPRO/portlibs/3ds/lib/pkgconfig"
 export PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/3ds/lib/pkgconfig"
 
+# The --without-lib* options below keep saves as .sav.gz: the client links only
+# zlib and its load screen lists nothing else, but configure would pick up
+# bzip2, xz and zstd from devkitPro's 3ds-portlibs if they are installed.
+
+# autoconf before 2.72 wrongly reports stdbool.h as missing with GCC 15 or newer.
+# Freeciv would then define bool as unsigned int, while the client uses _Bool.
+export ac_cv_header_stdbool_h=yes
+
 mkdir -p build-3ds
 cd build-3ds
 
@@ -40,5 +48,8 @@ cd build-3ds
   --enable-ack-legacy \
   --disable-ipv6 \
   --without-iconv \
+  --without-libbz2 \
+  --without-liblzma \
+  --without-libzstd \
   --enable-fcdb=no \
   --enable-fcmp=no

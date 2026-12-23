@@ -21,8 +21,8 @@ tested on a New 3DS — see [Hardware](#hardware)).
   turns, founding cities and waging war.
 - **Two-screen UI** — the bottom screen renders the map (`citro2d`, 60 FPS): terrain with
   cardinal-matched tiling, per-type unit and city sprites, coastlines, fog-of-war, owner-tinted
-  borders, and road/rail/river/resource/hut/pollution overlays. The top screen is a HUD (minimap,
-  turn, selected tile, government, controls).
+  borders, and road/rail/river/resource/hut/pollution overlays. The top screen is a HUD: gold,
+  research, the selected tile's terrain and yields, minimap, and Freeciv's messages.
 - **Unit control** — D-Pad / Circle-Pad pan; touch selects a tile 1:1; touch your own unit to arm it,
   D-Pad moves it (8 directions, corner = diagonal), moving into an enemy attacks/conquers. **Multi-turn
   goto**: arm a unit, tap **GOTO**, tap a destination — the engine's own pathfinder routes it and
@@ -30,7 +30,8 @@ tested on a New 3DS — see [Hardware](#hardware)).
 - **City & civilization management** — tap a city for its production / buy / worklist / garrison
   screen; a touch action bar opens Research (with a tech-tree view), tax rates, Government (with
   revolutions), and Diplomacy (propose / accept / cancel treaties with the AI).
-- **Save / Load** on demand to the SD card, plus autosaves, with a newest-first load picker.
+- **Save / Load** on demand to the SD card under a name you choose, plus autosaves, with a
+  newest-first load picker.
 - **HOME suspend/resume safe** — the app parks the engine before the OS freezes it.
 - **Dev quick-game preset** — hold **L+R** while tapping New Game for a tiny, fast-starting test world
   (small map, one AI nearby, tech pre-granted).
@@ -55,43 +56,28 @@ single console:
 |---|---|
 | `3ds_port/` | The custom 3DS client — source (`source/`), Makefile, sprite art (`gfx/`), and server config (`romfs/*.serv`). **This is the port.** |
 | `port-patches/` | What's applied to upstream Freeciv: `freeciv-core.patch` (build / headless glue), the ARM configure script, and the CMake toolchain file. |
-| `scripts/`, `3ds_port/crop.sh` | Asset pipeline that slices the sprite art out of Freeciv's GPL `trident` tileset. |
+| `scripts/`, `3ds_port/crop.sh` | Asset pipeline that slices the sprite art out of Freeciv's GPL `trident` tileset. Also `setup.sh` (build everything) and `check.sh` (tests in `tests/`). |
 
 The upstream `freeciv/` source clone and all build artifacts are not tracked (see `.gitignore`).
 
 ## Building
 
-Prerequisites: the [devkitPro](https://devkitpro.org/) 3DS toolchain (`devkitARM`, `libctru`,
-`citro2d`) installed at `/opt/devkitpro`, plus ImageMagick and Python with Pillow (art
-pipeline) and, optionally, `azahar` to run it.
+On Debian or Ubuntu (x86-64), one command builds everything from a fresh checkout, including the
+[devkitPro](https://devkitpro.org/) toolchain if it isn't installed:
 
-1. **Freeciv core** — the patch is made against upstream commit `691fe4d` (2026-07-02) and doesn't
-   apply to newer checkouts as is. The ARM build needs a `tolua` that runs on your computer, so
-   build Freeciv natively first:
-   ```sh
-   git clone https://github.com/freeciv/freeciv && cd freeciv
-   git checkout 691fe4d
-   git apply ../port-patches/freeciv-core.patch
-   ./autogen.sh --no-configure-run
-   mkdir build-native && cd build-native
-   ../configure --enable-client=no --enable-server --disable-shared --enable-static \
-     --disable-nls --disable-icu --enable-ack-legacy --disable-ipv6 --enable-fcdb=no \
-     --enable-fcmp=no --enable-ruledit=no --enable-ruleup=no && make
-   cd .. && ../port-patches/run_configure_3ds.sh
-   make -C build-3ds
-   ```
-   This produces the static libraries the client links against. To use a `tolua` from somewhere
-   else, set `TOLUA=/path/to/tolua` when running the script.
-2. **Client**
-   ```sh
-   export DEVKITPRO=/opt/devkitpro DEVKITARM=/opt/devkitpro/devkitARM
-   export PATH=$PATH:/opt/devkitpro/tools/bin:/opt/devkitpro/devkitARM/bin
-   cd 3ds_port && make
-   ```
-   Output: `3ds_port/3ds_port.3dsx`.
-3. **ROMFS data** — populate `3ds_port/romfs/data/` with the Freeciv **server** ruleset data (from
-   Freeciv's `data/` dir). Only server rulesets are needed, not client tilesets.
-   Do this before building the client, since `make` packs ROMFS into the `.3dsx`.
+```sh
+scripts/setup.sh     # builds 3ds_port/3ds_port.3dsx; about ten minutes the first time
+scripts/check.sh     # plays short games through the client's code on your PC, no 3DS needed
+```
+
+After changing the client, `scripts/setup.sh` again only rebuilds what changed. Elsewhere, install
+devkitPro's `3ds-dev` and `3ds-portlibs` and follow the steps in `scripts/setup.sh`. Changing the
+sprite art also needs ImageMagick and Python with Pillow.
+
+- **Freeciv core:** `port-patches/freeciv-core.patch` is made against upstream commit `691fe4d`
+  (2026-07-02) and doesn't apply to newer checkouts as is.
+- **Two builds of Freeciv:** the native one in `freeciv/build-native/` provides `tolua`, which the
+  ARM build in `freeciv/build-3ds/` has to run, and the libraries `scripts/check.sh` tests against.
 
 ## Running
 

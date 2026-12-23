@@ -14,6 +14,7 @@ freeciv/
 3ds_port/romfs/gfx/
 # Generated/derived ROMFS data (assembled from Freeciv data dir at build time)
 3ds_port/romfs/data/
+tests/build/
 
 # --- Unrelated: other 3DS homebrew project notes ---
 claude-memories/
