@@ -36,7 +36,8 @@ typedef enum {
     UNIT_ACTION_FORTIFY_SENTRY,
     // Whatever the selected unit can usefully do in place: Found City for a
     // Settler, else Build Road/Irrigate/Mine (first available) for a Worker.
-    // No-op if the unit supports none of these.
+    // Leaves a message for freeciv_take_action_notice() unless it founded a
+    // city, which is visible by itself.
     UNIT_ACTION_CONTEXT,
     // Immediately destroys the unit (no shield recovery - a direct wipe,
     // not the ruleset action-enabler-gated Disband Unit).
@@ -54,6 +55,7 @@ typedef struct {
     int  city_id;      // server-side id of the city, or -1 (pass to get_city_info())
     int  city_size;
     char unit_name[48];
+    char unit_activity[32]; // set by tile_info_show_unit() only; empty if idle
     char city_name[48];
 
     // Extras/Overlays
@@ -367,6 +369,25 @@ bool find_pov_unit_tile(int *x, int *y);
 // Find the current tile of the unit with the given server-side id. Returns
 // false (leaving *x/*y untouched) if the unit no longer exists.
 bool find_unit_tile_by_id(int unit_id, int *x, int *y);
+
+// Pick which of the pov player's units on tile (x, y) to select, or -1 if
+// none are there. current_id is kept if it is on the tile, unless advance is
+// set, which moves on to the next one (wrapping) so repeated taps can reach
+// every unit in a stack.
+int select_pov_unit_on_tile(int x, int y, int current_id, bool advance);
+
+// The pov player's unit on tile (x, y) that can found a city, else the same
+// as select_pov_unit_on_tile(). For the start of a game, where the whole
+// starting stack shares one tile with an Explorer on top.
+int select_founder_on_tile(int x, int y);
+
+// Make info describe the given unit instead of the top one of the stack, if
+// that unit is on the tile info was read from. (x, y) is that tile.
+void tile_info_show_unit(TileInfo *info, int x, int y, int unit_id);
+
+// Copy out and clear the message left by the last UNIT_ACTION_CONTEXT.
+// Returns false if there is none. Call only while !fc3ds_server_is_busy().
+bool freeciv_take_action_notice(char *buf, size_t bufsz);
 
 // Read the given unit's pending goto destination, if any.
 // Returns false (leaving *x/*y untouched) if the unit doesn't exist or has

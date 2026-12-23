@@ -319,10 +319,10 @@ typedef struct {
 static PendingCmd s_cmd_ring[CMD_RING_SIZE];
 // head: next slot the producer (main thread) will write.
 // tail: next slot the consumer (server thread) will read.
-// KNOWN GAP: main.c's button/D-Pad handlers call enqueue_cmd() without
-// checking fc3ds_server_is_busy(), and on New 3DS the server thread runs on
-// core 2, so the producer and consumer can overlap across cores. Plain
-// volatile gives no ordering there; the ring needs a __sync_synchronize() pair.
+// main.c's button/D-Pad handlers call enqueue_cmd() without checking
+// fc3ds_server_is_busy(), and on New 3DS the server thread runs on core 2, so
+// the producer and consumer can overlap across cores. volatile gives no
+// ordering there, hence the __sync_synchronize() around each slot access.
 static volatile int s_cmd_head = 0;
 static volatile int s_cmd_tail = 0;
 
@@ -335,7 +335,9 @@ static void enqueue_cmd(PendingCmdKind kind, int a, int b, int c, int d)
         // CMD_RING_SIZE=8, this is not expected to trigger in practice.
         return;
     }
+    __sync_synchronize(); // the slot was read before s_cmd_tail freed it
     s_cmd_ring[head] = (PendingCmd){ .kind = kind, .a = a, .b = b, .c = c, .d = d };
+    __sync_synchronize(); // slot contents before s_cmd_head
     s_cmd_head = next; // publish
     fc3ds_server_mark_work_pending();
 }
@@ -530,15 +532,26 @@ static void do_fortify_sentry(struct unit *punit)
     }
 }
 
+// Result of the last context action. Written here on the server thread, read
+// by freeciv_take_action_notice() only while the server is parked.
+static char s_action_notice[40];
+
 // UNIT_ACTION_CONTEXT: Found City for a Settler, else Build Road/Irrigate/
-// Mine (first available extra) for a Worker. No-op if neither applies.
+// Mine (first available extra) for a Worker.
 static void do_context_action(struct player *pov, struct unit *punit)
 {
     struct tile *ptile = unit_tile(punit);
 
     if (unit_can_do_action(punit, ACTION_FOUND_CITY)) {
+        int unit_id = punit->id;
         unit_do_action(pov, punit->id, tile_index(ptile), 0,
                        city_name_suggestion(pov, ptile), ACTION_FOUND_CITY);
+        // Freeciv explains a refusal (too close to a city, no moves left...)
+        // in a chat message this port doesn't show. Founding uses up the unit.
+        if (game_unit_by_number(unit_id)) {
+            fc_strlcpy(s_action_notice, "Can't found a city here",
+                       sizeof(s_action_notice));
+        }
         return;
     }
 
@@ -549,9 +562,26 @@ static void do_context_action(struct player *pov, struct unit *punit)
         if (target) {
             unit_activity_handling_targeted(punit, activities[i], &target,
                                             activity_default_action(activities[i]));
-            return;
+            // next_extra_for_tile() also offers extras this unit can't build.
+            if (punit->activity == activities[i]) {
+                fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                            "Building: %s", extra_rule_name(target));
+                return;
+            }
         }
     }
+    fc_snprintf(s_action_notice, sizeof(s_action_notice), "%s: nothing to do here",
+                unit_rule_name(punit));
+}
+
+bool freeciv_take_action_notice(char *buf, size_t bufsz)
+{
+    if (s_action_notice[0] == '\0') {
+        return false;
+    }
+    fc_strlcpy(buf, s_action_notice, bufsz);
+    s_action_notice[0] = '\0';
+    return true;
 }
 
 void freeciv3ds_process_pending_actions(void)
@@ -565,7 +595,9 @@ void freeciv3ds_process_pending_actions(void)
     }
 
     while (s_cmd_tail != s_cmd_head) {
+        __sync_synchronize(); // s_cmd_head before slot contents
         PendingCmd cmd = s_cmd_ring[s_cmd_tail];
+        __sync_synchronize(); // slot read before s_cmd_tail frees it
         s_cmd_tail = (s_cmd_tail + 1) % CMD_RING_SIZE;
 
         switch (cmd.kind) {
@@ -897,6 +929,70 @@ void get_tile_info(int x, int y, TileInfo *out)
         struct tile *w_tile = mapstep(&(wld.map), ptile, DIR8_WEST);
         int w_owner = (w_tile && w_tile->owner) ? player_index(w_tile->owner) : -1;
         out->border_w = (w_owner != out->tile_owner);
+    }
+}
+
+int select_pov_unit_on_tile(int x, int y, int current_id, bool advance)
+{
+    struct tile *ptile = port_native_tile(x, y);
+    struct player *pov = get_pov_player();
+    if (!ptile || !pov) {
+        return -1;
+    }
+    int first = -1;
+    bool found_current = false;
+    unit_list_iterate(ptile->units, punit) {
+        if (unit_owner(punit) != pov) {
+            continue;
+        }
+        if (found_current) {
+            return punit->id; // the one after current_id
+        }
+        if (first < 0) {
+            first = punit->id;
+        }
+        if (punit->id == current_id) {
+            if (!advance) {
+                return current_id;
+            }
+            found_current = true;
+        }
+    } unit_list_iterate_end;
+    return first;
+}
+
+int select_founder_on_tile(int x, int y)
+{
+    struct tile *ptile = port_native_tile(x, y);
+    struct player *pov = get_pov_player();
+    if (!ptile || !pov) {
+        return -1;
+    }
+    unit_list_iterate(ptile->units, punit) {
+        if (unit_owner(punit) == pov && unit_can_do_action(punit, ACTION_FOUND_CITY)) {
+            return punit->id;
+        }
+    } unit_list_iterate_end;
+    return select_pov_unit_on_tile(x, y, -1, false);
+}
+
+void tile_info_show_unit(TileInfo *info, int x, int y, int unit_id)
+{
+    struct unit *punit = unit_id >= 0 ? game_unit_by_number(unit_id) : NULL;
+    struct tile *ptile = port_native_tile(x, y);
+    if (!punit || !ptile || unit_tile(punit) != ptile) {
+        return;
+    }
+    info->unit_owner = player_index(unit_owner(punit));
+    info->unit_id = punit->id;
+    fc_strlcpy(info->unit_name, unit_rule_name(punit), sizeof(info->unit_name));
+    if (punit->activity == ACTIVITY_IDLE) {
+        info->unit_activity[0] = '\0';
+    } else {
+        fc_strlcpy(info->unit_activity,
+                   punit->activity_target ? extra_rule_name(punit->activity_target)
+                                          : unit_activity_name(punit->activity),
+                   sizeof(info->unit_activity));
     }
 }
 

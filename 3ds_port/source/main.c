@@ -73,9 +73,9 @@ typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMA
 // own screens and only transition to APP_GAME once a choice is made.
 typedef enum { APP_START_MENU, APP_LOAD_PICKER, APP_GAME } AppState;
 
-// Frames the "Saved" toast stays visible after a SAVE action-bar tap:
+// Frames a toast ("Saved", or the result of the X button) stays visible:
 // ~1.5s at the 3DS's fixed 60fps.
-#define SAVE_TOAST_FRAMES 90
+#define TOAST_FRAMES 90
 
 #define MAX_BUILD_OPTIONS 200 // classic ruleset: <90 improvements + ~50 units
 #define MAX_TECH_OPTIONS  100 // classic ruleset: <90 techs total
@@ -173,7 +173,8 @@ int main(int argc, char* argv[])
     static SaveFile save_files[MAX_SAVE_FILES];
     int save_file_count = 0;
     int load_scroll = 0;
-    int save_toast_frames = 0; // >0 while the "Saved" banner should show
+    int toast_frames = 0; // >0 while toast_text should show
+    char toast_text[40] = "";
     bool save_in_flight = false; // true from the SAV tap until the queued save's busy step ends
 
     int cam_x = 0;
@@ -518,7 +519,10 @@ int main(int argc, char* argv[])
         bool busy = fc3ds_server_is_busy();
         if (!busy) save_in_flight = false; // the queued save's busy step has ended
 
-        if (save_toast_frames > 0) save_toast_frames--;
+        if (toast_frames > 0) toast_frames--;
+        if (!busy && freeciv_take_action_notice(toast_text, sizeof(toast_text))) {
+            toast_frames = TOAST_FRAMES;
+        }
 
         // Touch: pick a map tile. Overhead square grid => exact mapping.
         // Update while the stylus is held so dragging re-selects and the
@@ -558,7 +562,8 @@ int main(int argc, char* argv[])
                         ui_dipl_stage = 1;
                     } else if (touch.py >= ACTIONBAR_SAVE_Y && touch.py < ACTIONBAR_SAVE_Y + ACTIONBAR_BTN_H) {
                         freeciv_request_save_game();
-                        save_toast_frames = SAVE_TOAST_FRAMES;
+                        snprintf(toast_text, sizeof(toast_text), "Saved");
+                        toast_frames = TOAST_FRAMES;
                         save_in_flight = true;
                     } else if (touch.py >= ACTIONBAR_GOTO_Y && touch.py < ACTIONBAR_GOTO_Y + ACTIONBAR_BTN_H) {
                         // Only meaningful with a unit armed - a no-op tap
@@ -586,9 +591,9 @@ int main(int argc, char* argv[])
                     if (map_wraps_x()) tx = ((tx % mw) + mw) % mw;
                     if (map_wraps_y()) ty = ((ty % mh) + mh) % mh;
                     if (tx >= 0 && ty >= 0 && tx < mw && ty < mh) {
-                        TileInfo touched;
-                        get_tile_info(tx, ty, &touched);
-                        if (touched.unit_id == selected_unit_id) {
+                        int ux, uy;
+                        if (find_unit_tile_by_id(selected_unit_id, &ux, &uy)
+                            && ux == tx && uy == ty) {
                             ui_goto_armed = false; // re-tapped the armed unit: cancel
                         } else {
                             freeciv_request_unit_goto(selected_unit_id, tx, ty);
@@ -625,8 +630,12 @@ int main(int argc, char* argv[])
                     // enemy, a bare pov unit) falls through to the existing
                     // unit-arm/disarm rule - a single interaction mode, no
                     // separate cancel control needed.
+                    // Tapping a stack again selects the next unit in it. Only on
+                    // the initial press, so holding the stylus doesn't cycle.
                     TileInfo touched;
                     get_tile_info(tx, ty, &touched);
+                    int pov_unit = select_pov_unit_on_tile(tx, ty, selected_unit_id,
+                                                           (kDown & KEY_TOUCH) != 0);
                     if (touched.city_owner >= 0 && is_pov_unit_owner(touched.city_owner)) {
                         ui_mode = UI_CITY;
                         ui_city_id = touched.city_id;
@@ -635,8 +644,8 @@ int main(int argc, char* argv[])
                         ui_worklist_queue_mode = false;
                         selected_unit_id = -1;
                         ui_goto_armed = false;
-                    } else if (touched.unit_id >= 0 && is_pov_unit_owner(touched.unit_owner)) {
-                        selected_unit_id = touched.unit_id;
+                    } else if (pov_unit >= 0) {
+                        selected_unit_id = pov_unit;
                     } else {
                         selected_unit_id = -1;
                         ui_goto_armed = false;
@@ -844,11 +853,7 @@ int main(int argc, char* argv[])
                     // selected_unit_id must always track sel_x/sel_y's unit, or
                     // the "D-Pad: move" hint (keyed off the selected tile) would
                     // desync from whether D-Pad actually moves anything.
-                    TileInfo centered;
-                    get_tile_info(cx, cy, &centered);
-                    if (centered.unit_id >= 0 && is_pov_unit_owner(centered.unit_owner)) {
-                        selected_unit_id = centered.unit_id;
-                    }
+                    selected_unit_id = select_founder_on_tile(cx, cy);
                 }
             }
 
@@ -872,6 +877,7 @@ int main(int argc, char* argv[])
             // Snapshot the selected tile's state for the HUD.
             if (sel_x >= 0) {
                 get_tile_info(sel_x, sel_y, &sel_info);
+                tile_info_show_unit(&sel_info, sel_x, sel_y, selected_unit_id);
                 have_sel = true;
             } else {
                 have_sel = false;
@@ -1053,10 +1059,10 @@ int main(int argc, char* argv[])
                 break;
             case UI_MAP:
             default:
-                render_bottom_screen(cam_x, cam_y, sel_x, sel_y,
+                render_bottom_screen(cam_x, cam_y, sel_x, sel_y, selected_unit_id,
                                      last_touch_px, last_touch_py, ui_goto_x, ui_goto_y);
                 render_action_bar();
-                if (save_toast_frames > 0) render_toast("Saved");
+                if (toast_frames > 0) render_toast(toast_text);
                 break;
             }
             if (show_busy_indicator) render_busy_indicator(SCREEN_WIDTH_BOT);

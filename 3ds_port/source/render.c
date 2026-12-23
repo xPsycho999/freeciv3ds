@@ -18,6 +18,7 @@ static C2D_Text s_txt_sel_tile_label;
 static C2D_Text s_txt_empty;
 static C2D_Text s_txt_tap_map_hint;
 static C2D_Text s_txt_selected_dpad_move;
+static C2D_Text s_txt_selected_tap_next;
 static C2D_Text s_txt_selected_actions_hint;
 static C2D_Text s_txt_goto_button_hint;
 static C2D_Text s_txt_goto_destination_hint;
@@ -175,6 +176,7 @@ void render_init(void)
     C2D_TextParse(&s_txt_empty, s_staticTextBuf, "Empty");
     C2D_TextParse(&s_txt_tap_map_hint, s_staticTextBuf, "Tap the map to select a tile.");
     C2D_TextParse(&s_txt_selected_dpad_move, s_staticTextBuf, "Selected - D-Pad: move");
+    C2D_TextParse(&s_txt_selected_tap_next, s_staticTextBuf, "Tap again: next unit");
     C2D_TextParse(&s_txt_selected_actions_hint, s_staticTextBuf, "B: Fortify/Sentry  X: Action");
     C2D_TextParse(&s_txt_goto_button_hint, s_staticTextBuf, "Y: Disband  GOTO: multi-turn");
     C2D_TextParse(&s_txt_goto_destination_hint, s_staticTextBuf, "Goto: tap the destination tile");
@@ -207,6 +209,7 @@ void render_init(void)
     C2D_TextOptimize(&s_txt_empty);
     C2D_TextOptimize(&s_txt_tap_map_hint);
     C2D_TextOptimize(&s_txt_selected_dpad_move);
+    C2D_TextOptimize(&s_txt_selected_tap_next);
     C2D_TextOptimize(&s_txt_selected_actions_hint);
     C2D_TextOptimize(&s_txt_goto_button_hint);
     C2D_TextOptimize(&s_txt_goto_destination_hint);
@@ -508,7 +511,13 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
                 // (the old single "B: Fortify/Sentry  X: Action  Y: Disband" ran
                 // under the map).
                 u32 selected = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
-                C2D_DrawText(&s_txt_selected_dpad_move, C2D_WithColor, 8, y, 0.0f, 0.55f, 0.55f, selected);
+                if (sel->unit_activity[0]) {
+                    snprintf(line, sizeof(line), "Now: %s", sel->unit_activity);
+                    draw_text(8, y, 0.55f, selected, line);
+                } else {
+                    C2D_DrawText(sel->num_units > 1 ? &s_txt_selected_tap_next : &s_txt_selected_dpad_move,
+                                 C2D_WithColor, 8, y, 0.0f, 0.55f, 0.55f, selected);
+                }
                 y += 20;
                 C2D_DrawText(&s_txt_selected_actions_hint, C2D_WithColor, 8, y, 0.0f, 0.5f, 0.5f, selected);
                 y += 20;
@@ -844,7 +853,7 @@ static void draw_goto_marker(int draw_x, int draw_y)
     C2D_DrawRectSolid(cx - 2, cy - 5, z, 4, 10, c);
 }
 
-void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y,
+void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_id,
                           int touch_px, int touch_py, int goto_x, int goto_y)
 {
     if (!g_spriteSheet) return;
@@ -916,6 +925,9 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y,
 
             TileInfo info;
             get_tile_info(x, y, &info);
+            if (x == sel_x && y == sel_y) {
+                tile_info_show_unit(&info, x, y, armed_unit_id);
+            }
 
             if (info.visibility == 0) {
                 // Unexplored (unknown) tile, stays black
@@ -1554,7 +1566,11 @@ void render_toast(const char *text)
     // themselves) loses the PICA200 depth test and renders invisibly behind
     // the map. 0.9f clears that whole stack with margin.
     const float TOAST_Z = 0.9f;
-    int w = 140;
+    float text_w = 0.0f;
+    C2D_Text txt;
+    C2D_TextParse(&txt, g_textBuf, text);
+    C2D_TextGetDimensions(&txt, 0.5f, 0.5f, &text_w, NULL);
+    float w = text_w + 16.0f < 140.0f ? 140.0f : text_w + 16.0f;
     C2D_DrawRectSolid(8, 8, TOAST_Z, w, 22, C2D_Color32(0x20, 0x60, 0x30, 0xE0));
     draw_text_z(16, 13, TOAST_Z, 0.5f, C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF), text);
 }

@@ -26,7 +26,9 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
 // goto_x/goto_y (or -1) is the armed unit's pending goto destination
 // (get_unit_goto_tile()) - drawn as a target marker on top
 // of the live map.
-void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y,
+// armed_unit_id (or -1) is drawn on the selected tile in place of the top
+// unit of its stack.
+void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_id,
                           int touch_px, int touch_py, int goto_x, int goto_y);
 
 // Which headline render_processing_overlay() shows - the server-thread step
