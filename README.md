@@ -22,7 +22,8 @@ tested on a New 3DS — see [Hardware](#hardware)).
 - **Two-screen UI** — the bottom screen renders the map (`citro2d`, 60 FPS): terrain with
   cardinal-matched tiling, per-type unit and city sprites, coastlines, fog-of-war, owner-tinted
   borders, and road/rail/river/resource/hut/pollution overlays. The top screen is a HUD: gold,
-  research, the selected tile's terrain and yields, minimap, and Freeciv's messages.
+  research, the selected tile's terrain and yields, minimap, and Freeciv's
+  newest messages, with a scrollable history.
 - **Unit control** — D-Pad / Circle-Pad pan; touch selects a tile 1:1; touch your own unit to arm it,
   D-Pad moves it (8 directions, corner = diagonal), moving into an enemy attacks/conquers. **Multi-turn
   goto**: arm a unit, tap **GOTO**, tap a destination — the engine's own pathfinder routes it and
@@ -117,7 +118,7 @@ thread to a spare core; on older hardware both are skipped.
 | B / X / Y | Fortify-Sentry / context action (found city, build road…) / disband |
 | L / R | Research / tax-rate panels |
 | SELECT | Re-center on your units |
-| Action bar (touch) | Research, Rates, Government, Diplomacy, Save, Goto |
+| Action bar (touch) | Research, Rates, Government, Diplomacy, Messages, Save, Goto |
 | START | Quit to the Homebrew Launcher |
 
 ## License

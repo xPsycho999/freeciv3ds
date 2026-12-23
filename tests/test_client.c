@@ -212,6 +212,22 @@ static void check_messages(void)
     }
 }
 
+static void test_message_history(void)
+{
+    static MessageLine all[MESSAGE_LOG_LINES];
+    MessageLine newest[HUD_MESSAGE_LINES];
+    int n = get_message_lines(all, MESSAGE_LOG_LINES);
+    int k = get_message_lines(newest, HUD_MESSAGE_LINES);
+    CHECK(n >= k, "history has %d lines, the top screen %d", n, k);
+    for (int i = 1; i < n; i++) {
+        CHECK(all[i].turn >= all[i - 1].turn, "history out of order at line %d", i);
+    }
+    for (int i = 0; i < k; i++) {
+        CHECK(!strcmp(all[n - k + i].text, newest[i].text), "history doesn't end with the newest");
+    }
+    printf("  message history: %d lines\n", n);
+}
+
 static void finish(void)
 {
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
@@ -258,6 +274,7 @@ void freeciv3ds_process_pending_actions(void)
         get_civ_info(&civ);
         printf("  after %d turns: gold %d (%+d), %s in %d turns\n", s_turns, civ.gold,
                civ.gold_per_turn, civ.research_name, civ.research_turns);
+        test_message_history();
         CHECK(civ.research_name[0], "no research target after %d turns", s_turns);
         finish();
     }

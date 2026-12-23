@@ -171,6 +171,7 @@ typedef struct {
 
 // Everything the top screen shows besides the selected tile's TileInfo.
 #define HUD_MESSAGE_LINES 3
+#define MESSAGE_LOG_LINES 200 // how far back the message history goes
 typedef struct {
     CivInfo civ;
     TileDetails tile;

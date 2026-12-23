@@ -55,22 +55,23 @@ void render_busy_indicator(int screen_w);
 // panels that have no dedicated shoulder-button shortcut left.
 // L/R keep opening Research/Rates directly; this is the discoverable,
 // touch-only path to the same panels plus future ones.
-// GAP shrunk from the original 8px (RES..SAVE) to fit a 6th button (GOTO)
-// in the same 320x240 bottom screen - 6 * (32 + 8) would overflow the
-// screen height starting from Y=40. 12px start + 5px gaps keeps the last
-// button's bottom edge (229) comfortably inside 240.
+typedef enum {
+    ACTIONBAR_RES,
+    ACTIONBAR_TAX,
+    ACTIONBAR_GOV,
+    ACTIONBAR_DIP,
+    ACTIONBAR_MSG,
+    ACTIONBAR_SAV,
+    ACTIONBAR_GOTO, // only does something while a unit is armed
+    ACTIONBAR_COUNT
+} ActionBarButton;
+
+// Seven buttons fill the 240px height: 7 * 29 + 6 * 4 = 227, from y=6 to 233.
 #define ACTIONBAR_BTN_W    32
-#define ACTIONBAR_BTN_H    32
+#define ACTIONBAR_BTN_H    29
+#define ACTIONBAR_GAP      4
 #define ACTIONBAR_X        (320 - ACTIONBAR_BTN_W)
-#define ACTIONBAR_GAP      5
-#define ACTIONBAR_RES_Y    12
-#define ACTIONBAR_RATES_Y  (ACTIONBAR_RES_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
-#define ACTIONBAR_GOV_Y    (ACTIONBAR_RATES_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
-#define ACTIONBAR_DIPL_Y   (ACTIONBAR_GOV_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
-#define ACTIONBAR_SAVE_Y   (ACTIONBAR_DIPL_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
-// Only tappable while a unit is armed (main.c checks selected_unit_id >= 0
-// before entering goto-target sub-mode).
-#define ACTIONBAR_GOTO_Y   (ACTIONBAR_SAVE_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
+#define ACTIONBAR_Y(i)     (6 + (i) * (ACTIONBAR_BTN_H + ACTIONBAR_GAP))
 
 // Draws the action-bar buttons described above. Bottom screen, UI_MAP only.
 void render_action_bar(void);
@@ -182,6 +183,18 @@ void render_rates_panel(const CivInfo *civ);
 // the ruleset, current one marked, unavailable ones
 // greyed/non-tappable, + Close.
 void render_government_panel(const GovOption *opts, int n, int scroll, int current_gov_id);
+
+// Message history. The lines go on the top screen, which is wide enough for
+// them; the bottom screen has the paging buttons. lines[] is oldest first and
+// scroll is the index of the first one shown.
+#define MESSAGES_ROWS_VISIBLE 14
+#define MESSAGES_BTN_X        55
+#define MESSAGES_BTN_W        210
+#define MESSAGES_BTN_H        40
+#define MESSAGES_OLDER_Y      70
+#define MESSAGES_NEWER_Y      130
+void render_messages_top(const MessageLine *lines, int n, int scroll);
+void render_messages_panel(int n, int scroll);
 
 // Diplomacy - one UI_DIPLOMACY mode, two internal stages
 // main.c tracks as a plain int (not a new UiMode): 1 = player picker

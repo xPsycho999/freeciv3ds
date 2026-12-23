@@ -65,7 +65,8 @@ void __wrap_abort(void) {
 // UI mode: drives both input routing and which render path runs each frame.
 // UI_MAP is the existing map/unit-control screen (untouched behavior);
 // UI_CITY/UI_RESEARCH/UI_RATES and the rest are modal panels.
-typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY } UiMode;
+typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
+               UI_MESSAGES } UiMode;
 
 // App-level state, one level above UiMode. The
 // server coroutine is created in init_freeciv() but blocks before touching
@@ -266,6 +267,8 @@ int main(int argc, char* argv[])
     static PlayerOption ui_other_players[MAX_DIPL_PLAYERS];
     int ui_other_player_count = 0;
     DiploInfo ui_diplo_info;
+    static MessageLine ui_messages[MESSAGE_LOG_LINES];
+    int ui_message_count = 0;
 
     // Initialize the Freeciv game engine
     init_freeciv(isNew3DS);
@@ -449,6 +452,14 @@ int main(int argc, char* argv[])
                 ui_tech_tree_view = !ui_tech_tree_view;
                 ui_scroll = 0;
             }
+        } else if (ui_mode == UI_MESSAGES) {
+            // The refresh below keeps ui_scroll in range.
+            u32 kRepeat = hidKeysDownRepeat();
+            if (kRepeat & KEY_DUP)   ui_scroll--;
+            if (kRepeat & KEY_DDOWN) ui_scroll++;
+            if (kDown & KEY_L) ui_scroll -= MESSAGES_ROWS_VISIBLE;
+            if (kDown & KEY_R) ui_scroll += MESSAGES_ROWS_VISIBLE;
+            if (kDown & KEY_B) ui_mode = UI_MAP;
         } else if (ui_mode == UI_RATES) {
             if (kDown & KEY_B) ui_mode = UI_MAP;
         } else if (selected_unit_id >= 0 && ui_goto_armed) {
@@ -585,21 +596,36 @@ int main(int argc, char* argv[])
             bool in_actionbar = touch.px >= ACTIONBAR_X && touch.px < ACTIONBAR_X + ACTIONBAR_BTN_W;
             if (in_actionbar) {
                 if (kDown & KEY_TOUCH) {
-                    if (touch.py >= ACTIONBAR_RES_Y && touch.py < ACTIONBAR_RES_Y + ACTIONBAR_BTN_H) {
+                    int button = -1;
+                    for (int i = 0; i < ACTIONBAR_COUNT; i++) {
+                        if (touch.py >= ACTIONBAR_Y(i) && touch.py < ACTIONBAR_Y(i) + ACTIONBAR_BTN_H) {
+                            button = i;
+                        }
+                    }
+                    switch (button) {
+                    case ACTIONBAR_RES:
                         ui_mode = UI_RESEARCH;
                         ui_scroll = 0;
                         ui_tech_tree_view = false;
-                    } else if (touch.py >= ACTIONBAR_RATES_Y && touch.py < ACTIONBAR_RATES_Y + ACTIONBAR_BTN_H) {
+                        break;
+                    case ACTIONBAR_TAX:
                         ui_mode = UI_RATES;
                         ui_scroll = 0;
-                    } else if (touch.py >= ACTIONBAR_GOV_Y && touch.py < ACTIONBAR_GOV_Y + ACTIONBAR_BTN_H) {
+                        break;
+                    case ACTIONBAR_GOV:
                         ui_mode = UI_GOVERNMENT;
                         ui_scroll = 0;
-                    } else if (touch.py >= ACTIONBAR_DIPL_Y && touch.py < ACTIONBAR_DIPL_Y + ACTIONBAR_BTN_H) {
+                        break;
+                    case ACTIONBAR_DIP:
                         ui_mode = UI_DIPLOMACY;
                         ui_scroll = 0;
                         ui_dipl_stage = 1;
-                    } else if (touch.py >= ACTIONBAR_SAVE_Y && touch.py < ACTIONBAR_SAVE_Y + ACTIONBAR_BTN_H) {
+                        break;
+                    case ACTIONBAR_MSG:
+                        ui_mode = UI_MESSAGES;
+                        ui_scroll = MESSAGE_LOG_LINES; // clamped to the newest page below
+                        break;
+                    case ACTIONBAR_SAV: {
                         char save_name[SAVE_NAME_BUF];
                         if (ask_save_name(save_name, sizeof(save_name))) {
                             freeciv_request_save_game(save_name);
@@ -607,13 +633,15 @@ int main(int argc, char* argv[])
                             toast_frames = TOAST_FRAMES;
                             save_in_flight = true;
                         }
-                    } else if (touch.py >= ACTIONBAR_GOTO_Y && touch.py < ACTIONBAR_GOTO_Y + ACTIONBAR_BTN_H) {
-                        // Only meaningful with a unit armed - a no-op tap
-                        // otherwise, same as the SAV/etc buttons never
-                        // checking preconditions either.
+                        break;
+                    }
+                    case ACTIONBAR_GOTO:
                         if (selected_unit_id >= 0) {
                             ui_goto_armed = true;
                         }
+                        break;
+                    default:
+                        break;
                     }
                 }
             } else if (ui_goto_armed) {
@@ -768,6 +796,16 @@ int main(int argc, char* argv[])
                     }
                 } else if (py >= PANEL_FOOTER_Y) {
                     ui_mode = UI_MAP;
+                }
+            } else if (ui_mode == UI_MESSAGES) {
+                if (py >= PANEL_FOOTER_Y) {
+                    ui_mode = UI_MAP;
+                } else if (px >= MESSAGES_BTN_X && px < MESSAGES_BTN_X + MESSAGES_BTN_W) {
+                    if (py >= MESSAGES_OLDER_Y && py < MESSAGES_OLDER_Y + MESSAGES_BTN_H) {
+                        ui_scroll -= MESSAGES_ROWS_VISIBLE;
+                    } else if (py >= MESSAGES_NEWER_Y && py < MESSAGES_NEWER_Y + MESSAGES_BTN_H) {
+                        ui_scroll += MESSAGES_ROWS_VISIBLE;
+                    }
                 }
             } else if (ui_mode == UI_DIPLOMACY) {
                 if (ui_dipl_stage == 1) {
@@ -981,6 +1019,12 @@ int main(int argc, char* argv[])
                     if (ui_scroll < 0) ui_scroll = 0;
                     if (ui_scroll > max_scroll) ui_scroll = max_scroll;
                 }
+            } else if (ui_mode == UI_MESSAGES) {
+                ui_message_count = get_message_lines(ui_messages, MESSAGE_LOG_LINES);
+                int max_scroll = ui_message_count > MESSAGES_ROWS_VISIBLE
+                                 ? ui_message_count - MESSAGES_ROWS_VISIBLE : 0;
+                if (ui_scroll < 0) ui_scroll = 0;
+                if (ui_scroll > max_scroll) ui_scroll = max_scroll;
             } else if (ui_mode == UI_RATES) {
                 get_civ_info(&ui_civ_info);
             } else if (ui_mode == UI_GOVERNMENT) {
@@ -1068,6 +1112,9 @@ int main(int argc, char* argv[])
             case UI_GOVERNMENT:
                 render_civ_top(&ui_civ_info, "Government");
                 break;
+            case UI_MESSAGES:
+                render_messages_top(ui_messages, ui_message_count, ui_scroll);
+                break;
             case UI_DIPLOMACY:
                 render_diplomacy_top(ui_dipl_stage, ui_dipl_counterpart_name, &ui_diplo_info);
                 break;
@@ -1099,6 +1146,9 @@ int main(int argc, char* argv[])
                 break;
             case UI_GOVERNMENT:
                 render_government_panel(ui_gov_opts, ui_gov_count, ui_scroll, ui_civ_info.government_id);
+                break;
+            case UI_MESSAGES:
+                render_messages_panel(ui_message_count, ui_scroll);
                 break;
             case UI_DIPLOMACY:
                 render_diplomacy_panel(ui_dipl_stage, ui_dipl_counterpart_name,

@@ -992,7 +992,6 @@ void get_tile_details(int x, int y, TileDetails *out)
 // --- Message log ------------------------------------------------------------
 // Written on the server thread by the hook below, read by get_message_lines()
 // only while the server is parked.
-#define MESSAGE_LOG_LINES 32
 static MessageLine s_messages[MESSAGE_LOG_LINES];
 static int s_message_total = 0; // lines ever added; the newest is at (total - 1)
 

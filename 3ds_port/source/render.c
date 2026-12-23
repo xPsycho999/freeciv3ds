@@ -1535,6 +1535,58 @@ void render_busy_indicator(int screen_w)
     draw_text(screen_w - 26, 5, 0.45f, C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF), "...");
 }
 
+void render_messages_top(const MessageLine *lines, int n, int scroll)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 label = C2D_Color32(0x8C, 0xA0, 0xB4, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+    draw_text(8, 4, 0.7f, white, "Messages");
+
+    if (n == 0) {
+        draw_text(8, 40, 0.5f, label, "No messages yet.");
+        return;
+    }
+    for (int i = 0; i < MESSAGES_ROWS_VISIBLE && scroll + i < n; i++) {
+        const MessageLine *msg = &lines[scroll + i];
+        float y = 36 + 14 * i;
+        if (i == 0 || msg->turn != lines[scroll + i - 1].turn) {
+            char turn[12];
+            snprintf(turn, sizeof(turn), "T%d", msg->turn);
+            draw_text_fit(8, y, 0.43f, 32.0f, label, turn);
+        }
+        draw_text_fit(44, y, 0.43f, 350.0f, white, msg->text);
+    }
+}
+
+void render_messages_panel(int n, int scroll)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
+    u32 grey   = C2D_Color32(0x60, 0x60, 0x60, 0xFF);
+    u32 bg     = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+    u32 bg_off = C2D_Color32(0x28, 0x28, 0x28, 0xFF);
+    bool older = scroll > 0;
+    bool newer = scroll + MESSAGES_ROWS_VISIBLE < n;
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, bg);
+    draw_text(8, 5, 0.6f, white, "Messages");
+
+    C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_OLDER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, older ? bg : bg_off);
+    draw_text(MESSAGES_BTN_X + 16, MESSAGES_OLDER_Y + 11, 0.6f, older ? white : grey, "Older");
+    C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_NEWER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, newer ? bg : bg_off);
+    draw_text(MESSAGES_BTN_X + 16, MESSAGES_NEWER_Y + 11, 0.6f, newer ? white : grey, "Newer");
+
+    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    draw_text(8, PANEL_FOOTER_Y + 8, 0.42f, dim, "D-Pad: scroll  L/R: page");
+    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+}
+
 void render_action_bar(void)
 {
     u32 bg     = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
@@ -1557,29 +1609,15 @@ void render_action_bar(void)
     // reason - the old panel-rect/label bug is exactly what happens if the
     // rects move to a higher z than their own text.
     const float Z = 0.9f;
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_RES_Y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_RES_Y, Z, ACTIONBAR_BTN_W, 2, border);
-    draw_text_z(ACTIONBAR_X + 4, ACTIONBAR_RES_Y + 10, Z, 0.45f, white, "RES");
-
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_RATES_Y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_RATES_Y, Z, ACTIONBAR_BTN_W, 2, border);
-    draw_text_z(ACTIONBAR_X + 4, ACTIONBAR_RATES_Y + 10, Z, 0.45f, white, "TAX");
-
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_GOV_Y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_GOV_Y, Z, ACTIONBAR_BTN_W, 2, border);
-    draw_text_z(ACTIONBAR_X + 4, ACTIONBAR_GOV_Y + 10, Z, 0.45f, white, "GOV");
-
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_DIPL_Y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_DIPL_Y, Z, ACTIONBAR_BTN_W, 2, border);
-    draw_text_z(ACTIONBAR_X + 4, ACTIONBAR_DIPL_Y + 10, Z, 0.45f, white, "DIP");
-
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_SAVE_Y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_SAVE_Y, Z, ACTIONBAR_BTN_W, 2, border);
-    draw_text_z(ACTIONBAR_X + 4, ACTIONBAR_SAVE_Y + 10, Z, 0.45f, white, "SAV");
-
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_GOTO_Y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
-    C2D_DrawRectSolid(ACTIONBAR_X, ACTIONBAR_GOTO_Y, Z, ACTIONBAR_BTN_W, 2, border);
-    draw_text_z(ACTIONBAR_X + 1, ACTIONBAR_GOTO_Y + 10, Z, 0.45f, white, "GOTO");
+    static const char *const LABELS[ACTIONBAR_COUNT] = {
+        "RES", "TAX", "GOV", "DIP", "MSG", "SAV", "GOTO"
+    };
+    for (int i = 0; i < ACTIONBAR_COUNT; i++) {
+        float y = ACTIONBAR_Y(i);
+        C2D_DrawRectSolid(ACTIONBAR_X, y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
+        C2D_DrawRectSolid(ACTIONBAR_X, y, Z, ACTIONBAR_BTN_W, 2, border);
+        draw_text_z(ACTIONBAR_X + (i == ACTIONBAR_GOTO ? 1 : 4), y + 9, Z, 0.45f, white, LABELS[i]);
+    }
 }
 
 void render_toast(const char *text)
