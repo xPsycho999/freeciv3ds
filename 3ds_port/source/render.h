@@ -17,7 +17,7 @@ void render_deinit(void);
 // to be listed first at the tile (may differ, e.g. after the armed unit is
 // consumed by an action but another of the player's units remains there).
 // touch_px/touch_py is the last raw touch position (-1 if none) for debugging.
-// goto_armed is true while main.c is waiting for the next map tap to supply
+// goto_armed is true while ui_map.c is waiting for the next map tap to supply
 // a goto destination - swaps the control hint accordingly.
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
                        int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y);
@@ -77,14 +77,14 @@ typedef enum {
 void render_action_bar(void);
 
 // Transient status banner (e.g. "Saved") drawn over the bottom-screen
-// map/action-bar. Purely cosmetic - main.c owns the
+// map/action-bar. Purely cosmetic - ui_map.c owns the
 // on/off countdown and only calls this while it wants the banner visible.
 void render_toast(const char *text);
 
 // ---- City / research / rates modal panels (bottom-screen 320x240 logical
-// space; touch space == render space, see main.c's UiMode routing) ----
+// space; touch space == render space, see UiMode in ui.h) ----
 //
-// Shared bottom-panel layout constants - main.c hit-tests touches against
+// Shared bottom-panel layout constants - ui_panels.c hit-tests touches against
 // these same rects, so draw and hit-test never drift apart.
 #define PANEL_HEADER_H     30
 #define PANEL_LIST_Y       90
@@ -140,7 +140,7 @@ void render_city_top(const CityInfo *info, int garrison_sel);
 // build list (rows [scroll, scroll+PANEL_ROWS_VISIBLE) of opts[0..n)) beside
 // a worklist column (worklist[0..worklist_n), unscrolled, capped to
 // PANEL_ROWS_VISIBLE) + Buy/Close footer. queue_mode
-// mirrors main.c's tap semantics (build now vs append to worklist) so the
+// mirrors ui_panels.c's tap semantics (build now vs append to worklist) so the
 // hint text stays in sync with what tapping a build row actually does.
 void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int scroll,
                        const WorklistEntry *worklist, int worklist_n, bool queue_mode);
@@ -157,9 +157,9 @@ void render_research_panel(const TechOption *opts, int n, int scroll);
 // Tiered tech-tree view - one row per tier (a consecutive
 // run in nodes[], see TechNode's ordering contract), each tech in that row a
 // small tappable box: bright = PREREQS_KNOWN (tappable), dim = KNOWN, grey =
-// UNKNOWN (both non-tappable). No connecting lines in v1. scroll counts
+// UNKNOWN (both non-tappable). No connecting lines. scroll counts
 // tier-rows, not techs - a different unit from the flat list's scroll, so
-// main.c resets it to 0 when toggling views.
+// ui_panels.c resets it to 0 when toggling views.
 #define TECHTREE_TIER_LABEL_W      28
 #define TECHTREE_BOX_W             58
 #define TECHTREE_BOX_GAP           2
@@ -197,7 +197,7 @@ void render_messages_top(const MessageLine *lines, int n, int scroll);
 void render_messages_panel(int n, int scroll);
 
 // Diplomacy - one UI_DIPLOMACY mode, two internal stages
-// main.c tracks as a plain int (not a new UiMode): 1 = player picker
+// ui_panels.c tracks as a plain int (not a new UiMode): 1 = player picker
 // (scrollable PlayerOption list), 2 = clause editor (fixed add-clause
 // button row + clause list + Accept/Cancel/Close footer). Both stages
 // render from one function since they share a mode; only stage 2 uses
@@ -238,10 +238,8 @@ void render_start_menu(void);
 // Top screen of the start menu and load picker: says why there is no sound, if so.
 void render_start_top(AudioStatus audio);
 
-// Load-file picker: reuses PANEL_LIST_Y/PANEL_ROW_H/PANEL_ROWS_VISIBLE/
-// PANEL_FOOTER_Y above, so main.c's existing hit_test_scroll_list() applies
-// unchanged - same "draw and hit-test share one set of constants" rule as
-// every other scrollable list panel.
+// Load-file picker: uses the PANEL_* list layout above, so hit_test_scroll_list()
+// applies to it too.
 #define MAX_SAVE_FILES 32
 void render_load_picker(const SaveFile *files, int n, int scroll);
 

@@ -1,0 +1,327 @@
+#include "ui.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "fc3ds_server.h"
+#include "game_loop.h"
+#include "render.h"
+
+#define TILE_PX      30
+#define TOAST_FRAMES 90 // 1.5s
+
+#define SAVE_NAME_BUF (SAVE_NAME_MAX * 3 + 1) // UTF-8 from the keyboard
+
+static int  s_toast_frames = 0; // > 0 while s_toast_text shows
+static char s_toast_text[40] = "";
+static int  s_touch_px = -1, s_touch_py = -1; // last stylus position
+// True for the rest of a tap that set or cancelled a goto. The stylus is
+// usually still down on the next frame, which would otherwise count as a tap
+// on the destination and deselect the unit.
+static bool s_touch_used = false;
+
+// Saved by map_refresh() for drawing.
+static TileInfo s_sel_info;
+static bool     s_have_sel = false;
+static HudInfo  s_hud;
+static int      s_goto_x = -1, s_goto_y = -1; // unit_id's destination, -1 if none
+
+static void center_camera(int x, int y)
+{
+    ui.cam_x = x * TILE_PX + TILE_PX / 2 - 160;
+    ui.cam_y = y * TILE_PX + TILE_PX / 2 - 120;
+}
+
+// Prefilled with the automatic "3ds-T<turn>" name. Returns false if the player
+// cancelled. Blocks, so call it between frames; the suspend hook in
+// fc3ds_server.c covers the applet too.
+static bool ask_save_name(char *out, size_t outsz)
+{
+    static SwkbdState kb;
+    char initial[32];
+    snprintf(initial, sizeof(initial), "3ds-T%d", get_game_turn());
+    swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, SAVE_NAME_MAX);
+    swkbdSetValidation(&kb, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
+    swkbdSetInitialText(&kb, initial);
+    swkbdSetHintText(&kb, "Save name");
+    swkbdSetButton(&kb, SWKBD_BUTTON_RIGHT, "Save", true);
+    return swkbdInputText(&kb, out, outsz) == SWKBD_BUTTON_RIGHT;
+}
+
+void map_shortcuts(u32 kDown)
+{
+    // Not from a panel: the turn would run behind it.
+    if (ui.mode == UI_MAP && (kDown & KEY_A)) {
+        fc3ds_server_request_end_turn();
+    }
+
+    // SELECT: back to your own units. Runs before this frame's busy check in
+    // main.c, so it needs its own.
+    if (ui.mode == UI_MAP && (kDown & KEY_SELECT) && !fc3ds_server_is_busy()) {
+        int x, y;
+        if (find_pov_unit_tile(&x, &y)) {
+            center_camera(x, y);
+            ui.sel_x = x;
+            ui.sel_y = y;
+        }
+    }
+
+    if (ui.mode == UI_MAP && (kDown & KEY_L)) open_panel(UI_RESEARCH);
+    if (ui.mode == UI_MAP && (kDown & KEY_R)) open_panel(UI_RATES);
+}
+
+// One press moves the unit one tile, so holding the button doesn't use up its
+// moves. A diagonal is a press on a corner of the D-Pad, but fingers rarely
+// close both switches in the same frame. So the first direction waits up to
+// DIAG_WINDOW_FRAMES for a second one before it counts as a straight move.
+#define DIAG_WINDOW_FRAMES 8
+static void move_unit(u32 kDown)
+{
+    static int vert_pending = 0, horiz_pending = 0;
+    static bool vert_is_up = false, horiz_is_right = false;
+
+    bool up = kDown & KEY_DUP, down = kDown & KEY_DDOWN;
+    bool left = kDown & KEY_DLEFT, right = kDown & KEY_DRIGHT;
+
+    if (up || down) {
+        if (horiz_pending > 0) {
+            freeciv_request_unit_move(ui.unit_id,
+                up ? (horiz_is_right ? MOVE_DIR_NORTHEAST : MOVE_DIR_NORTHWEST)
+                   : (horiz_is_right ? MOVE_DIR_SOUTHEAST : MOVE_DIR_SOUTHWEST));
+            horiz_pending = 0;
+        } else {
+            vert_pending = DIAG_WINDOW_FRAMES;
+            vert_is_up = up;
+        }
+    }
+    if (left || right) {
+        if (vert_pending > 0) {
+            freeciv_request_unit_move(ui.unit_id,
+                right ? (vert_is_up ? MOVE_DIR_NORTHEAST : MOVE_DIR_SOUTHEAST)
+                      : (vert_is_up ? MOVE_DIR_NORTHWEST : MOVE_DIR_SOUTHWEST));
+            vert_pending = 0;
+        } else {
+            horiz_pending = DIAG_WINDOW_FRAMES;
+            horiz_is_right = right;
+        }
+    }
+    if (vert_pending > 0 && --vert_pending == 0) {
+        freeciv_request_unit_move(ui.unit_id, vert_is_up ? MOVE_DIR_NORTH : MOVE_DIR_SOUTH);
+    }
+    if (horiz_pending > 0 && --horiz_pending == 0) {
+        freeciv_request_unit_move(ui.unit_id, horiz_is_right ? MOVE_DIR_EAST : MOVE_DIR_WEST);
+    }
+}
+
+void map_keys(u32 kDown, u32 kHeld)
+{
+    if (ui.unit_id >= 0 && ui.goto_armed) {
+        if (kDown & KEY_B) ui.goto_armed = false;
+    } else if (ui.unit_id >= 0) {
+        move_unit(kDown);
+        // The server ignores whatever the unit can't do.
+        if (kDown & KEY_B) freeciv_request_unit_action(ui.unit_id, UNIT_ACTION_FORTIFY_SENTRY);
+        if (kDown & KEY_X) freeciv_request_unit_action(ui.unit_id, UNIT_ACTION_CONTEXT);
+        if (kDown & KEY_Y) freeciv_request_unit_action(ui.unit_id, UNIT_ACTION_DISBAND);
+    } else {
+        if (kHeld & KEY_DUP)    ui.cam_y -= 2;
+        if (kHeld & KEY_DDOWN)  ui.cam_y += 2;
+        if (kHeld & KEY_DLEFT)  ui.cam_x -= 2;
+        if (kHeld & KEY_DRIGHT) ui.cam_x += 2;
+    }
+}
+
+void map_pan(void)
+{
+    circlePosition pos;
+    hidCircleRead(&pos);
+    if (abs(pos.dx) > 15) ui.cam_x += pos.dx / 32;
+    if (abs(pos.dy) > 15) ui.cam_y -= pos.dy / 32;
+}
+
+void map_tick(bool busy)
+{
+    if (s_toast_frames > 0) s_toast_frames--;
+    if (!busy && freeciv_take_action_notice(s_toast_text, sizeof(s_toast_text))) {
+        s_toast_frames = TOAST_FRAMES;
+    }
+}
+
+static void action_bar_tap(int py)
+{
+    int button = -1;
+    for (int i = 0; i < ACTIONBAR_COUNT; i++) {
+        if (py >= ACTIONBAR_Y(i) && py < ACTIONBAR_Y(i) + ACTIONBAR_BTN_H) {
+            button = i;
+        }
+    }
+    switch (button) {
+    case ACTIONBAR_RES: open_panel(UI_RESEARCH);   break;
+    case ACTIONBAR_TAX: open_panel(UI_RATES);      break;
+    case ACTIONBAR_GOV: open_panel(UI_GOVERNMENT); break;
+    case ACTIONBAR_DIP: open_panel(UI_DIPLOMACY);  break;
+    case ACTIONBAR_MSG: open_panel(UI_MESSAGES);   break;
+    case ACTIONBAR_SAV: {
+        char name[SAVE_NAME_BUF];
+        if (ask_save_name(name, sizeof(name))) {
+            freeciv_request_save_game(name);
+            snprintf(s_toast_text, sizeof(s_toast_text), "Saved");
+            s_toast_frames = TOAST_FRAMES;
+            ui.saving = true;
+        }
+        break;
+    }
+    case ACTIONBAR_GOTO:
+        if (ui.unit_id >= 0) ui.goto_armed = true;
+        break;
+    default:
+        break;
+    }
+}
+
+// The map tile under a bottom-screen position, or false if it is off the map.
+static bool tile_at(int px, int py, int *x, int *y)
+{
+    int tx = (int)floorf((px + ui.cam_x) / (float)TILE_PX);
+    int ty = (int)floorf((py + ui.cam_y) / (float)TILE_PX);
+    int w = 40, h = 40;
+    get_map_dimensions(&w, &h);
+    if (map_wraps_x()) tx = ((tx % w) + w) % w;
+    if (map_wraps_y()) ty = ((ty % h) + h) % h;
+    *x = tx;
+    *y = ty;
+    return tx >= 0 && ty >= 0 && tx < w && ty < h;
+}
+
+static void set_goto(int x, int y)
+{
+    int ux, uy;
+    ui.goto_armed = false;
+    s_touch_used = true;
+    if (find_unit_tile_by_id(ui.unit_id, &ux, &uy) && ux == x && uy == y) {
+        return; // tapping the unit itself cancels
+    }
+    freeciv_request_unit_goto(ui.unit_id, x, y);
+    ui.sel_x = x;
+    ui.sel_y = y;
+}
+
+// Your own city opens, even with units in it. Your own unit gets selected, and
+// tapping a stack again selects the next unit in it. Anything else deselects.
+static void select_tile(int x, int y, bool new_tap)
+{
+    ui.sel_x = x;
+    ui.sel_y = y;
+    TileInfo info;
+    get_tile_info(x, y, &info);
+    int unit = select_pov_unit_on_tile(x, y, ui.unit_id, new_tap);
+    if (info.city_owner >= 0 && is_pov_unit_owner(info.city_owner)) {
+        open_city(info.city_id);
+        ui.unit_id = -1;
+        ui.goto_armed = false;
+    } else {
+        ui.unit_id = unit;
+        if (unit < 0) ui.goto_armed = false;
+    }
+}
+
+void map_touch(u32 kDown)
+{
+    touchPosition touch;
+    hidTouchRead(&touch);
+    s_touch_px = touch.px;
+    s_touch_py = touch.py;
+
+    bool new_tap = kDown & KEY_TOUCH;
+    if (new_tap) s_touch_used = false;
+
+    int x, y;
+    if (touch.px >= ACTIONBAR_X && touch.px < ACTIONBAR_X + ACTIONBAR_BTN_W) {
+        if (new_tap) action_bar_tap(touch.py);
+    } else if (ui.goto_armed) {
+        if (new_tap && tile_at(touch.px, touch.py, &x, &y)) set_goto(x, y);
+    } else if (!s_touch_used) {
+        if (tile_at(touch.px, touch.py, &x, &y)) select_tile(x, y, new_tap);
+    }
+}
+
+// Once, as soon as your units exist: they are placed a little after the map is
+// generated, and not necessarily before the other players' units.
+static void center_on_first_unit(void)
+{
+    static bool done = false;
+    int x, y;
+    if (done || !find_pov_unit_tile(&x, &y)) {
+        return;
+    }
+    center_camera(x, y);
+    ui.sel_x = x;
+    ui.sel_y = y;
+    ui.unit_id = select_founder_on_tile(x, y);
+    done = true;
+}
+
+// For the "thin strip of map after world generation" bug in STATUS.md.
+static void log_pov_once(void)
+{
+    static bool done = false;
+    if (done || get_game_turn() <= 0) {
+        return;
+    }
+    char name[48];
+    bool ai = false;
+    int idx = -1, x = -1, y = -1;
+    int units = get_pov_summary(name, sizeof(name), &ai, &idx);
+    bool found = find_pov_unit_tile(&x, &y);
+    printf("POV DIAG: player='%s' idx=%d is_ai=%d units=%d "
+           "found_unit_tile=%d (%d,%d) cam=(%d,%d)\n",
+           name, idx, (int)ai, units, (int)found, x, y, ui.cam_x, ui.cam_y);
+    fflush(stdout);
+    done = true;
+}
+
+void map_refresh(void)
+{
+    if (ui.unit_id >= 0) {
+        int x, y;
+        if (find_unit_tile_by_id(ui.unit_id, &x, &y)) {
+            ui.sel_x = x; // follow the unit as its moves are carried out
+            ui.sel_y = y;
+        } else {
+            ui.unit_id = -1; // it no longer exists
+            ui.goto_armed = false;
+        }
+    }
+    if (!get_unit_goto_tile(ui.unit_id, &s_goto_x, &s_goto_y)) {
+        s_goto_x = s_goto_y = -1;
+    }
+
+    center_on_first_unit();
+    log_pov_once();
+
+    s_have_sel = ui.sel_x >= 0;
+    if (s_have_sel) {
+        get_tile_info(ui.sel_x, ui.sel_y, &s_sel_info);
+        tile_info_show_unit(&s_sel_info, ui.sel_x, ui.sel_y, ui.unit_id);
+        get_tile_details(ui.sel_x, ui.sel_y, &s_hud.tile);
+    }
+    if (ui.mode == UI_MAP) {
+        get_civ_info(&s_hud.civ);
+        s_hud.message_count = get_message_lines(s_hud.messages, HUD_MESSAGE_LINES);
+    }
+}
+
+void map_draw_top(void)
+{
+    render_top_screen(s_have_sel ? &s_sel_info : NULL, &s_hud, ui.sel_x, ui.sel_y, ui.unit_id,
+                      s_touch_px, s_touch_py, ui.goto_armed, ui.cam_x, ui.cam_y);
+}
+
+void map_draw_bottom(void)
+{
+    render_bottom_screen(ui.cam_x, ui.cam_y, ui.sel_x, ui.sel_y, ui.unit_id,
+                         s_touch_px, s_touch_py, s_goto_x, s_goto_y);
+    render_action_bar();
+    if (s_toast_frames > 0) render_toast(s_toast_text);
+}

@@ -94,11 +94,6 @@ void init_freeciv(bool is_new_3ds)
     fc3ds_server_start(is_new_3ds);
 }
 
-void step_freeciv(u32 kDown, u32 kHeld)
-{
-    // Handle inputs (to be implemented)
-}
-
 void deinit_freeciv(void)
 {
     // Release the SOC service and its buffer on exit so the app can return
@@ -127,17 +122,11 @@ bool game_map_is_empty(void)
 }
 
 // --- Native-coordinate tile access -----------------------------------------
-// The classic ruleset generates an ISO|HEX map. Its *map* coordinates form a
-// sheared diamond that does NOT fit the port's square 0..xsize x 0..ysize
-// render grid: a native tile (nat_x, nat_y) can have a map_x well past xsize
-// (e.g. a unit at native (40,15) on a 48-wide map has map coords (48,15) via
-// NATIVE_TO_MAP_POS), which the old map_pos_to_tile / index_to_map_pos path
-// pushed clean off the drawable *and* selectable area - the root cause of the
-// "SELECT finds nothing / units at the map edge" report.
-// Native coordinates are always exactly the xsize x ysize rectangle the square
-// renderer wants, so the whole port now operates in native space: tile lookups
-// go through port_native_tile(), unit/goto positions through
-// index_to_native_pos (not index_to_map_pos).
+// The classic ruleset generates an ISO|HEX map, whose *map* coordinates form a
+// sheared diamond: on a 48-wide map the unit at native (40,15) is at map (48,15),
+// off the square grid we draw. Native coordinates always fill exactly
+// xsize x ysize, so the whole client uses those: port_native_tile() for lookups,
+// and index_to_native_pos(), never index_to_map_pos(), for positions.
 bool map_wraps_x(void)
 {
     return !map_is_empty() && current_wrap_has_flag(WRAP_X);
@@ -223,14 +212,8 @@ bool find_pov_unit_tile(int *x, int *y)
     if (!pov) {
         return false;
     }
-    // Read the pov player's OWN unit list directly rather than scanning the
-    // map for a tile whose first-listed unit happens to be pov's. The old
-    // map-scan returned false whenever pov's units were all stacked under
-    // another player's unit (first-in-list != pov), or simply landed on a
-    // scan-order edge case - and on that false, main.c's one-shot
-    // auto-center never latched, leaving the camera at (0,0) staring at an
-    // unexplored (black) corner. A player's own units are always visible to
-    // it, so centering on unit[0] can never land in our own fog.
+    // From the player's own unit list, not by scanning the map for tiles whose
+    // first unit is theirs: that misses units stacked under another player's.
     if (unit_list_size(pov->units) == 0) {
         return false; // no units placed yet this frame - caller retries
     }
@@ -266,15 +249,8 @@ bool get_unit_goto_tile(int unit_id, int *x, int *y)
         return false;
     }
     struct unit *punit = game_unit_by_number(unit_id);
-    // unit_has_orders() (not just a goto_tile != NULL check) is the real
-    // "is there an active route" signal - goto_tile can be left non-NULL
-    // (and, confirmed via a hardware save pull, pointing at the unit's OWN
-    // current tile) with no active orders at all. Root cause not pinned
-    // down (plausibly a residual from the AI-to-human unit handoff
-    // start.serv does before turn 1), but this is the
-    // first feature to ever read/render goto_tile, so any such pre-existing
-    // stale value is now visible as a incorrect target marker where it
-    // never was before.
+    // unit_has_orders() says whether a route is active. goto_tile alone doesn't:
+    // it can be left over, and point at the unit's own tile, with no orders.
     if (!punit || !unit_has_orders(punit) || !punit->goto_tile) {
         return false;
     }
@@ -321,7 +297,7 @@ typedef struct {
 static PendingCmd s_cmd_ring[CMD_RING_SIZE];
 // head: next slot the producer (main thread) will write.
 // tail: next slot the consumer (server thread) will read.
-// main.c's button/D-Pad handlers call enqueue_cmd() without checking
+// ui_map.c's button/D-Pad handlers call enqueue_cmd() without checking
 // fc3ds_server_is_busy(), and on New 3DS the server thread runs on core 2, so
 // the producer and consumer can overlap across cores. volatile gives no
 // ordering there, hence the __sync_synchronize() around each slot access.
@@ -1588,25 +1564,15 @@ static bool is_savegame_name(const char *name)
 }
 
 // --- Load-order index (port-owned recency truth) ----------------------------
-// The picker must show the most-recently-written saves first, but directory
-// enumeration order does NOT track recency on the 3DS FAT card: overwriting an
-// existing file (which every autosave "freeciv-T%04d-..." and every manual
-// "3ds-T<turn>" does, turn-for-turn, across sessions) rewrites it in place
-// WITHOUT moving its directory entry, so an early-turn save stays pinned at its
-// oldest slot forever and can never appear in a "newest N" list (confirmed on
-// hardware: freeciv-T0001-auto sat at directory position 0 of 93). st_mtime was
-// tried twice and found non-discriminating on this archive.
+// The picker shows the newest saves first, but the SD card can't tell us which
+// those are: overwriting a file (every autosave does) keeps its old directory
+// position, and st_mtime doesn't tell saves apart on this archive.
 //
-// So the port keeps its OWN append-only order index at .saveindex - one
-// "<size> <name>" line per observed state, most-recent last. Every picker open
-// reconciles it: a save whose on-disk SIZE differs from (or is absent from) its
-// latest index record is a fresh write and gets appended, pushing it to
-// "newest". Size is a reliable directory-tracked property (unlike the mtimes),
-// and a re-saved file's size practically always changes (different map / turn /
-// unit set), so this captures autosaves and manual saves alike with no
-// server-core hook. We then emit the newest `max` distinct still-present names
-// and rewrite the index compacted (latest record per existing file) so it stays
-// bounded and never lists a deleted file.
+// So .saveindex records the order: one "<size> <name>" line per write, newest
+// last. Opening the picker appends every save whose size differs from its latest
+// line, because that means it was written since. A re-saved file practically
+// always changes size, so this also covers autosaves without a hook in the
+// server. Then the index is rewritten with one line per existing file.
 #define SAVE_INDEX_PATH  "sdmc:/3ds/freeciv/saves/.saveindex"
 #define SAVE_INDEX_CAP   400
 

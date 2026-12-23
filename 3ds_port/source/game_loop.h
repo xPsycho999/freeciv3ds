@@ -18,7 +18,7 @@ typedef enum {
 } TerrainType;
 
 // 8-way move directions for freeciv_request_unit_move(), independent of
-// Freeciv's own direction8 enum so main.c doesn't need any freeciv headers.
+// Freeciv's own direction8 enum so the UI doesn't need any freeciv headers.
 typedef enum {
     MOVE_DIR_NORTH,
     MOVE_DIR_NORTHEAST,
@@ -232,7 +232,7 @@ typedef struct {
 // Only the four clause types the UI can add are named here;
 // ClauseInfo.type on the read side may be any of the full enum's values (an
 // AI counterpart, or a future pass, could propose others) - get_diplo_info()
-// renders those generically rather than main.c needing to know every id.
+// renders those generically rather than the UI needing to know every id.
 #define DIPLO_CLAUSE_GOLD      1
 #define DIPLO_CLAUSE_CEASEFIRE 5
 #define DIPLO_CLAUSE_PEACE     6
@@ -251,7 +251,6 @@ typedef struct {
 } DiploInfo;
 
 void init_freeciv(bool is_new_3ds);
-void step_freeciv(u32 kDown, u32 kHeld);
 void deinit_freeciv(void);
 
 // Longest save name freeciv_request_save_game() keeps. The load picker's

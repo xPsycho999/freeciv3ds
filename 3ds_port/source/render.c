@@ -274,16 +274,10 @@ static void draw_text(float x, float y, float scale, u32 color, const char *str)
 
 // --- Minimap Globals ---
 //
-// The minimap is drawn as per-tile C2D_DrawRectSolid rects (run-length-encoded per
-// row), NOT as a GPU texture. The texture approach was abandoned after a long
-// investigation: on real hardware, C2D_DrawImage sampled our
-// dynamically-built RGBA8 texture rotated 90° and anisotropically scaled, in a way
-// that could not be reliably corrected (Azahar renders it differently again, so it
-// was untestable on the emulator). Rects use the exact same coordinate system as the
-// camera viewfinder — which always drew correctly — so orientation and alignment are
-// correct by construction. s_map_w*s_map_h <= 2904 for a default map, well under
-// C2D_DEFAULT_MAX_OBJECTS (4096); run-length encoding keeps the real rect count far
-// lower, so 60 FPS is safe.
+// Drawn as rects, one per run of same-coloured tiles in a row, not as a texture:
+// real hardware sampled our dynamically built RGBA8 texture rotated by 90 degrees
+// and stretched, and Azahar showed it differently again. A default map has at most
+// 2904 tiles, so this stays under C2D_DEFAULT_MAX_OBJECTS (4096).
 static u32 *s_minimap_colors = NULL;   // [s_map_w * s_map_h], row-major C2D_Color32
 static int s_map_w = 0, s_map_h = 0;
 static bool s_minimap_initialized = false;
@@ -860,15 +854,8 @@ static void draw_selection(int draw_x, int draw_y)
     C2D_DrawRectSolid(draw_x + TILE_PX-2,  draw_y,              z, 2, TILE_PX, hi); // right
 }
 
-// Pending-goto target marker - a small diamond centered
-// on the destination tile. z=0.75 is above draw_selection()/unit sprites
-// (both 0.6-0.7f, the highest this per-tile loop otherwise reaches) so it's
-// never hidden by them when the goto target happens to also be the
-// selected tile or share it with a unit - this loop's z values are already
-// proven on hardware to layer correctly in ascending order (see the
-// terrain/overlay stack above), unlike the toast overlay's separate
-// draw-after-the-fact case (see render_toast()) which needed 0.9 to beat
-// this whole loop from outside it.
+// Goto target marker, a small diamond on the destination tile. z=0.75 is above
+// everything else the tile loop draws (units and the selection are at 0.6-0.7).
 static void draw_goto_marker(int draw_x, int draw_y)
 {
     u32 c = C2D_Color32(0xFF, 0xA0, 0x20, 0xFF); // orange
@@ -1116,7 +1103,7 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
 
 // Garrison rows visible at once on the top-screen readout before falling
 // back to a "+N more" tail - the panel isn't scrollable (it's a non-touch,
-// D-Pad-free readout; L/R already drive garrison_sel, see main.c), so a
+// D-Pad-free readout; L/R already drive garrison_sel, see ui_panels.c), so a
 // selection past this window scrolls the *window*, not the list.
 #define CITY_GARRISON_VISIBLE 3
 
@@ -1211,7 +1198,7 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
 
     // NOW/QUEUE toggle - switches what tapping a buildable
     // row below does. Sits in the header band, well clear of the list/footer
-    // rows main.c hit-tests separately.
+    // rows ui_panels.c hit-tests separately.
     C2D_DrawRectSolid(CITY_TOGGLE_X, CITY_TOGGLE_Y, 0.0f, CITY_TOGGLE_W, CITY_TOGGLE_H,
                       queue_mode ? C2D_Color32(0x80, 0x60, 0x20, 0xFF) : C2D_Color32(0x20, 0x60, 0x30, 0xFF));
     draw_text(CITY_TOGGLE_X + 8, CITY_TOGGLE_Y + 4, 0.45f, white, queue_mode ? "QUEUE" : "NOW");
@@ -1239,7 +1226,7 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
     draw_scroll_list(8, rows, visible);
 
     // Worklist column (right, "beside" the buildables list) - not
-    // independently scrollable in v1, so only the first PANEL_ROWS_VISIBLE
+    // independently scrollable, so only the first PANEL_ROWS_VISIBLE
     // queued items show; "x" hints that tapping a row removes it.
     C2D_DrawRectSolid(CITY_WORKLIST_COL_X - 4, PANEL_LIST_Y, 0.0f, 2,
                       PANEL_ROW_H * PANEL_ROWS_VISIBLE, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
@@ -1593,21 +1580,9 @@ void render_action_bar(void)
     u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
     u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
 
-    // z=0.9f, not 0.0f: render_action_bar() is only ever called for UI_MAP,
-    // right after render_bottom_screen(), so - despite an older comment here
-    // claiming otherwise - it DOES overlay the live map, same as
-    // render_toast() below. z=0.0f only stayed hidden-bug-free by luck: the
-    // map's terrain/coast stack (up to z=0.7, see render_bottom_screen()) is
-    // usually fog/unexplored under the action bar's screen column, so
-    // nothing there competed with it - until goto-driven exploration and
-    // varied camera positions put real, explored terrain under it (hardware
-    // finding, 2026-07-11: RES/TAX/top-of-GOV were invisible, boxed out by
-    // ocean coast tiles at z=0.493, while DIP/SAV/GOTO sat over unexplored
-    // tiles and stayed visible - a scroll-position-dependent bug, invisible
-    // in every prior test session by chance). draw_text_z() (not
-    // draw_text(), which is hardcoded to z=0.0f) for the labels for the same
-    // reason - the old panel-rect/label bug is exactly what happens if the
-    // rects move to a higher z than their own text.
+    // z=0.9f because this is drawn over the live map, whose terrain goes up to
+    // z=0.7 and would hide the buttons wherever it is explored. The labels need
+    // the same z, so draw_text_z(), not draw_text().
     const float Z = 0.9f;
     static const char *const LABELS[ACTIONBAR_COUNT] = {
         "RES", "TAX", "GOV", "DIP", "MSG", "SAV", "GOTO"
@@ -1721,7 +1696,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     draw_text(8, 5, 0.6f, white, line);
 
     // Fixed add-clause menu (no sub-picker beyond
-    // "which type" - Gold uses a fixed offer amount main.c defines).
+    // "which type" - Gold is GOLD_OFFER in ui_panels.c).
     static const char *labels[4] = { "Peace", "Ceasefire", "Embassy", "+50 Gold" };
     for (int i = 0; i < 4; i++) {
         float bx = i * (DIPLO_ADDCLAUSE_BTN_W + DIPLO_ADDCLAUSE_GAP);
@@ -1736,7 +1711,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     draw_text(8, DIPLO_ADDCLAUSE_Y + DIPLO_ADDCLAUSE_H + 8, 0.5f,
               (diplo->accept_self && diplo->accept_other) ? accent : dim, line);
 
-    // Clause list - not independently scrollable in v1 (only the first
+    // Clause list - not independently scrollable (only the first
     // PANEL_ROWS_VISIBLE proposed clauses show), same simplification as
     // the city worklist column.
     ScrollRow rows[PANEL_ROWS_VISIBLE];

@@ -1,0 +1,58 @@
+#ifndef UI_H
+#define UI_H
+
+#include <3ds.h>
+
+#include "audio.h"
+
+// The client's screens. main.c runs these in a fixed order each frame:
+//   keys -> server step -> touch -> refresh -> draw
+// Touch and refresh read live game state, so main.c only calls them while the
+// server is parked. Drawing uses what the last refresh saved.
+
+typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
+               UI_MESSAGES } UiMode;
+
+// What the map and the panels share. Everything else is private to its file.
+typedef struct {
+    UiMode mode;
+    int  scroll;       // of the open panel's list
+    int  cam_x, cam_y; // world pixel at the bottom screen's top left corner
+    int  sel_x, sel_y; // selected tile, -1 if none
+    int  unit_id;      // own unit the D-Pad and buttons control, -1 if none
+    bool goto_armed;   // the next map tap is unit_id's destination
+    bool saving;       // the server's current step is a save
+} UiState;
+extern UiState ui;
+
+// --- ui_menu.c: start menu and load list, before a game exists ---
+// Returns true once the player has chosen a game and the server is starting.
+bool menu_input(u32 kDown, u32 kHeld);
+void menu_draw_top(AudioStatus audio);
+void menu_draw_bottom(void);
+
+// --- ui_map.c: the map and unit control (UI_MAP) ---
+void map_shortcuts(u32 kDown); // buttons that end the turn or open a panel
+void map_keys(u32 kDown, u32 kHeld);
+void map_pan(void);
+void map_tick(bool busy); // counts down the toast; call every frame
+void map_touch(u32 kDown);
+void map_refresh(void);
+void map_draw_top(void);
+void map_draw_bottom(void);
+
+// --- ui_panels.c: every other mode ---
+void open_city(int city_id);
+void open_panel(UiMode mode);
+void panel_keys(u32 kDown);
+void panel_touch(void); // call only on the frame the stylus goes down
+void panel_refresh(void);
+void panel_draw_top(void);
+void panel_draw_bottom(void);
+
+// --- Lists, shared by the panels and the load list (PANEL_* in render.h) ---
+int clamp_scroll(int scroll, int n, int visible);
+// The index of the row at py out of n, or -1.
+int hit_test_scroll_list(int py, int scroll, int n);
+
+#endif // UI_H
