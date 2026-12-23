@@ -9,6 +9,8 @@
 #include "game_loop.h"
 #include "fc3ds_server.h"
 #include "render.h"
+#include "audio.h"
+
 
 // Screen dimensions
 #define SCREEN_WIDTH_TOP  400
@@ -164,6 +166,7 @@ int main(int argc, char* argv[])
     C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
     C2D_Prepare();
     render_init();
+    AudioStatus audio_status = audio_init();
 
     // Initialize Freeciv data path to point to romfs
     setenv("FREECIV_DATA_PATH", "romfs:/data", 1);
@@ -194,6 +197,7 @@ int main(int argc, char* argv[])
     int toast_frames = 0; // >0 while toast_text should show
     char toast_text[40] = "";
     bool save_in_flight = false; // true from the SAV tap until the queued save's busy step ends
+    bool game_start_fanfare_played = false; // fires once, on the fc3ds_server_is_ready() false->true edge
 
     int cam_x = 0;
     int cam_y = 0;
@@ -336,6 +340,7 @@ int main(int argc, char* argv[])
             C2D_TargetClear(top, C2D_Color32(0x14, 0x1C, 0x28, 0xFF));
             C2D_SceneBegin(top);
             C2D_SceneSize(GSP_SCREEN_WIDTH, GSP_SCREEN_HEIGHT_TOP, true);
+            render_start_top(audio_status);
 
             C2D_TargetClear(bottom, C2D_Color32(0x10, 0x10, 0x10, 0xFF));
             C2D_SceneBegin(bottom);
@@ -536,7 +541,22 @@ int main(int argc, char* argv[])
         // mutating game state as early as this call.
         fc3ds_server_pump();
         bool busy = fc3ds_server_is_busy();
-        if (!busy) save_in_flight = false; // the queued save's busy step has ended
+        if (!busy) {
+            save_in_flight = false; // the queued save's busy step has ended
+            audio_pump();
+        }
+
+        // fc3ds_server_is_ready() flips false->true exactly once, at the
+        // first RUNNING park (map generated, units placed) - see
+        // fc3ds_server_yield(). That's the natural "you're in the game
+        // now" moment for the CUSTOM_ENTER_GAME fanfare. Played directly
+        // rather than via fc3ds_queue_audio_event(): we're already on the
+        // main/UI thread that owns audio_play(), so there's no cross-thread
+        // hop to bridge.
+        if (!game_start_fanfare_played && fc3ds_server_is_ready()) {
+            game_start_fanfare_played = true;
+            audio_play(SOUND_FANFARE);
+        }
 
         if (toast_frames > 0) toast_frames--;
         if (!busy && freeciv_take_action_notice(toast_text, sizeof(toast_text))) {
@@ -1111,6 +1131,8 @@ int main(int argc, char* argv[])
     fc3ds_server_shutdown();
 
     render_deinit();
+    audio_exit();
+
 
     if (g_spriteSheet) {
         C2D_SpriteSheetFree(g_spriteSheet);

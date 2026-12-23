@@ -31,12 +31,12 @@ export PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/3ds/lib/pkgconfig"
 
 # autoconf before 2.72 wrongly reports stdbool.h as missing with GCC 15 or newer.
 # Freeciv would then define bool as unsigned int, while the client uses _Bool.
-export ac_cv_header_stdbool_h=yes
+# As an argument rather than an export, so make still has it if it reconfigures.
 
 mkdir -p build-3ds
 cd build-3ds
 
-../configure \
+../configure ac_cv_header_stdbool_h=yes \
   --host=arm-none-eabi \
   --enable-client=no \
   --enable-server \

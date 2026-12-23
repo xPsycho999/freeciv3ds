@@ -2,6 +2,7 @@
 #define RENDER_H
 
 #include <citro2d.h>
+#include "audio.h"
 #include "game_loop.h"
 
 extern C2D_SpriteSheet g_spriteSheet;
@@ -221,6 +222,8 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
 #define STARTMENU_LOAD_Y  (STARTMENU_NEW_Y + STARTMENU_BTN_H + 20)
 
 void render_start_menu(void);
+// Top screen of the start menu and load picker: says why there is no sound, if so.
+void render_start_top(AudioStatus audio);
 
 // Load-file picker: reuses PANEL_LIST_Y/PANEL_ROW_H/PANEL_ROWS_VISIBLE/
 // PANEL_FOOTER_Y above, so main.c's existing hit_test_scroll_list() applies

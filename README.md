@@ -32,6 +32,7 @@ tested on a New 3DS — see [Hardware](#hardware)).
   revolutions), and Diplomacy (propose / accept / cancel treaties with the AI).
 - **Save / Load** on demand to the SD card under a name you choose, plus autosaves, with a
   newest-first load picker.
+- **Audio** — background music plus sound effects for movement, combat, and your own civ's events.
 - **HOME suspend/resume safe** — the app parks the engine before the OS freezes it.
 - **Dev quick-game preset** — hold **L+R** while tapping New Game for a tiny, fast-starting test world
   (small map, one AI nearby, tech pre-granted).
@@ -47,16 +48,18 @@ single console:
   game state race-free.
 - **One read path, one write path.** The UI reads engine state only while the engine is parked
   (snapshotting into plain structs); all UI actions go through a small command ring drained on the
-  engine thread into Freeciv's own self-validating handlers. The port adds features this way with **no
-  patches to Freeciv's game logic** (only build-system and headless-server glue; see `port-patches/`).
+  engine thread into Freeciv's own self-validating handlers. The only other channel is a one-way
+  queue that carries sound events from the engine to the UI. Freeciv's game rules are unmodified: the
+  core patch is build and headless-server glue plus the hooks that emit those sound events (see
+  `port-patches/`).
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `3ds_port/` | The custom 3DS client — source (`source/`), Makefile, sprite art (`gfx/`), and server config (`romfs/*.serv`). **This is the port.** |
-| `port-patches/` | What's applied to upstream Freeciv: `freeciv-core.patch` (build / headless glue), the ARM configure script, and the CMake toolchain file. |
-| `scripts/`, `3ds_port/crop.sh` | Asset pipeline that slices the sprite art out of Freeciv's GPL `trident` tileset. Also `setup.sh` (build everything) and `check.sh` (tests in `tests/`). |
+| `port-patches/` | What's applied to upstream Freeciv: `freeciv-core.patch` (build / headless glue, sound-event hooks), the ARM configure script, and the CMake toolchain file. |
+| `scripts/`, `3ds_port/crop.sh` | Asset pipeline: slices sprite art out of Freeciv's GPL `trident` tileset and converts its sounds to WAV. Also `setup.sh` (build everything) and `check.sh` (tests in `tests/`). |
 
 The upstream `freeciv/` source clone and all build artifacts are not tracked (see `.gitignore`).
 
@@ -72,18 +75,23 @@ scripts/check.sh     # plays short games through the client's code on your PC, n
 
 After changing the client, `scripts/setup.sh` again only rebuilds what changed. Elsewhere, install
 devkitPro's `3ds-dev` and `3ds-portlibs` and follow the steps in `scripts/setup.sh`. Changing the
-sprite art also needs ImageMagick and Python with Pillow.
+sprite art also needs ImageMagick and Python with Pillow, and the audio pipeline needs `ffmpeg`.
 
 - **Freeciv core:** `port-patches/freeciv-core.patch` is made against upstream commit `691fe4d`
   (2026-07-02) and doesn't apply to newer checkouts as is.
 - **Two builds of Freeciv:** the native one in `freeciv/build-native/` provides `tolua`, which the
   ARM build in `freeciv/build-3ds/` has to run, and the libraries `scripts/check.sh` tests against.
+- **Sounds** are Freeciv's own, converted by `scripts/extract_audio.py`, which `scripts/setup.sh`
+  runs. They aren't in the repo; without them the game builds and runs silently.
 
 ## Running
 
 - **Emulator:** `azahar -w 3ds_port/3ds_port.3dsx`
 - **Hardware:** copy the `.3dsx` to `sdmc:/3ds/` and launch it from the Homebrew Launcher (see
   [Hardware](#hardware) for which consoles are supported).
+- **Sound** needs `sdmc:/3ds/dspfirm.cdc`, on hardware and in the emulator. Dump it from your own
+  console with Luma3DS: L + Down + SELECT, "Miscellaneous options", "Dump DSP firmware". The start
+  menu says so if it is missing.
 
 ## Hardware
 
@@ -115,11 +123,11 @@ thread to a spare core; on older hardware both are skipped.
 ## License
 
 Freeciv is licensed under the GNU General Public License, version 2 or later. This port links the
-Freeciv engine and uses art derived from Freeciv's `trident` tileset, so it is distributed under the
+Freeciv engine and uses its sounds and art derived from its `trident` tileset, so it is distributed under the
 **GPL-2.0-or-later** as well (see `3ds_port/LICENSE`).
 
 ## Acknowledgements
 
 - The [Freeciv](https://www.freeciv.org/) project and its contributors — the engine, rulesets, AI, and
-  the `trident` tileset this port's art is sliced from.
+  the sounds, and the `trident` tileset this port's art is sliced from.
 - [devkitPro](https://devkitpro.org/) — `devkitARM`, `libctru`, and `citro2d`.

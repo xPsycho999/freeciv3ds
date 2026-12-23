@@ -10,7 +10,7 @@ FREECIV_COMMIT=691fe4de54ab3c2594a241a4954067b5c6913400 # what port-patches/ is 
 
 if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then
   apt-get install -y -qq build-essential autoconf automake libtool pkg-config gettext autopoint \
-    libltdl-dev libcurl4-openssl-dev zlib1g-dev python3 curl git >/dev/null
+    libltdl-dev libcurl4-openssl-dev zlib1g-dev python3 curl git ffmpeg >/dev/null
 fi
 
 # devkitPro's download servers refuse some networks (cloud containers among
@@ -74,6 +74,12 @@ if [ ! -d ../3ds_port/romfs/data ]; then
   done
   cp data/*.serv data/*.modpack ../3ds_port/romfs/data/
   find ../3ds_port/romfs/data \( -name 'Makefile*' -o -name .gitignore -o -name '*.png' \) -delete
+fi
+
+# The music is converted last, so if it is there, so is everything else.
+if [ ! -f ../3ds_port/romfs/data/stdsounds/CullamBruce-Lockhart--Dawning_Fanfare.wav ]; then
+  echo "== Sounds"
+  python3 ../scripts/extract_audio.py > sounds.log
 fi
 
 echo "== Client"

@@ -1742,6 +1742,29 @@ void render_start_menu(void)
     draw_text(8, 220, 0.45f, dim, "Tap to choose");
 }
 
+void render_start_top(AudioStatus audio)
+{
+    C2D_TextBufClear(g_textBuf);
+    if (audio == AUDIO_OK) {
+        return;
+    }
+
+    u32 yellow = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA8, 0xB4, 0xFF);
+
+    if (audio == AUDIO_FAILED) {
+        draw_text(8, 80, 0.55f, yellow, "No sound: the 3DS sound system didn't start");
+        draw_text(8, 102, 0.5f, dim, "Details are in sdmc:/freeciv_out.log");
+        return;
+    }
+    draw_text(8, 64, 0.55f, yellow, "No sound: sdmc:/3ds/dspfirm.cdc is missing");
+    draw_text(8, 90, 0.5f, dim, "To create it with Luma3DS:");
+    draw_text(8, 108, 0.5f, dim, "1. Press L + Down + SELECT");
+    draw_text(8, 126, 0.5f, dim, "2. Open Miscellaneous options");
+    draw_text(8, 144, 0.5f, dim, "3. Choose Dump DSP firmware");
+    draw_text(8, 162, 0.5f, dim, "4. Restart Freeciv");
+}
+
 void render_load_picker(const SaveFile *files, int n, int scroll)
 {
     C2D_TextBufClear(g_textBuf);
