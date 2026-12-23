@@ -6,13 +6,21 @@ Civilization-style strategy game.
 The Freeciv **server core** — the full game engine, rulesets, map generator and AI, with no desktop
 client — is cross-compiled to the 3DS's ARM11 processor. A custom `libctru`/`citro2d` client renders
 the game across the console's two screens and reads the engine's state **in-process** (there is no
-network client): the whole thing runs as a single ~10 MB `.3dsx` homebrew app. It runs on the
+network client): the whole thing runs as a single ~16 MB `.3dsx` homebrew app. It runs on the
 [Azahar](https://azahar-emu.org/) emulator and on real 3DS hardware with custom firmware (developed and
 tested on a New 3DS — see [Hardware](#hardware)).
 
 > **Status:** playable end-to-end. You can start or load a game, explore, found and manage cities,
 > research tech, change government, conduct diplomacy with the AI, and play turns through to a
 > decision — all on the handheld.
+
+<p align="center">
+  <img src="docs/screenshots/map.png" width="32%" alt="The map with an Explorer selected, and gold, research, minimap and messages on the top screen">
+  <img src="docs/screenshots/city.png" width="32%" alt="A city: its output and garrison on the top screen, what it can build on the bottom screen">
+  <img src="docs/screenshots/diplomacy.png" width="32%" alt="A ceasefire treaty with another nation">
+</p>
+
+What's new: [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
 
@@ -58,7 +66,7 @@ single console:
 
 | Path | Contents |
 |---|---|
-| `3ds_port/` | The custom 3DS client — source (`source/`), Makefile, sprite art (`gfx/`), and server config (`romfs/*.serv`). **This is the port.** |
+| `3ds_port/` | The custom 3DS client — source (`source/`: `main.c` runs the frame, `ui_*.c` the screens, `render.c` draws, `game_loop.c` talks to the engine), Makefile, sprite art (`gfx/`), and server config (`romfs/*.serv`). **This is the port.** |
 | `port-patches/` | What's applied to upstream Freeciv: `freeciv-core.patch` (build / headless glue, sound-event hooks) and the ARM configure script. |
 | `scripts/`, `3ds_port/crop.sh` | Asset pipeline: slices sprite art out of Freeciv's GPL `trident` tileset and converts its sounds to WAV. Also `setup.sh` (build everything) and `check.sh` (tests in `tests/`). |
 

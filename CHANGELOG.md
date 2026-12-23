@@ -1,0 +1,36 @@
+# Changelog
+
+## v0.3.0 (not released yet)
+
+New:
+
+- **Sound:** music and sound effects from Freeciv. This needs `sdmc:/3ds/dspfirm.cdc`; the start menu
+  says so if it is missing, and how to create it.
+- **Top screen:** gold and income, current research and turns left, the selected tile's terrain, food,
+  shields, trade and features ([#2](https://github.com/xPsycho999/freeciv3ds/issues/2)), what the
+  selected unit is doing, and Freeciv's newest messages.
+- **Message history:** MSG on the action bar shows the last 200 lines.
+- **Named saves:** SAV asks for a name.
+- **Stacks:** tap a stack again to select the next unit in it.
+
+Fixed:
+
+- X did nothing in a new game, because it started with a unit that can't found cities, and never said
+  why ([#1](https://github.com/xPsycho999/freeciv3ds/issues/1)). A new game now starts with the
+  Settlers selected, and X always says what it did or why it couldn't.
+- Starting a new game is faster.
+- On New 3DS, button presses could clash with the engine running on the other core.
+
+For developers: `scripts/setup.sh` builds everything from a fresh checkout, and `scripts/check.sh`
+plays short games through the client's code on a PC.
+
+## v0.2.0 (2026-07-15)
+
+- Minimap on the top screen.
+- On New 3DS, the engine runs on a spare CPU core, so drawing doesn't stall during turns.
+- Faster text drawing.
+- Name, author and icon in the Homebrew Launcher.
+
+## v0.1.0 (2026-07-14)
+
+First release.
