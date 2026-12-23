@@ -65,12 +65,23 @@ Prerequisites: the [devkitPro](https://devkitpro.org/) 3DS toolchain (`devkitARM
 `citro2d`) installed at `/opt/devkitpro`, plus ImageMagick and Python with Pillow (art
 pipeline) and, optionally, `azahar` to run it.
 
-1. **Freeciv core** — clone upstream Freeciv into `freeciv/`, apply `port-patches/freeciv-core.patch`,
-   then configure and build it for ARM (server-only, static, `--disable-icu --disable-nls`) using
-   `port-patches/run_configure_3ds.sh`. This produces the static libraries the client links against.
-   The script runs from the root of the `freeciv/` clone and needs a `tolua` binary from a native
-   (desktop) Freeciv build; check that `--enable-sys-tolua-cmd` in the script points at yours. The
-   patch tracks upstream's development branch as of July 2026, so a newer checkout may need it rebased.
+1. **Freeciv core** — the patch is made against upstream commit `691fe4d` (2026-07-02) and doesn't
+   apply to newer checkouts as is. The ARM build needs a `tolua` that runs on your computer, so
+   build Freeciv natively first:
+   ```sh
+   git clone https://github.com/freeciv/freeciv && cd freeciv
+   git checkout 691fe4d
+   git apply ../port-patches/freeciv-core.patch
+   ./autogen.sh --no-configure-run
+   mkdir build-native && cd build-native
+   ../configure --enable-client=no --enable-server --disable-shared --enable-static \
+     --disable-nls --disable-icu --enable-ack-legacy --disable-ipv6 --enable-fcdb=no \
+     --enable-fcmp=no --enable-ruledit=no --enable-ruleup=no && make
+   cd .. && ../port-patches/run_configure_3ds.sh
+   make -C build-3ds
+   ```
+   This produces the static libraries the client links against. To use a `tolua` from somewhere
+   else, set `TOLUA=/path/to/tolua` when running the script.
 2. **Client**
    ```sh
    export DEVKITPRO=/opt/devkitpro DEVKITARM=/opt/devkitpro/devkitARM

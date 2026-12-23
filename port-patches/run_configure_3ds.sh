@@ -1,6 +1,14 @@
 #!/bin/bash
 set -e
 
+# Run from the root of the freeciv/ clone. tolua has to run on this machine, so
+# it comes from a native build in build-native/; set TOLUA to use another one.
+TOLUA="${TOLUA:-$PWD/build-native/dependencies/tolua-5.2/src/bin/tolua}"
+if [ ! -x "$TOLUA" ]; then
+  echo "tolua not found at $TOLUA - do the native build first (see README.md)" >&2
+  exit 1
+fi
+
 source /etc/profile.d/devkit-env.sh
 export PATH=$DEVKITARM/bin:$PATH
 
@@ -28,7 +36,7 @@ cd build-3ds
   --enable-static \
   --disable-nls \
   --disable-icu \
-  --enable-sys-tolua-cmd="$(pwd)/build-native/dependencies/tolua-5.2/src/bin/tolua" \
+  --enable-sys-tolua-cmd="$TOLUA" \
   --enable-ack-legacy \
   --disable-ipv6 \
   --without-iconv \

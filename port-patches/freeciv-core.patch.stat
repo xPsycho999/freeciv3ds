@@ -2,7 +2,7 @@
  common/map.h        |  2 +-
  common/oblig_reqs.c | 11 +++++------
  configure.ac        | 17 +++++++++++++----
- server/sernet.c     | 51 +++++++++++++++++++++++++++++++++++++++++++++++++--
+ server/sernet.c     | 53 +++++++++++++++++++++++++++++++++++++++++++++++++++--
  utility/shared.h    |  4 +++-
  utility/support.c   | 40 ++++++++++++++++++++++++++++++++++++++++
- 7 files changed, 119 insertions(+), 14 deletions(-)
+ 7 files changed, 121 insertions(+), 14 deletions(-)

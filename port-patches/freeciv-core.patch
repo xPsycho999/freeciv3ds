@@ -114,7 +114,7 @@ index 9814bb591d..dddff02b92 100644
  dnl This needs to be before C++ compiler check FC_WORKING_CXX, and
  dnl that in turn needs to be before FC_DEBUG that will depend on compiler
 diff --git a/server/sernet.c b/server/sernet.c
-index a8530f8dfb..6089e589ec 100644
+index a8530f8dfb..9976229459 100644
 --- a/server/sernet.c
 +++ b/server/sernet.c
 @@ -519,6 +519,21 @@ static void incoming_client_packets(struct connection *pconn)
@@ -129,8 +129,8 @@ index a8530f8dfb..6089e589ec 100644
 +/* 3DS: cooperative-scheduling yield/park point, implemented in
 + * 3ds_port/source/fc3ds_server.c. Parks the server thread (zero CPU) iff
 + * server_state()==S_S_RUNNING; returns immediately otherwise, so setup/
-+ * pregame/postgame/quit all run through ungated exactly as before. See
-+ * handoff.md sec5.2 - verified on New3DS hardware (HOME during idle/
++ * pregame/postgame/quit all run through ungated exactly as before.
++ * Verified on New3DS hardware (HOME during idle/
 + * mid-turn/map-gen, 30+ turn sessions, clean quit) 2026-07-10. */
 +#ifdef __3DS__
 +extern void fc3ds_server_yield(void);
@@ -139,7 +139,7 @@ index a8530f8dfb..6089e589ec 100644
  enum server_events server_sniff_all_input(void)
  {
    int i, s;
-@@ -582,6 +597,27 @@ enum server_events server_sniff_all_input(void)
+@@ -582,6 +597,29 @@ enum server_events server_sniff_all_input(void)
        return S_E_FORCE_END_OF_SNIFF;
      }
  
@@ -150,11 +150,13 @@ index a8530f8dfb..6089e589ec 100644
 +    fc3ds_server_yield();
 +#endif
 +
++#ifdef __3DS__
 +    /* 3DS: drain any unit-move (etc) request queued by the client's input
 +     * thread. This is the only safe point to apply it - it's the same loop
 +     * that already owns all game-state mutation, polled once per iteration
 +     * just like force_end_of_sniff above. See 3ds_port/source/game_loop.c. */
 +    freeciv3ds_process_pending_actions();
++#endif
 +
 +#ifdef __3DS__
 +    if (force_end_of_sniff) {
@@ -167,7 +169,7 @@ index a8530f8dfb..6089e589ec 100644
      get_lanserver_announcement();
  
      /* end server if no players for 'srvarg.quitidle' seconds,
-@@ -687,8 +723,18 @@ enum server_events server_sniff_all_input(void)
+@@ -687,8 +725,18 @@ enum server_events server_sniff_all_input(void)
        return S_E_END_OF_TURN_TIMEOUT;
      }
  
@@ -186,7 +188,7 @@ index a8530f8dfb..6089e589ec 100644
  
      FC_FD_ZERO(&readfs);
      FC_FD_ZERO(&writefs);
-@@ -1164,7 +1210,7 @@ int server_open_socket(void)
+@@ -1164,7 +1212,7 @@ int server_open_socket(void)
    if (name_count <= 0) {
      log_fatal(_("Server: bad address: <%s:%d>."),
                srvarg.bind_addr ? srvarg.bind_addr : "(none)", srvarg.port);
@@ -195,7 +197,7 @@ index a8530f8dfb..6089e589ec 100644
    }
  
    cause = "internal"; /* If cause is not overwritten but gets printed... */
-@@ -1259,7 +1305,8 @@ int server_open_socket(void)
+@@ -1259,7 +1307,8 @@ int server_open_socket(void)
          sockaddr_debug(paddr, LOG_DEBUG);
        }
      } fc_sockaddr_list_iterate_end;
