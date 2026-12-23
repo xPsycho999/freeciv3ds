@@ -28,8 +28,7 @@ void fc3ds_server_start(bool is_new_3ds);
 //
 // Exactly one of these must be called, exactly once, to release the server
 // thread past its initial block - normally from a start-menu screen the
-// main thread shows before either call (see main.c's APP_START_MENU /
-// APP_LOAD_PICKER states). Safe to call before the server thread has
+// main thread shows before either call (see ui_menu.c). Safe to call before the server thread has
 // necessarily reached its wait point: the release is a sticky signal, not a
 // rendezvous.
 
@@ -73,7 +72,7 @@ bool fc3ds_server_is_busy(void);
 
 // ---- work submission ----
 
-// Ends the current phase/turn (equivalent of the old freeciv_end_turn()).
+// Ends the current phase/turn.
 void fc3ds_server_request_end_turn(void);
 
 // Marks that a step should run on the next pump - called by

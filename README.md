@@ -59,7 +59,7 @@ single console:
 | Path | Contents |
 |---|---|
 | `3ds_port/` | The custom 3DS client — source (`source/`), Makefile, sprite art (`gfx/`), and server config (`romfs/*.serv`). **This is the port.** |
-| `port-patches/` | What's applied to upstream Freeciv: `freeciv-core.patch` (build / headless glue, sound-event hooks), the ARM configure script, and the CMake toolchain file. |
+| `port-patches/` | What's applied to upstream Freeciv: `freeciv-core.patch` (build / headless glue, sound-event hooks) and the ARM configure script. |
 | `scripts/`, `3ds_port/crop.sh` | Asset pipeline: slices sprite art out of Freeciv's GPL `trident` tileset and converts its sounds to WAV. Also `setup.sh` (build everything) and `check.sh` (tests in `tests/`). |
 
 The upstream `freeciv/` source clone and all build artifacts are not tracked (see `.gitignore`).
@@ -75,7 +75,7 @@ scripts/check.sh     # plays short games through the client's code on your PC, n
 ```
 
 After changing the client, `scripts/setup.sh` again only rebuilds what changed. Elsewhere, install
-devkitPro's `3ds-dev` and `3ds-portlibs` and follow the steps in `scripts/setup.sh`. Changing the
+devkitPro's `3ds-dev` (on Arch, `setup_dkp.sh` does that) and `3ds-portlibs`, and follow the steps in `scripts/setup.sh`. Changing the
 sprite art also needs ImageMagick and Python with Pillow, and the audio pipeline needs `ffmpeg`.
 
 - **Freeciv core:** `port-patches/freeciv-core.patch` is made against upstream commit `691fe4d`

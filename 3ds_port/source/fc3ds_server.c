@@ -10,14 +10,10 @@
 #include <string.h>
 
 // `go` is signalled by the main thread to release the server for one step.
-// `parked` is signalled by the server, sticky, when it re-parks, and is the
-// SOLE authority for fc3ds_server_is_busy() - see that function. A bare
-// volatile bool polled cross-thread would be a real data race: on New 3DS
-// the server thread is pinned to core 2, a different physical core than
-// main (see fc3ds_server_start()). LightEvent's
-// Signal/Wait/TryWait carry the kernel-arbitration barriers that a plain
-// volatile does not, so routing every busy/parked observation through this
-// event (never through a separately-polled flag) closes that hole for free.
+// `parked` is signalled by the server, sticky, when it parks again, and is the
+// only thing fc3ds_server_is_busy() looks at. These are LightEvents because the
+// server runs on another core on New 3DS: they carry the memory barriers that
+// polling a volatile bool would lack.
 static LightEvent s_ev_go;
 static LightEvent s_ev_parked;
 static Thread     s_srv_thread;
@@ -94,18 +90,9 @@ static void fc3ds_server_coro(void *arg)
 
     init_game_seed();
 
-    // romfs/start.serv is fresh-game-only setup (create the Human player,
-    // aitoggle it from its default AI control, start) - srv_main() re-runs
-    // whatever script is configured unconditionally on every launch, load
-    // included. Blindly reusing start.serv for a load re-applies
-    // `aitoggle Human` to a player who is already human, flipping them BACK
-    // to AI-controlled (confirmed via a hardware save pull: the reloaded
-    // player0 gained the "ai" PLRF_AI flag that a pre-load save of the same
-    // game didn't have). load.serv is the load-only
-    // equivalent: just `start`, which is still required (srv_main() won't
-    // leave pregame without it) but is safe to re-run since start_game()
-    // (server/srv_main.c) does nothing but flip force_end_of_sniff - no
-    // player/map state is touched, loaded or not.
+    // srv_main() runs this script on every launch, also for a loaded game.
+    // start.serv must not run then: its `aitoggle Human` would hand the human
+    // player back to the AI. See load.serv.
     srvarg.script_filename = s_pending_has_load ? "romfs:/load.serv"
                             : s_pending_is_dev   ? "romfs:/dev.serv"
                             : "romfs:/start.serv";
