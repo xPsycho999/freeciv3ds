@@ -91,7 +91,7 @@ typedef struct {
 
 
 // Cap on how many garrisoned units a CityInfo snapshot can enumerate
-// individually (handoff.md §3) - population loop clamps to this.
+// individually - population loop clamps to this.
 #define CITY_MAX_GARRISON 16
 
 // Snapshot of a pov-owned city's display state, read from the in-process
@@ -126,7 +126,7 @@ typedef struct {
     bool is_current;   // matches pcity->production
 } BuildOption;
 
-// One entry in a city's worklist (handoff.md §6) - same (kind, value) shape
+// One entry in a city's worklist - same (kind, value) shape
 // as BuildOption, since a worklist entry is a struct universal exactly like
 // a buildable option is.
 typedef struct {
@@ -150,8 +150,8 @@ typedef struct {
     int  revolution_turns;      // turns until target_government_id takes effect, 0 if none
 } CivInfo;
 
-// One entry in the list of governments the pov player could revolt to
-// (handoff.md §5). available mirrors can_change_to_government() so the
+// One entry in the list of governments the pov player could revolt to.
+// available mirrors can_change_to_government() so the
 // panel can grey out (and refuse taps on) ones the player can't switch to.
 typedef struct {
     int  gov_id;
@@ -165,7 +165,7 @@ typedef struct {
     char name[48];
 } TechOption;
 
-// One entry in the full tech tree (handoff.md §8) - every tech in the
+// One entry in the full tech tree - every tech in the
 // ruleset, not just the currently-researchable subset TechOption covers.
 // get_tech_tree() returns these tier-sorted (stable, ascending) so a
 // consecutive run sharing the same tier is one displayable row - render.c's
@@ -179,7 +179,7 @@ typedef struct {
 } TechNode;
 
 // One entry in the list of other players the pov player could open a
-// diplomacy meeting with (handoff.md §7.2). Excludes pov itself and
+// diplomacy meeting with. Excludes pov itself and
 // barbarians (get_other_players()'s job, not the caller's).
 typedef struct {
     int  player_id;
@@ -187,7 +187,7 @@ typedef struct {
     int  diplstate; // enum diplstate_type: DS_ARMISTICE=0,WAR=1,CEASEFIRE=2,PEACE=3,ALLIANCE=4,NO_CONTACT=5
 } PlayerOption;
 
-// One clause in an open treaty (handoff.md §7.2/7.4). desc is a
+// One clause in an open treaty. desc is a
 // precomputed short label ("Peace", "50 Gold", ...) so the panel never
 // needs freeciv's per-clause-type formatting logic.
 #define DIPLO_MAX_CLAUSES 16
@@ -200,7 +200,7 @@ typedef struct {
 // Clause type ids for freeciv_request_diplomacy_add_clause()/_remove_clause()
 // - mirror common/diptreaty.h's enum clause_type, which that header documents
 // as "used in the network protocol" (so these numeric values are stable).
-// Only the four v1-supported clause types (handoff.md §7.4) are named here;
+// Only the four clause types the UI can add are named here;
 // ClauseInfo.type on the read side may be any of the full enum's values (an
 // AI counterpart, or a future pass, could propose others) - get_diplo_info()
 // renders those generically rather than main.c needing to know every id.
@@ -212,7 +212,7 @@ typedef struct {
 // Snapshot of the treaty meeting (if any) between the pov player and
 // counterpart_id. active=false (rest zeroed) if no meeting is open -
 // find_treaty() returning NULL, whether because none was ever opened or
-// because the last one resolved/was canceled (handoff.md §7.4 stage 3).
+// because the last one resolved/was canceled.
 typedef struct {
     bool active;
     int  counterpart_id;
@@ -227,13 +227,12 @@ void deinit_freeciv(void);
 
 // Queue an on-demand save of the current game, auto-named "3ds-T<turn>"
 // (same convention as the existing autosaves). Runs on the server thread
-// via save_game() (freeciv/server/savegame/savemain.c) - see
-// handoff-nohw.md §A.2. No-op (queues nothing useful, but harmless) if no
-// game is running yet.
+// via save_game() (freeciv/server/savegame/savemain.c).
+// No-op (queues nothing useful, but harmless) if no game is running yet.
 void freeciv_request_save_game(void);
 
-// One entry in the saves-directory listing for the load file-picker
-// (handoff-nohw.md §A.4). filename is a bare name suitable for passing
+// One entry in the saves-directory listing for the load file-picker.
+// filename is a bare name suitable for passing
 // straight to fc3ds_server_begin_load_game() (fc3ds_server.h) - it is
 // resolved against the same saves-dir cwd save_game() itself writes into.
 typedef struct {
@@ -305,7 +304,7 @@ void get_civ_info(CivInfo *out);
 // max. !busy only.
 int get_researchable(TechOption *out, int max);
 
-// Fill out[0..return) with every tech in the ruleset (handoff.md §8),
+// Fill out[0..return) with every tech in the ruleset,
 // tier-sorted ascending - see TechNode's comment for why the sort matters.
 // Returns the count written, capped at max. !busy only. 100% additive on
 // the write side: tapping a PREREQS_KNOWN node still uses the existing
@@ -323,7 +322,7 @@ int get_governments(GovOption *out, int max);
 void freeciv_request_set_government(int government);
 
 // Fill out[0..return) with every other living player (excludes pov and
-// barbarians), for the diplomacy player picker (handoff.md §7.2/7.4).
+// barbarians), for the diplomacy player picker.
 // Returns the count written, capped at max. !busy only.
 int get_other_players(PlayerOption *out, int max);
 
@@ -341,7 +340,7 @@ void freeciv_request_diplomacy_init(int counterpart);
 void freeciv_request_diplomacy_cancel(int counterpart);
 
 // Queue adding a clause to the pov/counterpart meeting, with pov always as
-// the giver (handoff.md §7.4's v1 clause set is either a symmetric pact -
+// the giver (the supported clause set is either a symmetric pact -
 // Peace/Ceasefire, where "giver" doesn't matter - or a one-directional gift
 // *from* pov - Embassy/Gold). No-ops server-side (via
 // handle_diplomacy_create_clause_req()) if no meeting is open or the clause
@@ -369,7 +368,7 @@ bool find_pov_unit_tile(int *x, int *y);
 // false (leaving *x/*y untouched) if the unit no longer exists.
 bool find_unit_tile_by_id(int unit_id, int *x, int *y);
 
-// Read the given unit's pending goto destination (handoff.md §2b), if any.
+// Read the given unit's pending goto destination, if any.
 // Returns false (leaving *x/*y untouched) if the unit doesn't exist or has
 // no goto_tile set (no pending route). Same !is_busy()-gated snapshot
 // contract as find_unit_tile_by_id() above.
@@ -387,7 +386,7 @@ void freeciv_request_unit_move(int unit_id, MoveDir dir);
 void freeciv_request_unit_action(int unit_id, UnitActionKind kind);
 
 // Queue a multi-turn goto: build a path with the server's own pathfinder
-// and hand it to the unit as orders (handoff.md §2a), applied the same way
+// and hand it to the unit as orders, applied the same way
 // as freeciv_request_unit_move() above. (tile_x, tile_y) is the destination
 // in map coordinates (same space as sel_x/sel_y). No-op if the unit doesn't
 // exist, isn't pov's, or no path exists to the destination - all decided

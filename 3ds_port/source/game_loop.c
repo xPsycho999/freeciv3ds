@@ -131,7 +131,7 @@ bool game_map_is_empty(void)
 // (e.g. a unit at native (40,15) on a 48-wide map has map coords (48,15) via
 // NATIVE_TO_MAP_POS), which the old map_pos_to_tile / index_to_map_pos path
 // pushed clean off the drawable *and* selectable area - the root cause of the
-// "SELECT finds nothing / units at the map edge" report (handoff.md re-diag).
+// "SELECT finds nothing / units at the map edge" report.
 // Native coordinates are always exactly the xsize x ysize rectangle the square
 // renderer wants, so the whole port now operates in native space: tile lookups
 // go through port_native_tile(), unit/goto positions through
@@ -269,7 +269,7 @@ bool get_unit_goto_tile(int unit_id, int *x, int *y)
     // (and, confirmed via a hardware save pull, pointing at the unit's OWN
     // current tile) with no active orders at all. Root cause not pinned
     // down (plausibly a residual from the AI-to-human unit handoff
-    // start.serv does before turn 1 - see handoff.md), but this is the
+    // start.serv does before turn 1), but this is the
     // first feature to ever read/render goto_tile, so any such pre-existing
     // stale value is now visible as a incorrect target marker where it
     // never was before.
@@ -319,10 +319,10 @@ typedef struct {
 static PendingCmd s_cmd_ring[CMD_RING_SIZE];
 // head: next slot the producer (main thread) will write.
 // tail: next slot the consumer (server thread) will read.
-// This runs only at the parked yield point with the main thread waiting on
-// the next pump (see fc3ds_server.h), so plain volatile suffices on the
-// current single-core config - no other producer/consumer overlap is
-// possible. Revisit with a memory barrier if core-affinity ever changes that.
+// KNOWN GAP: main.c's button/D-Pad handlers call enqueue_cmd() without
+// checking fc3ds_server_is_busy(), and on New 3DS the server thread runs on
+// core 2, so the producer and consumer can overlap across cores. Plain
+// volatile gives no ordering there; the ring needs a __sync_synchronize() pair.
 static volatile int s_cmd_head = 0;
 static volatile int s_cmd_tail = 0;
 
@@ -484,8 +484,8 @@ static bool try_stack_actions(struct player *pov, struct unit *punit, struct til
 // - there is deliberately no separate attack button.
 static void move_or_fight(struct player *pov, struct unit *punit, struct tile *dst)
 {
-    // A manual D-Pad move overrides any pending goto route (handoff.md §2d/
-    // test script #4) - without this, a stale punit->goto_tile/orders list
+    // A manual D-Pad move overrides any pending goto route -
+    // without this, a stale punit->goto_tile/orders list
     // would keep rendering a "ghost" target marker after the player took
     // over. free_unit_orders() (common/unit.c) is the same clear used by
     // handle_unit_orders() itself before installing a new route; it no-ops
@@ -590,16 +590,15 @@ void freeciv3ds_process_pending_actions(void)
                 // and let handle_unit_orders() (server/unithand.c) validate
                 // and install it - that's the exact call the client's
                 // packet would have driven server-side, and it already
-                // calls execute_orders() for us (handoff.md §2a).
+                // calls execute_orders() for us.
                 struct pf_parameter parameter;
                 pft_fill_unit_parameter(&parameter, &(wld.map), punit);
                 struct pf_map *pfm = pf_map_new(&parameter);
                 struct pf_path *path = pf_map_path(pfm, dst_tile);
 
                 // NULL (no path at all) and a length-1 path (already there)
-                // both mean "nothing to order" - handoff.md §5's "unreachable
-                // tile" failure mode is exactly this NULL case, so it must be
-                // checked before any deref.
+                // both mean "nothing to order". An unreachable tile is exactly
+                // this NULL case, so it must be checked before any deref.
                 if (path && path->length > 1) {
                     // packet_unit_orders embeds a MAX_LEN_ROUTE(2000)-entry
                     // array by value (~48KB) - static so this doesn't cost
@@ -688,8 +687,8 @@ void freeciv3ds_process_pending_actions(void)
             // One layer below handle_city_worklist() (server/cityhand.c),
             // which takes a whole worklist by pointer and doesn't fit the
             // ring's scalar payload - same pattern as unit_move_handling()
-            // vs handle_unit_orders() elsewhere in this file (handoff.md
-            // §6.1). Its only other effect, send_city_info(), is a no-op
+            // vs handle_unit_orders() elsewhere in this file.
+            // Its only other effect, send_city_info(), is a no-op
             // network sync with no connected client, same as every other
             // handle_city_*() call this port already bypasses that way.
             struct city *pcity = player_city_by_number(pov, cmd.a);
@@ -708,10 +707,10 @@ void freeciv3ds_process_pending_actions(void)
             }
             break;
         }
-        // Diplomacy (handoff.md §7.3): each is a direct one-line call into
+        // Diplomacy: each is a direct one-line call into
         // the matching network-facing handler - there's no lower-level
         // helper to bypass to here, since the treaty state machine itself
-        // *is* the logic (§7.1's verify-before-ship note). Every handler
+        // *is* the logic. Every handler
         // self-validates (null/self counterpart, no meeting open, illegal
         // clause, etc) and no-ops rather than crashing.
         case CMD_DIPLOMACY_INIT:
@@ -733,10 +732,9 @@ void freeciv3ds_process_pending_actions(void)
             handle_diplomacy_accept_treaty_req(pov, cmd.a);
             break;
         case CMD_SAVE_GAME: {
-            // Auto-named by turn, matching the autosave convention -
-            // handoff-nohw.md §A.2 defers a name-entry keyboard to a later
-            // pass. cwd is already sdmc:/3ds/freeciv/saves (init_freeciv(),
-            // game_loop.c), so this bare filename lands there.
+            // Auto-named by turn, matching the autosave convention;
+            // there is no name-entry keyboard yet. cwd is already
+            // sdmc:/3ds/freeciv/saves (init_freeciv()), so this bare filename lands there.
             char name[64];
             fc_snprintf(name, sizeof(name), "3ds-T%d", game.info.turn);
             save_game(name, "User request", FALSE);
@@ -983,8 +981,8 @@ void get_city_info(int city_id, CityInfo *out)
 
     // Garrison: the pov's units standing on the city tile, kept as parallel
     // id/name arrays (not just a joined string) so the city screen can both
-    // display and resolve-to-take-out a specific entry, not just the first
-    // (handoff.md §3). Clamped to CITY_MAX_GARRISON - large stacks just don't
+    // display and resolve-to-take-out a specific entry, not just the first.
+    // Clamped to CITY_MAX_GARRISON - large stacks just don't
     // enumerate past that; garrison_count reflects the clamped total.
     out->garrison_count = 0;
     struct tile *ctile = city_tile(pcity);
@@ -1175,9 +1173,9 @@ int get_other_players(PlayerOption *out, int max)
     return n;
 }
 
-// Short human-readable label for one treaty clause (handoff.md §7.2's
-// DiploInfo.clauses[].desc) - covers the full enum, not just the four
-// types this port's UI can add (§7.4), since an AI counterpart's own
+// Short human-readable label for one treaty clause
+// (DiploInfo.clauses[].desc) - covers the full enum, not just the four
+// types this port's UI can add, since an AI counterpart's own
 // proposal (e.g. a first-contact ceasefire, dai_diplomacy_suggest()) can
 // appear in a treaty the pov player didn't initiate.
 static void describe_clause(int type, int value, char *buf, size_t bufsz)
@@ -1342,7 +1340,7 @@ int get_tech_tree(TechNode *out, int max)
 
     // Stable insertion sort by tier - keeps each tier's techs in their
     // original (tech-id) relative order while making every same-tier run
-    // contiguous, which is what render.c's row-walk (handoff.md §8.4)
+    // contiguous, which is what render.c's row-walk
     // depends on. n is small (~90 for classic), so O(n^2) is negligible.
     for (int i = 1; i < n; i++) {
         TechNode key = out[i];

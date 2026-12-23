@@ -17,21 +17,21 @@ void render_deinit(void);
 // consumed by an action but another of the player's units remains there).
 // touch_px/touch_py is the last raw touch position (-1 if none) for debugging.
 // goto_armed is true while main.c is waiting for the next map tap to supply
-// a goto destination (handoff.md §2c) - swaps the control hint accordingly.
+// a goto destination - swaps the control hint accordingly.
 void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit_id,
                        int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y);
 
 // sel_x/sel_y is the selected tile, or -1 for none.
 // touch_px/touch_py draws a crosshair at the last raw touch point (-1 = none).
 // goto_x/goto_y (or -1) is the armed unit's pending goto destination
-// (get_unit_goto_tile(), handoff.md §2b) - drawn as a target marker on top
+// (get_unit_goto_tile()) - drawn as a target marker on top
 // of the live map.
 void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y,
                           int touch_px, int touch_py, int goto_x, int goto_y);
 
 // Which headline render_processing_overlay() shows - the server-thread step
 // that's making the app "busy" this frame. PROC_SAVING exists because an
-// on-demand save (§A.2) is a normal busy step like any other and gets the
+// on-demand save is a normal busy step like any other and gets the
 // same full overlay while it writes to the SD card - without this it would
 // silently reuse PROC_TURN's "Processing turn..." wording, which is
 // misleading for what's actually a save.
@@ -43,14 +43,14 @@ typedef enum { PROC_LOADING, PROC_SAVING, PROC_TURN } ProcessingReason;
 void render_processing_overlay(int screen_w, int screen_h, ProcessingReason reason);
 
 // Small corner "..." badge drawn over an already-rendered modal panel while
-// the server is busy (handoff.md §4) - unlike render_processing_overlay(),
+// the server is busy - unlike render_processing_overlay(),
 // this does not cover the panel, since the panel itself is only ever drawn
 // from the last cached !busy snapshot and needs no fresh reads.
 void render_busy_indicator(int screen_w);
 
 // On-screen action bar (bottom-screen right edge, UI_MAP only) - reaches
-// panels that have no dedicated shoulder-button shortcut left (handoff.md
-// §2). L/R keep opening Research/Rates directly; this is the discoverable,
+// panels that have no dedicated shoulder-button shortcut left.
+// L/R keep opening Research/Rates directly; this is the discoverable,
 // touch-only path to the same panels plus future ones.
 // GAP shrunk from the original 8px (RES..SAVE) to fit a 6th button (GOTO)
 // in the same 320x240 bottom screen - 6 * (32 + 8) would overflow the
@@ -66,14 +66,14 @@ void render_busy_indicator(int screen_w);
 #define ACTIONBAR_DIPL_Y   (ACTIONBAR_GOV_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
 #define ACTIONBAR_SAVE_Y   (ACTIONBAR_DIPL_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
 // Only tappable while a unit is armed (main.c checks selected_unit_id >= 0
-// before entering goto-target sub-mode) - handoff.md §2c.
+// before entering goto-target sub-mode).
 #define ACTIONBAR_GOTO_Y   (ACTIONBAR_SAVE_Y + ACTIONBAR_BTN_H + ACTIONBAR_GAP)
 
 // Draws the action-bar buttons described above. Bottom screen, UI_MAP only.
 void render_action_bar(void);
 
 // Transient status banner (e.g. "Saved") drawn over the bottom-screen
-// map/action-bar (handoff-nohw.md §A.2). Purely cosmetic - main.c owns the
+// map/action-bar. Purely cosmetic - main.c owns the
 // on/off countdown and only calls this while it wants the banner visible.
 void render_toast(const char *text);
 
@@ -92,7 +92,7 @@ void render_toast(const char *text);
 // below. Callers slice their own [scroll, scroll+PANEL_ROWS_VISIBLE) window and
 // pick per-row color (current/available/disabled) themselves - this only
 // owns the layout math every bottom-panel list (build, research, government)
-// was repeating identically (handoff.md §1.3/§9: factor on the third caller).
+// was repeating identically.
 typedef struct {
     char text[64];
     u32  color;
@@ -101,7 +101,7 @@ typedef struct {
 // Draws rows[0..count) at (x, PANEL_LIST_Y), one per PANEL_ROW_H, top to
 // bottom. count must already be <= PANEL_ROWS_VISIBLE (the caller's slice).
 // x lets a panel place more than one column of rows side by side (see the
-// city panel's worklist column, handoff.md §6.4).
+// city panel's worklist column).
 void draw_scroll_list(int x, const ScrollRow *rows, int count);
 
 // Rates panel row/button rects (bottom screen).
@@ -113,7 +113,7 @@ void draw_scroll_list(int x, const ScrollRow *rows, int count);
 #define RATES_BTN_PLUS_X   260
 #define RATES_BTN_W        40
 
-// City panel worklist column (handoff.md §6.4) - "beside" the buildables
+// City panel worklist column - "beside" the buildables
 // list rather than shrinking it, so the shared PANEL_ROWS_VISIBLE/
 // PANEL_LIST_Y grid stays untouched for every other panel. Buildable row
 // text is truncated to fit left of CITY_WORKLIST_COL_X (see
@@ -128,14 +128,14 @@ void draw_scroll_list(int x, const ScrollRow *rows, int count);
 
 // Top-screen readout for the open city (mirrors render_top_screen's role).
 // garrison_sel is the L/R-cycled highlighted index into
-// info->garrison_ids/garrison_names (handoff.md §3); ignored if
+// info->garrison_ids/garrison_names; ignored if
 // garrison_count == 0.
 void render_city_top(const CityInfo *info, int garrison_sel);
 
 // Bottom-screen city panel: stats header + NOW/QUEUE toggle + scrollable
 // build list (rows [scroll, scroll+PANEL_ROWS_VISIBLE) of opts[0..n)) beside
 // a worklist column (worklist[0..worklist_n), unscrolled, capped to
-// PANEL_ROWS_VISIBLE - handoff.md §6.4) + Buy/Close footer. queue_mode
+// PANEL_ROWS_VISIBLE) + Buy/Close footer. queue_mode
 // mirrors main.c's tap semantics (build now vs append to worklist) so the
 // hint text stays in sync with what tapping a build row actually does.
 void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int scroll,
@@ -147,10 +147,10 @@ void render_civ_top(const CivInfo *civ, const char *title);
 
 // Bottom-screen research panel: scrollable researchable-tech list + Close.
 // tree_view_available is shown as a footer hint ("Y: Tree View") - the flat
-// list itself is unchanged from before §8 (handoff.md §8.5 regression rule).
+// list itself is the default view.
 void render_research_panel(const TechOption *opts, int n, int scroll);
 
-// Tiered tech-tree view (handoff.md §8.4) - one row per tier (a consecutive
+// Tiered tech-tree view - one row per tier (a consecutive
 // run in nodes[], see TechNode's ordering contract), each tech in that row a
 // small tappable box: bright = PREREQS_KNOWN (tappable), dim = KNOWN, grey =
 // UNKNOWN (both non-tappable). No connecting lines in v1. scroll counts
@@ -176,11 +176,11 @@ int techtree_hit_test(const TechNode *nodes, int n, int scroll, int px, int py);
 void render_rates_panel(const CivInfo *civ);
 
 // Bottom-screen government panel: scrollable list of every government in
-// the ruleset (handoff.md §5), current one marked, unavailable ones
+// the ruleset, current one marked, unavailable ones
 // greyed/non-tappable, + Close.
 void render_government_panel(const GovOption *opts, int n, int scroll, int current_gov_id);
 
-// Diplomacy (handoff.md §7.4) - one UI_DIPLOMACY mode, two internal stages
+// Diplomacy - one UI_DIPLOMACY mode, two internal stages
 // main.c tracks as a plain int (not a new UiMode): 1 = player picker
 // (scrollable PlayerOption list), 2 = clause editor (fixed add-clause
 // button row + clause list + Accept/Cancel/Close footer). Both stages
@@ -207,7 +207,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
                             const PlayerOption *players, int player_count, int scroll,
                             const DiploInfo *diplo);
 
-// ---- Start menu / load picker (handoff-nohw.md §A.3) ----
+// ---- Start menu / load picker ----
 //
 // Shown before the server coroutine is released to run setup (see
 // fc3ds_server_begin_new_game()/_begin_load_game(), fc3ds_server.h) - drawn

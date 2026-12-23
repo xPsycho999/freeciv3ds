@@ -9,7 +9,7 @@
 // stack across yields), but that thread is strictly gated - it only
 // executes between fc3ds_server_pump() signalling it to go and the next
 // time it parks. Exactly one of {main thread, server coroutine} is
-// runnable at any instant. See handoff.md for the full design.
+// runnable at any instant.
 //
 // Freeciv game state (struct unit/struct tile/wld.map/...) must only be
 // read or mutated while fc3ds_server_is_busy() is false.
@@ -18,7 +18,7 @@
 
 // Create the server thread. It initializes nothing Freeciv-specific yet -
 // it blocks immediately, waiting for the main thread to call one of the two
-// "begin" functions below (handoff-nohw.md §A.3's start-menu gate). Once
+// "begin" functions below (the start-menu gate). Once
 // released, it runs setup (net/ruleset-or-load/map-gen) to completion
 // asynchronously, with no further gating, then parks at the first
 // interactive turn boundary.
@@ -35,7 +35,7 @@ void fc3ds_server_start(bool is_new_3ds);
 
 // Begin a fresh game: same setup Freeciv always did (ruleset load + map
 // generation). dev selects romfs:/dev.serv (tiny map, 1 AI, tech pre-granted
-// for a non-Anarchy government - see handoff.md) instead of the normal
+// for a non-Anarchy government) instead of the normal
 // romfs:/start.serv, for fast on-device testing of features that are slow
 // to reach on the default game (AI contact, non-Anarchy revolution).
 void fc3ds_server_begin_new_game(bool dev);

@@ -12,10 +12,9 @@
 // `go` is signalled by the main thread to release the server for one step.
 // `parked` is signalled by the server, sticky, when it re-parks, and is the
 // SOLE authority for fc3ds_server_is_busy() - see that function. A bare
-// volatile bool polled cross-thread would be a real data race the moment
-// the server thread lands on a different physical core than main (New3DS
-// has cores to spare, and threadCreate here uses affinity -1 == "OS's
-// choice" - this is not merely a hypothetical future risk). LightEvent's
+// volatile bool polled cross-thread would be a real data race: on New 3DS
+// the server thread is pinned to core 2, a different physical core than
+// main (see fc3ds_server_start()). LightEvent's
 // Signal/Wait/TryWait carry the kernel-arbitration barriers that a plain
 // volatile does not, so routing every busy/parked observation through this
 // event (never through a separately-polled flag) closes that hole for free.
@@ -28,7 +27,7 @@ static volatile bool s_quitting     = false;
 static volatile bool s_ready        = false;
 static volatile bool s_work_pending = false;
 
-// Start-choice gate (handoff-nohw.md §A.3): the server thread parks here,
+// Start-choice gate: the server thread parks here,
 // before touching anything Freeciv-specific, until the main thread calls
 // fc3ds_server_begin_new_game()/_begin_load_game(). RESET_ONESHOT since it
 // only ever fires once per app run - unlike s_ev_go, nothing needs to
@@ -44,8 +43,8 @@ static aptHookCookie s_apt_cookie;
 // pump() from ever signalling `go` again, but that alone isn't enough: if
 // suspend arrives while the server is mid-step (e.g. inside the FS call in
 // save_game_auto(), srv_main.c) it's still mid-service-call the instant
-// pause() returns and APT freezes the process - exactly the O1 condition
-// this whole refactor exists to close. So if busy, block here (bounded)
+// pause() returns and APT freezes the process - exactly the HOME-button
+// hang this design exists to prevent. So if busy, block here (bounded)
 // until the server actually reaches its next park before returning control
 // to APT. Cheap in the common case: if already parked, LightEvent_WaitTimeout
 // on a sticky-signalled event returns immediately.
@@ -97,7 +96,7 @@ static void fc3ds_server_coro(void *arg)
     // `aitoggle Human` to a player who is already human, flipping them BACK
     // to AI-controlled (confirmed via a hardware save pull: the reloaded
     // player0 gained the "ai" PLRF_AI flag that a pre-load save of the same
-    // game didn't have - see handoff.md). load.serv is the load-only
+    // game didn't have). load.serv is the load-only
     // equivalent: just `start`, which is still required (srv_main() won't
     // leave pregame without it) but is safe to re-run since start_game()
     // (server/srv_main.c) does nothing but flip force_end_of_sniff - no

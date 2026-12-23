@@ -279,7 +279,7 @@ static void draw_text(float x, float y, float scale, u32 color, const char *str)
 //
 // The minimap is drawn as per-tile C2D_DrawRectSolid rects (run-length-encoded per
 // row), NOT as a GPU texture. The texture approach was abandoned after a long
-// investigation (handoff §§4-11): on real hardware, C2D_DrawImage sampled our
+// investigation: on real hardware, C2D_DrawImage sampled our
 // dynamically-built RGBA8 texture rotated 90° and anisotropically scaled, in a way
 // that could not be reliably corrected (Azahar renders it differently again, so it
 // was untestable on the emulator). Rects use the exact same coordinate system as the
@@ -525,7 +525,7 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
 
     // --- Controls hint ---
     if (goto_armed) {
-        // Overrides the normal hint entirely while armed (handoff.md §2c) -
+        // Overrides the normal hint entirely while armed -
         // this is the only input that matters until the next map tap lands.
         u32 warn = C2D_Color32(0xFF, 0xD0, 0x40, 0xFF);
         C2D_DrawText(&s_txt_goto_destination_hint, C2D_WithColor, 8, 200, 0.0f, 0.55f, 0.55f, warn);
@@ -826,14 +826,14 @@ static void draw_selection(int draw_x, int draw_y)
     C2D_DrawRectSolid(draw_x + TILE_PX-2,  draw_y,              z, 2, TILE_PX, hi); // right
 }
 
-// Pending-goto target marker (handoff.md §2c/2b) - a small diamond centered
+// Pending-goto target marker - a small diamond centered
 // on the destination tile. z=0.75 is above draw_selection()/unit sprites
 // (both 0.6-0.7f, the highest this per-tile loop otherwise reaches) so it's
 // never hidden by them when the goto target happens to also be the
 // selected tile or share it with a unit - this loop's z values are already
 // proven on hardware to layer correctly in ascending order (see the
 // terrain/overlay stack above), unlike the toast overlay's separate
-// draw-after-the-fact case (STATUS.md Resolved) which needed 0.9 to beat
+// draw-after-the-fact case (see render_toast()) which needed 0.9 to beat
 // this whole loop from outside it.
 static void draw_goto_marker(int draw_x, int draw_y)
 {
@@ -896,7 +896,7 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y,
     // into [0, world_w) and pull it onto the negative side when that copy is
     // the one on screen. world_w (1440 for 48 tiles) >> screen (320), so each
     // tile shows at most once. Without this a unit/city right at the seam
-    // looked "boxed in by a false hard border" (STATUS.md O5).
+    // looked "boxed in by a false hard border".
     const bool wrapx = map_wraps_x();
     const int world_w = map_w * TILE_PX;
     for (int y = 0; y < map_h; y++) {
@@ -1123,7 +1123,7 @@ void render_city_top(const CityInfo *info, int garrison_sel)
 
     // Garrison: pov units in the city, one per line, highlighting the
     // L/R-cycled ui_garrison_sel entry so "Y: take a unit out" acts on a
-    // specific unit, not always the first (handoff.md §3).
+    // specific unit, not always the first.
     if (info->garrison_count > 0) {
         snprintf(line, sizeof(line), "In city (%d):", info->garrison_count);
         draw_text(8, 168, 0.5f, label, line);
@@ -1172,7 +1172,7 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
     draw_text(8, 5, 0.6f, white, info->name[0] ? info->name : "?");
 
-    // NOW/QUEUE toggle (handoff.md §6.4) - switches what tapping a buildable
+    // NOW/QUEUE toggle - switches what tapping a buildable
     // row below does. Sits in the header band, well clear of the list/footer
     // rows main.c hit-tests separately.
     C2D_DrawRectSolid(CITY_TOGGLE_X, CITY_TOGGLE_Y, 0.0f, CITY_TOGGLE_W, CITY_TOGGLE_H,
@@ -1201,7 +1201,7 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
     }
     draw_scroll_list(8, rows, visible);
 
-    // Worklist column (right, "beside" the buildables list per §6.4) - not
+    // Worklist column (right, "beside" the buildables list) - not
     // independently scrollable in v1, so only the first PANEL_ROWS_VISIBLE
     // queued items show; "x" hints that tapping a row removes it.
     C2D_DrawRectSolid(CITY_WORKLIST_COL_X - 4, PANEL_LIST_Y, 0.0f, 2,
@@ -1295,7 +1295,7 @@ void render_research_panel(const TechOption *opts, int n, int scroll)
     C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
 
-// Shared row-walk for the tiered tech-tree view (handoff.md §8.4), used
+// Shared row-walk for the tiered tech-tree view, used
 // identically by render_tech_tree_panel() (draws) and techtree_hit_test()
 // (hit-tests) so they can never drift apart. nodes must be tier-sorted
 // (get_tech_tree()'s contract). Starting at *idx, finds the run of entries
@@ -1641,7 +1641,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     snprintf(line, sizeof(line), "%.24s", counterpart_name);
     draw_text(8, 5, 0.6f, white, line);
 
-    // Fixed add-clause menu (handoff.md §7.4 v1: no sub-picker beyond
+    // Fixed add-clause menu (no sub-picker beyond
     // "which type" - Gold uses a fixed offer amount main.c defines).
     static const char *labels[4] = { "Peace", "Ceasefire", "Embassy", "+50 Gold" };
     for (int i = 0; i < 4; i++) {
@@ -1659,7 +1659,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
 
     // Clause list - not independently scrollable in v1 (only the first
     // PANEL_ROWS_VISIBLE proposed clauses show), same simplification as
-    // the city worklist column (handoff.md §6.4).
+    // the city worklist column.
     ScrollRow rows[PANEL_ROWS_VISIBLE];
     int visible = 0;
     for (int i = 0; i < PANEL_ROWS_VISIBLE && i < diplo->clause_count; i++) {

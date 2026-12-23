@@ -23,6 +23,6 @@ set minplayers 0
 # Flip "Human" from its default AI control to human control. Nobody ever
 # connects to end its turn for it - the 3DS client drives turn advancement
 # itself via force_end_of_sniff (A = End Turn), which doesn't require a
-# connected human. See Short-Term Goal 6 in STATUS.md.
+# connected human.
 aitoggle Human
 start

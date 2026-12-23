@@ -62,10 +62,10 @@ void __wrap_abort(void) {
 
 // UI mode: drives both input routing and which render path runs each frame.
 // UI_MAP is the existing map/unit-control screen (untouched behavior);
-// UI_CITY/UI_RESEARCH/UI_RATES are the new modal panels from handoff.md.
+// UI_CITY/UI_RESEARCH/UI_RATES and the rest are modal panels.
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY } UiMode;
 
-// App-level state, one level above UiMode (handoff-nohw.md §A.3). The
+// App-level state, one level above UiMode. The
 // server coroutine is created in init_freeciv() but blocks before touching
 // any Freeciv state until fc3ds_server_begin_new_game()/_begin_load_game()
 // is called - so APP_START_MENU/APP_LOAD_PICKER must never call
@@ -73,8 +73,8 @@ typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMA
 // own screens and only transition to APP_GAME once a choice is made.
 typedef enum { APP_START_MENU, APP_LOAD_PICKER, APP_GAME } AppState;
 
-// Frames the "Saved" toast stays visible after a SAVE action-bar tap
-// (§A.2) - ~1.5s at the 3DS's fixed 60fps.
+// Frames the "Saved" toast stays visible after a SAVE action-bar tap:
+// ~1.5s at the 3DS's fixed 60fps.
 #define SAVE_TOAST_FRAMES 90
 
 #define MAX_BUILD_OPTIONS 200 // classic ruleset: <90 improvements + ~50 units
@@ -83,10 +83,10 @@ typedef enum { APP_START_MENU, APP_LOAD_PICKER, APP_GAME } AppState;
 #define MAX_GOV_OPTIONS    16 // classic ruleset: 6 governments; headroom for other rulesets
 #define MAX_WORKLIST_ENTRIES 64 // matches common/worklist.h's MAX_LEN_WORKLIST
 #define MAX_DIPL_PLAYERS 32 // headroom well above any realistic player count
-#define DIPLO_GOLD_OFFER_AMOUNT 50 // fixed v1 offer - no numeric-entry widget exists (handoff.md §7.4)
+#define DIPLO_GOLD_OFFER_AMOUNT 50 // fixed offer - no numeric-entry widget exists
 
 // Shared hit-test for the row layout every bottom-panel scrollable list uses
-// (build, research, government - handoff.md §1.3/§9): PANEL_LIST_Y down,
+// (build, research, government): PANEL_LIST_Y down,
 // PANEL_ROW_H per row, PANEL_ROWS_VISIBLE rows before the footer. Returns the
 // tapped row's index into the list's [0, n) items, or -1 if py isn't over a
 // populated row (below the last real item, or outside the list entirely).
@@ -182,12 +182,12 @@ int main(int argc, char* argv[])
     int selected_unit_id = -1;           // pov unit selected for movement (-1 = none)
     int last_touch_px = -1, last_touch_py = -1; // last raw stylus position
 
-    // Goto-target sub-mode (handoff.md §2c): true from a GOTO action-bar tap
+    // Goto-target sub-mode: true from a GOTO action-bar tap
     // until the next map tap (destination) or a cancel (B, or re-tapping the
     // armed unit). Suppresses normal D-Pad unit control while active.
     bool ui_goto_armed = false;
     // Cached read-model snapshot of the armed unit's pending goto
-    // destination (get_unit_goto_tile(), handoff.md §2b), refreshed only in
+    // destination (get_unit_goto_tile()), refreshed only in
     // the !busy block below - same "hold last value across a busy frame"
     // contract as sel_x/sel_y. -1 = no pending route.
     int ui_goto_x = -1, ui_goto_y = -1;
@@ -206,13 +206,13 @@ int main(int argc, char* argv[])
     TileInfo sel_info;
     bool have_sel = false;
 
-    // City-screen / civ-control modal state (handoff.md goals A/B).
+    // City-screen / civ-control modal state.
     UiMode ui_mode = UI_MAP;
     int ui_city_id = -1;
     int ui_scroll = 0; // list scroll offset, reused per modal
-    int ui_garrison_sel = 0; // L/R-cycled garrison index, reset per city open (handoff.md §3)
-    bool ui_worklist_queue_mode = false; // NOW (false) / QUEUE (true) toggle, reset per city open (handoff.md §6)
-    int ui_dipl_stage = 1; // 1=player picker, 2=clause editor (handoff.md §7.4)
+    int ui_garrison_sel = 0; // L/R-cycled garrison index, reset per city open
+    bool ui_worklist_queue_mode = false; // NOW (false) / QUEUE (true) toggle, reset per city open
+    int ui_dipl_stage = 1; // 1=player picker, 2=clause editor
     int ui_dipl_counterpart = -1;
     char ui_dipl_counterpart_name[48] = "";
     // Tracks whether get_diplo_info() has EVER reported an active meeting
@@ -234,7 +234,7 @@ int main(int argc, char* argv[])
     int ui_tech_count = 0;
     static TechNode ui_tech_tree[MAX_TECH_TREE_NODES];
     int ui_tech_tree_count = 0;
-    bool ui_tech_tree_view = false; // false=flat researchable list, true=tiered tree (handoff.md §8)
+    bool ui_tech_tree_view = false; // false=flat researchable list, true=tiered tree
     static GovOption ui_gov_opts[MAX_GOV_OPTIONS];
     int ui_gov_count = 0;
     static WorklistEntry ui_worklist[MAX_WORKLIST_ENTRIES];
@@ -265,7 +265,7 @@ int main(int argc, char* argv[])
             break; // fc3ds_server_shutdown() (below, after the loop) does the rest
         }
 
-        // Start menu / load picker (handoff-nohw.md §A.3): the server
+        // Start menu / load picker: the server
         // coroutine is parked before srv_init() until one of the "begin"
         // calls below releases it, so this branch must never call
         // fc3ds_server_pump()/is_busy() or touch any Freeciv game state -
@@ -332,7 +332,7 @@ int main(int argc, char* argv[])
 
         // A button: end the current turn (advance the game). Suppressed
         // inside a modal so a long turn step can't strand the panel behind
-        // the busy overlay (handoff.md §7.3) - close the modal first.
+        // the busy overlay - close the modal first.
         if (ui_mode == UI_MAP && (kDown & KEY_A)) {
             fc3ds_server_request_end_turn();
         }
@@ -344,10 +344,8 @@ int main(int argc, char* argv[])
         // Freeciv state (pov->units, unit_tile()) directly, and this runs
         // BEFORE this frame's fc3ds_server_pump()/busy snapshot below - an
         // ungated call here can race the server thread mid-mutation (e.g. a
-        // SELECT press during/just after world-gen), which plausibly
-        // explains "SELECT doesn't help" reports on a freshly generated
-        // world (hardware finding 2026-07-11, handoff.md) - every other
-        // in-process game-state read in this file is gated the same way.
+        // SELECT press during/just after world-gen). Every other in-process
+        // game-state read in this file is gated the same way.
         if (ui_mode == UI_MAP && (kDown & KEY_SELECT) && !fc3ds_server_is_busy()) {
             int cx, cy;
             if (find_pov_unit_tile(&cx, &cy)) {
@@ -381,8 +379,8 @@ int main(int argc, char* argv[])
                 // B always fully exits to UI_MAP (universal escape hatch,
                 // same as every other panel) - but from the diplomacy
                 // clause editor, that must also cancel the meeting, or it'd
-                // be orphaned server-side with no way back in (handoff.md
-                // §7.4's "Close" footer button makes the same call).
+                // be orphaned server-side with no way back in (the
+                // "Close" footer button makes the same call).
                 if (ui_mode == UI_DIPLOMACY && ui_dipl_stage == 2) {
                     freeciv_request_diplomacy_cancel(ui_dipl_counterpart);
                 }
@@ -418,7 +416,7 @@ int main(int argc, char* argv[])
             }
 
             // Y (research only): toggle flat researchable list <-> tiered
-            // tech-tree view (handoff.md §8.4). Free to repurpose here - Y
+            // tech-tree view. Free to repurpose here - Y
             // only takes a garrisoned unit out while UI_CITY is open (above).
             // Different scroll units between the two views (techs vs
             // tier-rows), so reset it rather than carry over a stale offset.
@@ -429,7 +427,7 @@ int main(int argc, char* argv[])
         } else if (ui_mode == UI_RATES) {
             if (kDown & KEY_B) ui_mode = UI_MAP;
         } else if (selected_unit_id >= 0 && ui_goto_armed) {
-            // Goto-target sub-mode (handoff.md §2c): the next map tap below
+            // Goto-target sub-mode: the next map tap below
             // supplies the destination, so D-Pad move/action input is
             // suppressed here - only B cancels back to plain unit control.
             if (kDown & KEY_B) {
@@ -536,7 +534,7 @@ int main(int argc, char* argv[])
                 touch_consumed_this_press = false; // fresh press
             }
 
-            // Action bar (handoff.md §2) lives on the bottom-screen right
+            // Action bar lives on the bottom-screen right
             // edge and is checked FIRST, before any tile-select/arm logic,
             // so a tap on the strip never also arms a unit on the tile
             // underneath it. Edge-triggered (kDown) so opening a panel
@@ -565,15 +563,15 @@ int main(int argc, char* argv[])
                     } else if (touch.py >= ACTIONBAR_GOTO_Y && touch.py < ACTIONBAR_GOTO_Y + ACTIONBAR_BTN_H) {
                         // Only meaningful with a unit armed - a no-op tap
                         // otherwise, same as the SAV/etc buttons never
-                        // checking preconditions either (handoff.md §2c).
+                        // checking preconditions either.
                         if (selected_unit_id >= 0) {
                             ui_goto_armed = true;
                         }
                     }
                 }
             } else if (ui_goto_armed) {
-                // Goto-target sub-mode: the next map tap is the destination
-                // (handoff.md §2c). Edge-triggered (kDown) so dragging the
+                // Goto-target sub-mode: the next map tap is the destination.
+                // Edge-triggered (kDown) so dragging the
                 // stylus across several tiles doesn't fire multiple gotos.
                 // Tapping the armed unit's own tile again cancels instead of
                 // issuing a (meaningless) goto-to-self.
@@ -623,7 +621,7 @@ int main(int argc, char* argv[])
                     // A pov-owned city tile opens the city screen - takes
                     // priority over unit-arming on a tile that has both, since
                     // units are moved from the map and cities are managed from
-                    // their own screen (handoff.md §3.4). Anything else (empty,
+                    // their own screen. Anything else (empty,
                     // enemy, a bare pov unit) falls through to the existing
                     // unit-arm/disarm rule - a single interaction mode, no
                     // separate cancel control needed.
@@ -660,7 +658,7 @@ int main(int argc, char* argv[])
             if (ui_mode == UI_CITY) {
                 // NOW/QUEUE toggle lives in the header band, above the list/
                 // footer rows below - checked first so it can never collide
-                // with them (handoff.md §6.4).
+                // with them.
                 if (px >= CITY_TOGGLE_X && px < CITY_TOGGLE_X + CITY_TOGGLE_W
                     && py >= CITY_TOGGLE_Y && py < CITY_TOGGLE_Y + CITY_TOGGLE_H) {
                     ui_worklist_queue_mode = !ui_worklist_queue_mode;
@@ -734,7 +732,7 @@ int main(int argc, char* argv[])
                         ui_mode = UI_MAP;
                     }
                 } else if (py >= DIPLO_ADDCLAUSE_Y && py < DIPLO_ADDCLAUSE_Y + DIPLO_ADDCLAUSE_H) {
-                    // Fixed add-clause menu - giver is always pov (§7.4 v1).
+                    // Fixed add-clause menu - giver is always pov.
                     int slot_w = DIPLO_ADDCLAUSE_BTN_W + DIPLO_ADDCLAUSE_GAP;
                     int btn = px / slot_w;
                     int rel = px % slot_w;
@@ -759,14 +757,13 @@ int main(int argc, char* argv[])
                     if (px < DIPLO_FOOTER_SPLIT1) {
                         freeciv_request_diplomacy_accept(ui_dipl_counterpart);
                     } else if (px < DIPLO_FOOTER_SPLIT2) {
-                        // Cancel: back to the player picker, per handoff.md §7.4.
+                        // Cancel: back to the player picker.
                         freeciv_request_diplomacy_cancel(ui_dipl_counterpart);
                         ui_dipl_stage = 1;
                         ui_scroll = 0;
                     } else {
                         // Close: also cancels, to avoid an orphaned meeting
-                        // with no "resume" entry point in v1 (§7.4's own
-                        // recommendation).
+                        // with no "resume" entry point.
                         freeciv_request_diplomacy_cancel(ui_dipl_counterpart);
                         ui_mode = UI_MAP;
                     }
@@ -881,11 +878,11 @@ int main(int argc, char* argv[])
             }
 
             // Refresh whichever modal snapshot is open, once per !busy frame
-            // (handoff.md §7.4 - the buildable/researchable set can change
+            // (the buildable/researchable set can change
             // between frames, e.g. a tech completing or a building
             // finishing). A city can also be captured/destroyed while its
             // screen is open; re-resolving by id every frame and dropping
-            // back to UI_MAP on invalidation (§3.5) means no raw
+            // back to UI_MAP on invalidation means no raw
             // struct city*/struct player* is ever held across frames.
             if (ui_mode == UI_CITY) {
                 get_city_info(ui_city_id, &ui_city_info);
@@ -900,7 +897,7 @@ int main(int argc, char* argv[])
 
                     // Garrison may have shrunk (unit taken out, disbanded,
                     // city captured mid-refresh) - keep the L/R cursor in
-                    // bounds so Y never indexes a stale/OOB entry (§3.5).
+                    // bounds so Y never indexes a stale/OOB entry.
                     if (ui_city_info.garrison_count == 0) {
                         ui_garrison_sel = 0;
                     } else if (ui_garrison_sel >= ui_city_info.garrison_count) {
@@ -952,7 +949,7 @@ int main(int argc, char* argv[])
                     } else if (ui_dipl_seen_active) {
                         // The meeting was open and now isn't - resolved
                         // (both accepted) or canceled from the other side.
-                        // Auto-return to the map (handoff.md §7.4 stage 3).
+                        // Auto-return to the map.
                         // If it's simply not-yet-open (CMD_DIPLOMACY_INIT
                         // queued but not yet drained server-side),
                         // ui_dipl_seen_active is still false and we keep
@@ -965,7 +962,7 @@ int main(int argc, char* argv[])
 
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 
-        // v2 busy-modal polish (handoff.md §4): the full-screen "Processing"
+        // Busy vs. modal: the full-screen "Processing"
         // overlay is reserved for UI_MAP, where a busy step is genuinely
         // long (world-gen, end-turn) and there's no map to show instead. Any
         // other mode instead keeps rendering its last cached !busy snapshot

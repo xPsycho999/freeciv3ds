@@ -1,5 +1,5 @@
 rulesetdir classic
-set topology ""        # overhead - matches the square renderer (STATUS.md O5)
+set topology ""        # overhead - matches the square renderer
 set mapsize XYSIZE
 set xsize 20
 set ysize 16           # tiny map => fast gen AND fast AI contact. 16 is Freeciv's actual floor
