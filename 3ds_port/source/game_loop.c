@@ -32,6 +32,8 @@
 #include "hand_gen.h"
 #include "diptreaty.h"
 #include "savemain.h"
+#include "events.h"
+#include "featured_text.h"
 #include "pf_tools.h"
 #include <string.h>
 #include <stdlib.h>
@@ -445,8 +447,22 @@ void freeciv_request_diplomacy_accept(int counterpart)
     enqueue_cmd(CMD_DIPLOMACY_ACCEPT, counterpart, 0, 0, 0);
 }
 
-void freeciv_request_save_game(void)
+static char s_save_name[SAVE_NAME_MAX + 1];
+
+void freeciv_request_save_game(const char *name)
 {
+    int n = 0;
+    bool usable = false;
+    for (const char *c = name; *c && n < SAVE_NAME_MAX; c++) {
+        if (((unsigned char)*c & 0xC0) == 0x80) {
+            continue; // rest of a UTF-8 character already replaced by one '_'
+        }
+        bool ok = (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z')
+                  || (*c >= 'A' && *c <= 'Z') || *c == '-';
+        s_save_name[n++] = ok ? *c : '_';
+        usable = usable || ok;
+    }
+    s_save_name[usable ? n : 0] = '\0';
     enqueue_cmd(CMD_SAVE_GAME, 0, 0, 0, 0);
 }
 
@@ -546,11 +562,17 @@ static void do_context_action(struct player *pov, struct unit *punit)
         int unit_id = punit->id;
         unit_do_action(pov, punit->id, tile_index(ptile), 0,
                        city_name_suggestion(pov, ptile), ACTION_FOUND_CITY);
-        // Freeciv explains a refusal (too close to a city, no moves left...)
-        // in a chat message this port doesn't show. Founding uses up the unit.
+        // Founding uses up the unit. Freeciv refuses without saying why.
         if (game_unit_by_number(unit_id)) {
-            fc_strlcpy(s_action_notice, "Can't found a city here",
-                       sizeof(s_action_notice));
+            const char *why = "Can't found a city here";
+            if (tile_city(ptile)) {
+                why = "There is already a city here";
+            } else if (citymindist_prevents_city_on_tile(&(wld.map), ptile)) {
+                why = "Too close to another city";
+            } else if (punit->moves_left <= 0) {
+                why = "No moves left this turn";
+            }
+            fc_strlcpy(s_action_notice, why, sizeof(s_action_notice));
         }
         return;
     }
@@ -764,12 +786,22 @@ void freeciv3ds_process_pending_actions(void)
             handle_diplomacy_accept_treaty_req(pov, cmd.a);
             break;
         case CMD_SAVE_GAME: {
-            // Auto-named by turn, matching the autosave convention;
-            // there is no name-entry keyboard yet. cwd is already
-            // sdmc:/3ds/freeciv/saves (init_freeciv()), so this bare filename lands there.
+            // cwd is already sdmc:/3ds/freeciv/saves (init_freeciv()), so
+            // this bare filename lands there.
             char name[64];
-            fc_snprintf(name, sizeof(name), "3ds-T%d", game.info.turn);
+            if (s_save_name[0]) {
+                fc_strlcpy(name, s_save_name, sizeof(name));
+            } else {
+                fc_snprintf(name, sizeof(name), "3ds-T%d", game.info.turn);
+            }
+            // Index the autosaves so far, then this save, so the load picker
+            // lists it in the order it was made rather than in readdir order.
+            // The picker is only reachable before a game starts, so nothing
+            // else is using get_save_files() now.
+            SaveFile newest;
+            get_save_files(&newest, 1);
             save_game(name, "User request", FALSE);
+            get_save_files(&newest, 1);
             break;
         }
         }
@@ -930,6 +962,102 @@ void get_tile_info(int x, int y, TileInfo *out)
         int w_owner = (w_tile && w_tile->owner) ? player_index(w_tile->owner) : -1;
         out->border_w = (w_owner != out->tile_owner);
     }
+}
+
+void get_tile_details(int x, int y, TileDetails *out)
+{
+    memset(out, 0, sizeof(*out));
+    struct tile *ptile = port_native_tile(x, y);
+    struct player *pov = get_pov_player();
+    if (!ptile || !tile_terrain(ptile)
+        || (pov && tile_get_known(ptile, pov) == TILE_UNKNOWN)) {
+        return;
+    }
+    out->explored = true;
+    fc_strlcpy(out->terrain, terrain_name_translation(tile_terrain(ptile)),
+               sizeof(out->terrain));
+    extra_type_iterate(pextra) {
+        if (tile_has_extra(ptile, pextra)) {
+            if (out->extras[0]) {
+                fc_strlcat(out->extras, ", ", sizeof(out->extras));
+            }
+            fc_strlcat(out->extras, extra_name_translation(pextra), sizeof(out->extras));
+        }
+    } extra_type_iterate_end;
+    out->food = city_tile_output(NULL, ptile, FALSE, O_FOOD);
+    out->shields = city_tile_output(NULL, ptile, FALSE, O_SHIELD);
+    out->trade = city_tile_output(NULL, ptile, FALSE, O_TRADE);
+}
+
+// --- Message log ------------------------------------------------------------
+// Written on the server thread by the hook below, read by get_message_lines()
+// only while the server is parked.
+#define MESSAGE_LOG_LINES 32
+static MessageLine s_messages[MESSAGE_LOG_LINES];
+static int s_message_total = 0; // lines ever added; the newest is at (total - 1)
+
+static void add_message_line(const char *text, int len)
+{
+    MessageLine *line = &s_messages[s_message_total++ % MESSAGE_LOG_LINES];
+    fc_strlcpy(line->text, text, MIN((size_t)len + 1, sizeof(line->text)));
+    line->turn = game.info.turn;
+}
+
+// Called from server/notify.c (see port-patches/) for every message Freeciv
+// addresses to the pov player.
+void freeciv3ds_on_message(enum event_type event, const char *message)
+{
+    switch (event) {
+    // Turn bookkeeping, server settings and debug output.
+    case E_TURN_BELL:
+    case E_NEXT_YEAR:
+    case E_GAME_START:
+    case E_REPORT:
+    case E_BROADCAST_REPORT:
+    case E_SETTING:
+    case E_CONNECTION:
+    case E_CHAT_MSG:
+    case E_CHAT_ERROR:
+    case E_MESSAGE_WALL:
+    case E_AI_DEBUG:
+    case E_LOG_ERROR:
+    case E_LOG_FATAL:
+    case E_DEPRECATION_WARNING:
+    case E_BEGINNER_HELP:
+        return;
+    default:
+        break;
+    }
+
+    char plain[256]; // city and unit names arrive as link markup
+    featured_text_to_plain_text(message, plain, sizeof(plain), NULL, FALSE);
+    const char *p = plain;
+    while (*p) {
+        int len = strlen(p);
+        if (len >= MESSAGE_LINE_LEN) {
+            len = MESSAGE_LINE_LEN - 1;
+            while (len > 0 && p[len] != ' ') {
+                len--;
+            }
+            if (len == 0) {
+                len = MESSAGE_LINE_LEN - 1; // one endless word
+            }
+        }
+        add_message_line(p, len);
+        p += len;
+        while (*p == ' ') {
+            p++;
+        }
+    }
+}
+
+int get_message_lines(MessageLine *out, int max)
+{
+    int n = MIN(MIN(max, s_message_total), MESSAGE_LOG_LINES);
+    for (int i = 0; i < n; i++) {
+        out[i] = s_messages[(s_message_total - n + i) % MESSAGE_LOG_LINES];
+    }
+    return n;
 }
 
 int select_pov_unit_on_tile(int x, int y, int current_id, bool advance)
@@ -1179,6 +1307,7 @@ void get_civ_info(CivInfo *out)
     }
 
     out->gold = pov->economic.gold;
+    out->gold_per_turn = player_get_expected_income(pov);
     out->tax = pov->economic.tax;
     out->lux = pov->economic.luxury;
     out->sci = pov->economic.science;

@@ -14,8 +14,6 @@ static C2D_TextBuf g_textBuf;
 
 static C2D_TextBuf s_staticTextBuf;
 static C2D_Text s_txt_title;
-static C2D_Text s_txt_sel_tile_label;
-static C2D_Text s_txt_empty;
 static C2D_Text s_txt_tap_map_hint;
 static C2D_Text s_txt_selected_dpad_move;
 static C2D_Text s_txt_selected_tap_next;
@@ -172,8 +170,6 @@ void render_init(void)
 
     s_staticTextBuf = C2D_TextBufNew(4096);
     C2D_TextParse(&s_txt_title, s_staticTextBuf, "Freeciv 3DS");
-    C2D_TextParse(&s_txt_sel_tile_label, s_staticTextBuf, "Selected tile");
-    C2D_TextParse(&s_txt_empty, s_staticTextBuf, "Empty");
     C2D_TextParse(&s_txt_tap_map_hint, s_staticTextBuf, "Tap the map to select a tile.");
     C2D_TextParse(&s_txt_selected_dpad_move, s_staticTextBuf, "Selected - D-Pad: move");
     C2D_TextParse(&s_txt_selected_tap_next, s_staticTextBuf, "Tap again: next unit");
@@ -205,8 +201,6 @@ void render_init(void)
     C2D_TextParse(&s_txt_y_flat_list, s_staticTextBuf, "Y: Flat List");
 
     C2D_TextOptimize(&s_txt_title);
-    C2D_TextOptimize(&s_txt_sel_tile_label);
-    C2D_TextOptimize(&s_txt_empty);
     C2D_TextOptimize(&s_txt_tap_map_hint);
     C2D_TextOptimize(&s_txt_selected_dpad_move);
     C2D_TextOptimize(&s_txt_selected_tap_next);
@@ -444,6 +438,20 @@ void render_deinit(void)
     }
 }
 
+// Like draw_text(), but shrinks the text if it would be wider than max_w.
+static void draw_text_fit(float x, float y, float scale, float max_w, u32 color, const char *str)
+{
+    C2D_Text txt;
+    float w = 0.0f;
+    C2D_TextParse(&txt, g_textBuf, str);
+    C2D_TextOptimize(&txt);
+    C2D_TextGetDimensions(&txt, scale, scale, &w, NULL);
+    if (w > max_w) {
+        scale *= max_w / w;
+    }
+    C2D_DrawText(&txt, C2D_WithColor, x, y, 0.0f, scale, scale, color);
+}
+
 static void draw_hollow_rect(float x, float y, float w, float h, float thickness, u32 color)
 {
     C2D_DrawRectSolid(x, y, 0.5f, w, thickness, color);
@@ -452,7 +460,7 @@ static void draw_hollow_rect(float x, float y, float w, float h, float thickness
     C2D_DrawRectSolid(x + w - thickness, y, 0.5f, thickness, h, color);
 }
 
-void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit_id,
+void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
                        int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y)
 {
     C2D_TextBufClear(g_textBuf);
@@ -476,82 +484,99 @@ void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit
         draw_text(310, 8, 0.6f, white, line);
     }
 
-    // --- Turn / status line (in the body, where it is reliably visible) ---
+    // Everything in the left column ends before the minimap panel at x=228.
+    const float COL_W = 214.0f;
+
+    // --- Treasury and research ---
     if (turn > 0) {
-        snprintf(line, sizeof(line), "Turn %d", turn);
+        const CivInfo *civ = &hud->civ;
+        snprintf(line, sizeof(line), "Gold %d (%+d)", civ->gold, civ->gold_per_turn);
+        draw_text_fit(8, 36, 0.55f, COL_W, C2D_Color32(0xFF, 0xE0, 0x60, 0xFF), line);
+        if (civ->research_turns >= 0) {
+            snprintf(line, sizeof(line), "%s: %d turn%s", civ->research_name,
+                     civ->research_turns, civ->research_turns == 1 ? "" : "s");
+        } else {
+            snprintf(line, sizeof(line), "%s: no science yet", civ->research_name);
+        }
+        draw_text_fit(8, 51, 0.5f, COL_W, C2D_Color32(0x90, 0xD0, 0xFF, 0xFF), line);
     } else {
-        snprintf(line, sizeof(line), "Generating world...");
+        draw_text(8, 40, 0.7f, white, "Generating world...");
     }
-    draw_text(8, 40, 0.7f, white, line);
 
     // --- Selected tile panel ---
-    C2D_DrawText(&s_txt_sel_tile_label, C2D_WithColor, 8, 68, 0.0f, 0.6f, 0.6f, label);
     if (sel && sel_x >= 0) {
-        snprintf(line, sizeof(line), "(%d, %d)", sel_x, sel_y);
-        draw_text(150, 68, 0.6f, dim, line);
+        const TileDetails *tile = &hud->tile;
+        snprintf(line, sizeof(line), "(%d, %d) %s", sel_x, sel_y,
+                 tile->explored ? tile->terrain : "Unexplored");
+        draw_text_fit(8, 70, 0.6f, COL_W, white, line);
+        if (tile->explored) {
+            snprintf(line, sizeof(line), "Food %d  Shields %d  Trade %d",
+                     tile->food, tile->shields, tile->trade);
+            draw_text_fit(8, 87, 0.5f, COL_W, dim, line);
+            draw_text_fit(8, 101, 0.45f, COL_W, label, tile->extras);
+        }
 
-        float y = 96;
-        if (sel->city_owner >= 0) {
+        float y = 116;
+        if (tile->explored && sel->city_owner >= 0) {
             snprintf(line, sizeof(line), "City: %s  (size %d, P%d)",
                      sel->city_name[0] ? sel->city_name : "?",
                      sel->city_size, sel->city_owner);
-            draw_text(8, y, 0.6f, owner_color(sel->city_owner), line);
-            y += 26;
+            draw_text_fit(8, y, 0.55f, COL_W, owner_color(sel->city_owner), line);
+            y += 17;
         }
-        if (sel->unit_owner >= 0) {
+        // The map hides units under fog of war, so don't name them here.
+        if (sel->visibility == 2 && sel->unit_owner >= 0) {
             snprintf(line, sizeof(line), "Unit: %s  x%d (P%d)",
                      sel->unit_name[0] ? sel->unit_name : "?",
                      sel->num_units, sel->unit_owner);
-            draw_text(8, y, 0.6f, owner_color(sel->unit_owner), line);
-            y += 26;
+            draw_text_fit(8, y, 0.55f, COL_W, owner_color(sel->unit_owner), line);
+            y += 17;
 
             if (armed_unit_id >= 0) {
-                // Keep each line clear of the minimap panel's left edge (x=228):
-                // the actions are split across the lines rather than one long row
-                // (the old single "B: Fortify/Sentry  X: Action  Y: Disband" ran
-                // under the map).
                 u32 selected = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
                 if (sel->unit_activity[0]) {
                     snprintf(line, sizeof(line), "Now: %s", sel->unit_activity);
-                    draw_text(8, y, 0.55f, selected, line);
+                    draw_text_fit(8, y, 0.5f, COL_W, selected, line);
                 } else {
                     C2D_DrawText(sel->num_units > 1 ? &s_txt_selected_tap_next : &s_txt_selected_dpad_move,
-                                 C2D_WithColor, 8, y, 0.0f, 0.55f, 0.55f, selected);
+                                 C2D_WithColor, 8, y, 0.0f, 0.5f, 0.5f, selected);
                 }
-                y += 20;
+                y += 15;
                 C2D_DrawText(&s_txt_selected_actions_hint, C2D_WithColor, 8, y, 0.0f, 0.5f, 0.5f, selected);
-                y += 20;
+                y += 15;
                 C2D_DrawText(&s_txt_goto_button_hint, C2D_WithColor, 8, y, 0.0f, 0.5f, 0.5f, selected);
-                y += 22;
             }
         }
-        if (sel->city_owner < 0 && sel->unit_owner < 0) {
-            C2D_DrawText(&s_txt_empty, C2D_WithColor, 8, y, 0.0f, 0.6f, 0.6f, dim);
-        }
     } else {
-        C2D_DrawText(&s_txt_tap_map_hint, C2D_WithColor, 8, 96, 0.0f, 0.55f, 0.55f, label);
+        C2D_DrawText(&s_txt_tap_map_hint, C2D_WithColor, 8, 76, 0.0f, 0.55f, 0.55f, label);
     }
 
-    // --- Controls hint ---
+    // --- Bottom strip: goto prompt, else messages, else the controls ---
+    C2D_DrawRectSolid(0, 198, 0.0f, 400, 1, C2D_Color32(0x40, 0x58, 0x74, 0xFF));
     if (goto_armed) {
-        // Overrides the normal hint entirely while armed -
+        // Overrides the strip entirely while armed -
         // this is the only input that matters until the next map tap lands.
         u32 warn = C2D_Color32(0xFF, 0xD0, 0x40, 0xFF);
-        C2D_DrawText(&s_txt_goto_destination_hint, C2D_WithColor, 8, 200, 0.0f, 0.55f, 0.55f, warn);
-        C2D_DrawText(&s_txt_goto_cancel_hint, C2D_WithColor, 8, 218, 0.0f, 0.5f, 0.5f, warn);
+        C2D_DrawText(&s_txt_goto_destination_hint, C2D_WithColor, 8, 202, 0.0f, 0.55f, 0.55f, warn);
+        C2D_DrawText(&s_txt_goto_cancel_hint, C2D_WithColor, 8, 220, 0.0f, 0.5f, 0.5f, warn);
+    } else if (hud->message_count > 0) {
+        for (int i = 0; i < hud->message_count; i++) {
+            const MessageLine *msg = &hud->messages[i];
+            // Most messages come from ending the previous turn, before the
+            // turn number goes up.
+            draw_text_fit(8, 200 + 13 * i, 0.43f, 384.0f,
+                          msg->turn >= turn - 1 ? white : label, msg->text);
+        }
     } else {
-        C2D_DrawText(&s_txt_controls_hint_1, C2D_WithColor, 8, 200, 0.0f, 0.5f, 0.5f, label);
-        C2D_DrawText(&s_txt_controls_hint_2, C2D_WithColor, 8, 218, 0.0f, 0.5f, 0.5f, label);
+        C2D_DrawText(&s_txt_controls_hint_1, C2D_WithColor, 8, 202, 0.0f, 0.5f, 0.5f, label);
+        C2D_DrawText(&s_txt_controls_hint_2, C2D_WithColor, 8, 220, 0.0f, 0.5f, 0.5f, label);
     }
 
     // --- Minimap drawing ---
     if (s_minimap_initialized) {
-        // Minimap panel box. Kept to the right of x=228 so it clears the persistent
-        // left-column text ("Selected tile (NN, NN)" value ends ~x220, the "Unit: ..."
-        // line ends ~x210) — earlier it started at x=180 and the map grey overlapped
-        // that text. Map is scaled uniformly to fit inside PANEL_W x PANEL_H and
-        // centered in the box.
-        const float PANEL_X = 228.0f, PANEL_Y = 40.0f, PANEL_W = 168.0f, PANEL_H = 180.0f;
+        // Minimap panel box, right of the left column (COL_W) and above the
+        // bottom strip. Map is scaled uniformly to fit and centered in the box.
+        const float PANEL_X = 228.0f, PANEL_Y = 38.0f, PANEL_W = 168.0f, PANEL_H = 156.0f;
         float scale_x = PANEL_W / s_map_w;
         float scale_y = PANEL_H / s_map_h;
         float S = scale_x < scale_y ? scale_x : scale_y;

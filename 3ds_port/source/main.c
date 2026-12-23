@@ -77,6 +77,24 @@ typedef enum { APP_START_MENU, APP_LOAD_PICKER, APP_GAME } AppState;
 // ~1.5s at the 3DS's fixed 60fps.
 #define TOAST_FRAMES 90
 
+#define SAVE_NAME_BUF (SAVE_NAME_MAX * 3 + 1) // UTF-8 from the keyboard
+
+// Ask for a save name on the system keyboard, prefilled with the automatic
+// "3ds-T<turn>" name. Returns false if the player cancelled. Blocks, so call
+// it between frames; the suspend hook in fc3ds_server.c covers the applet too.
+static bool ask_save_name(char *out, size_t outsz)
+{
+    static SwkbdState kb;
+    char initial[32];
+    snprintf(initial, sizeof(initial), "3ds-T%d", get_game_turn());
+    swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, SAVE_NAME_MAX);
+    swkbdSetValidation(&kb, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
+    swkbdSetInitialText(&kb, initial);
+    swkbdSetHintText(&kb, "Save name");
+    swkbdSetButton(&kb, SWKBD_BUTTON_RIGHT, "Save", true);
+    return swkbdInputText(&kb, out, outsz) == SWKBD_BUTTON_RIGHT;
+}
+
 #define MAX_BUILD_OPTIONS 200 // classic ruleset: <90 improvements + ~50 units
 #define MAX_TECH_OPTIONS  100 // classic ruleset: <90 techs total
 #define MAX_TECH_TREE_NODES 100 // every tech in the ruleset, not just researchable ones
@@ -231,6 +249,7 @@ int main(int argc, char* argv[])
     static BuildOption ui_build_opts[MAX_BUILD_OPTIONS];
     int ui_build_count = 0;
     CivInfo ui_civ_info;
+    static HudInfo hud; // top-screen snapshot, refreshed every !busy frame
     static TechOption ui_tech_opts[MAX_TECH_OPTIONS];
     int ui_tech_count = 0;
     static TechNode ui_tech_tree[MAX_TECH_TREE_NODES];
@@ -561,10 +580,13 @@ int main(int argc, char* argv[])
                         ui_scroll = 0;
                         ui_dipl_stage = 1;
                     } else if (touch.py >= ACTIONBAR_SAVE_Y && touch.py < ACTIONBAR_SAVE_Y + ACTIONBAR_BTN_H) {
-                        freeciv_request_save_game();
-                        snprintf(toast_text, sizeof(toast_text), "Saved");
-                        toast_frames = TOAST_FRAMES;
-                        save_in_flight = true;
+                        char save_name[SAVE_NAME_BUF];
+                        if (ask_save_name(save_name, sizeof(save_name))) {
+                            freeciv_request_save_game(save_name);
+                            snprintf(toast_text, sizeof(toast_text), "Saved");
+                            toast_frames = TOAST_FRAMES;
+                            save_in_flight = true;
+                        }
                     } else if (touch.py >= ACTIONBAR_GOTO_Y && touch.py < ACTIONBAR_GOTO_Y + ACTIONBAR_BTN_H) {
                         // Only meaningful with a unit armed - a no-op tap
                         // otherwise, same as the SAV/etc buttons never
@@ -878,9 +900,15 @@ int main(int argc, char* argv[])
             if (sel_x >= 0) {
                 get_tile_info(sel_x, sel_y, &sel_info);
                 tile_info_show_unit(&sel_info, sel_x, sel_y, selected_unit_id);
+                get_tile_details(sel_x, sel_y, &hud.tile);
                 have_sel = true;
             } else {
                 have_sel = false;
+            }
+
+            if (ui_mode == UI_MAP) {
+                get_civ_info(&hud.civ);
+                hud.message_count = get_message_lines(hud.messages, HUD_MESSAGE_LINES);
             }
 
             // Refresh whichever modal snapshot is open, once per !busy frame
@@ -1025,7 +1053,7 @@ int main(int argc, char* argv[])
                 break;
             case UI_MAP:
             default:
-                render_top_screen(have_sel ? &sel_info : NULL, sel_x, sel_y, selected_unit_id,
+                render_top_screen(have_sel ? &sel_info : NULL, &hud, sel_x, sel_y, selected_unit_id,
                                   last_touch_px, last_touch_py, ui_goto_armed, cam_x, cam_y);
                 break;
             }

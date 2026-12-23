@@ -18,7 +18,7 @@ void render_deinit(void);
 // touch_px/touch_py is the last raw touch position (-1 if none) for debugging.
 // goto_armed is true while main.c is waiting for the next map tap to supply
 // a goto destination - swaps the control hint accordingly.
-void render_top_screen(const TileInfo *sel, int sel_x, int sel_y, int armed_unit_id,
+void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
                        int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y);
 
 // sel_x/sel_y is the selected tile, or -1 for none.

@@ -91,6 +91,22 @@ typedef struct {
     int city_owner;
 } MinimapTileInfo;
 
+// What a tile is worth, for the top screen. Separate from TileInfo because
+// working out the yields is too slow to do for every tile drawn on the map.
+typedef struct {
+    bool explored;      // false: nothing below is filled in
+    char terrain[32];
+    char extras[80];    // "River, Road, Silk"; empty if there are none
+    int  food, shields, trade;
+} TileDetails;
+
+// One line of the message log. Long messages are split over several lines.
+#define MESSAGE_LINE_LEN 72
+typedef struct {
+    char text[MESSAGE_LINE_LEN];
+    int  turn;
+} MessageLine;
+
 
 // Cap on how many garrisoned units a CityInfo snapshot can enumerate
 // individually - population loop clamps to this.
@@ -140,6 +156,7 @@ typedef struct {
 // Snapshot of the pov player's civilization-level state (economy + research).
 typedef struct {
     int  gold;
+    int  gold_per_turn;
     int  tax, lux, sci;
     int  max_rate;
     int  researching;        // tech id; A_UNSET/A_FUTURE are valid values
@@ -151,6 +168,15 @@ typedef struct {
     int  target_government_id;  // Government_type_id mid-revolution is switching to, -1 if none
     int  revolution_turns;      // turns until target_government_id takes effect, 0 if none
 } CivInfo;
+
+// Everything the top screen shows besides the selected tile's TileInfo.
+#define HUD_MESSAGE_LINES 3
+typedef struct {
+    CivInfo civ;
+    TileDetails tile;
+    MessageLine messages[HUD_MESSAGE_LINES]; // oldest first
+    int message_count;
+} HudInfo;
 
 // One entry in the list of governments the pov player could revolt to.
 // available mirrors can_change_to_government() so the
@@ -227,11 +253,16 @@ void init_freeciv(bool is_new_3ds);
 void step_freeciv(u32 kDown, u32 kHeld);
 void deinit_freeciv(void);
 
-// Queue an on-demand save of the current game, auto-named "3ds-T<turn>"
-// (same convention as the existing autosaves). Runs on the server thread
-// via save_game() (freeciv/server/savegame/savemain.c).
-// No-op (queues nothing useful, but harmless) if no game is running yet.
-void freeciv_request_save_game(void);
+// Longest save name freeciv_request_save_game() keeps. The load picker's
+// SaveFile.filename also has to fit ".sav.gz".
+#define SAVE_NAME_MAX 40
+
+// Queue an on-demand save of the current game under the given name.
+// Characters Freeciv doesn't accept in a filename become '_'; a name with
+// nothing usable in it falls back to "3ds-T<turn>". An existing save of the
+// same name is overwritten. Runs on the server thread via save_game().
+// Call only while !fc3ds_server_is_busy(): the name is passed outside the ring.
+void freeciv_request_save_game(const char *name);
 
 // One entry in the saves-directory listing for the load file-picker.
 // filename is a bare name suitable for passing
@@ -300,6 +331,13 @@ void freeciv_request_city_worklist_remove(int city_id, int index);
 
 // Fill *out with the pov player's economy/research state. !busy only.
 void get_civ_info(CivInfo *out);
+
+// !busy only, like get_civ_info().
+void get_tile_details(int x, int y, TileDetails *out);
+
+// Copy out the newest message lines, oldest first. Returns the count written.
+// !busy only.
+int get_message_lines(MessageLine *out, int max);
 
 // Fill out[0..return) with the techs the pov player could set as their
 // current research target right now. Returns the count written, capped at
