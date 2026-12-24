@@ -55,7 +55,7 @@ if [ ! -f build-native/server/.libs/libfreeciv-srv.a ]; then
   mkdir -p build-native
   (cd build-native && ../configure --enable-client=no --enable-server --disable-shared --enable-static \
      --disable-nls --disable-icu --enable-ack-legacy --disable-ipv6 --enable-fcdb=no --enable-fcmp=no \
-     --enable-ruledit=no --enable-ruleup=no && make -j"$(nproc)") > native.log 2>&1
+     --enable-ruledit=no --enable-ruleup=no --enable-mapimg=no && make -j"$(nproc)") > native.log 2>&1
 fi
 
 source /etc/profile.d/devkit-env.sh
