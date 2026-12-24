@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.3.0 (not released yet)
+## v0.3.0 (2026-12-25)
 
 New:
 
