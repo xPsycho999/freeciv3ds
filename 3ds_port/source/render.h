@@ -335,13 +335,25 @@ void render_newgame_setup(const NewGameConfig *cfg, int selected_row);
 void render_nation_picker(int selected, int scroll, int total);
 
 // ---- Options panel (ui_panels.c builds the rows) ----
+// Each option has two choices side by side, so that both can be seen.
+#define OPTIONS_LIST_Y   38
+#define OPTIONS_ROW_H    42
+#define OPTIONS_CHOICE_X 126 // the left choice, the right one follows
+#define OPTIONS_CHOICE_W 93
+#define OPTIONS_MENU_W   150 // "Main menu", at the left of the footer
+
 typedef struct {
-    char text[64];
-    bool available; // false: drawn grey, and a tap does nothing
+    const char *name;
+    const char *choice[2]; // NULL for the main menu button
+    const char *help[2];   // what each choice does, up to two lines
+    const char *blocked;   // why it can't be changed now, or NULL
+    int current;           // 0 or 1
 } OptionLine;
 
-void render_options_top(void);
-void render_options_panel(const OptionLine *lines, int n);
+// The top screen explains the selected line.
+void render_options_top(const OptionLine *line);
+// selected == n: the main menu button, which is only there in a game.
+void render_options_panel(const OptionLine *lines, int n, int selected, bool in_game);
 
 // ---- Unit action menu (bottom screen, PANEL_* list layout) ----
 // Top screen reuses map_draw_top().

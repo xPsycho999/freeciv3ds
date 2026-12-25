@@ -204,8 +204,8 @@ void render_diplomacy_panel(int st, const char *cn, const PlayerOption *p, int p
                             const DiploInfo *d, const DiploState *ds) {}
 void render_messages_top(const MessageLine *l, int n, int s) {}
 void render_messages_panel(int n, int s) {}
-void render_options_top(void) {}
-void render_options_panel(const OptionLine *l, int n) {}
+void render_options_top(const OptionLine *l) {}
+void render_options_panel(const OptionLine *l, int n, int sel, bool in_game) {}
 void render_scores_top(const GameResult *res) {}
 void render_scores_panel(const GameResult *res) {}
 

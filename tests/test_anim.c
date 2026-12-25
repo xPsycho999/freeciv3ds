@@ -557,6 +557,21 @@ static void test_action_bar_labels_fit(void)
     s_text_w = 40.0f;
 }
 
+// The font of the console is wider than the one in the emulator.
+static void test_options_labels_fit(void)
+{
+    static const OptionLine line = { "Name", { "One", "Two" }, { "Help", "Help" }, NULL, 1 };
+    s_text_w = 130.0f;
+    render_init();
+    s_min_text_x = 1e9f;
+    s_max_text_x = -1e9f;
+    render_options_panel(&line, 1, 0, true);
+    CHECK(s_min_text_x >= 0.0f && s_max_text_x <= 320.0f, "the options go from %.1f to %.1f",
+          s_min_text_x, s_max_text_x);
+    render_deinit();
+    s_text_w = 40.0f;
+}
+
 // At the bottom of the map, where the strip of the turn was, beside the buttons.
 static void test_turn_banner_place(void)
 {
@@ -582,6 +597,7 @@ int main(void)
     test_input_during_slide();
     test_busy_reads_nothing();
     test_action_bar_labels_fit();
+    test_options_labels_fit();
     test_turn_banner_place();
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
     return s_failures != 0;

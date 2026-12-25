@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -421,34 +422,25 @@ static void messages_draw_bottom(void)
 // --- Options ----------------------------------------------------------------
 // One entry for each option. A new option is one more entry in OPTION_ROWS.
 typedef struct {
-    void (*label)(char *out, size_t n);
-    bool (*available)(void); // false: drawn grey, and a tap does nothing
-    void (*tap)(void);
+    const char *name;
+    const char *choice[2]; // the first one sets the bool, the second clears it
+    const char *help[2];   // what each choice does, up to two lines
+    size_t offset;         // of the bool in Options
+    const char *(*blocked)(void); // why it can't be changed now, or NULL
+    void (*change)(void);  // for more than changing the bool, or NULL
 } OptionRow;
 
 // False in the start menu: there is no camera, and no tile to keep in view.
 static bool s_options_in_game = false;
+static bool s_options_ask = false; // asking whether to leave the game
+static int s_option_sel = 0;       // OPTION_ROW_COUNT: the main menu button
 
-static void view_label(char *out, size_t n)
+static const char *view_blocked(void)
 {
-    snprintf(out, n, "Map view: %s%s", g_options.iso_view ? "Isometric" : "Overhead",
-             render_iso_ready() ? "" : " (sprites missing)");
+    return render_iso_ready() ? NULL : "The sprites of the isometric map are missing.";
 }
 
-static bool view_available(void)
-{
-    return render_iso_ready();
-}
-
-static void save_options(void)
-{
-    if (!options_save()) {
-        printf("Options: could not write the options file\n");
-        fflush(stdout);
-    }
-}
-
-static void view_tap(void)
+static void view_change(void)
 {
     ViewMode next = g_options.iso_view ? VIEW_OVERHEAD : VIEW_ISO;
     int tile_x = 0, tile_y = 0;
@@ -462,83 +454,66 @@ static void view_tap(void)
     if (s_options_in_game) {
         view_center_camera(tile_x, tile_y, &ui.cam_x, &ui.cam_y);
     }
-    save_options();
-}
-
-static void dpad_label(char *out, size_t n)
-{
-    snprintf(out, n, "D-Pad: %s", g_options.dpad_by_map ? "Map (up is north)"
-                                                        : "Screen (up is straight up)");
 }
 
 // The overhead view isn't turned, so there is nothing to choose in it.
-static bool dpad_available(void)
+static const char *dpad_blocked(void)
 {
-    return g_view == VIEW_ISO;
+    return g_view == VIEW_ISO ? NULL : "Only for the isometric map.";
 }
 
-static void dpad_tap(void)
-{
-    g_options.dpad_by_map = !g_options.dpad_by_map;
-    save_options();
-}
-
-static bool s_options_ask = false; // asking whether to leave the game
-
-static void menu_label(char *out, size_t n)
-{
-    snprintf(out, n, "Go to the main menu");
-}
-
-static bool always(void)
-{
-    return true;
-}
-
-static void menu_tap(void)
-{
-    s_options_ask = true;
-    s_question_wait = QUESTION_DELAY;
-}
-
-static void anim_label(char *out, size_t n)
-{
-    snprintf(out, n, "Animations: %s", g_options.anim_on ? "On" : "Off");
-}
-
-static void anim_tap(void)
-{
-    g_options.anim_on = !g_options.anim_on;
-    save_options();
-}
-
-static void autosaves_label(char *out, size_t n)
-{
-    if (g_options.tidy_autosaves) {
-        snprintf(out, n, "Autosaves: Keep the last %d", KEEP_AUTOSAVES);
-    } else {
-        snprintf(out, n, "Autosaves: Keep all");
-    }
-}
-
-static void autosaves_tap(void)
-{
-    g_options.tidy_autosaves = !g_options.tidy_autosaves;
-    save_options();
-}
+#define NUMBER_TEXT_(n) #n
+#define NUMBER_TEXT(n) NUMBER_TEXT_(n)
 
 static const OptionRow OPTION_ROWS[] = {
-    { view_label, view_available, view_tap },
-    { dpad_label, dpad_available, dpad_tap },
-    { anim_label, always, anim_tap },
-    { autosaves_label, always, autosaves_tap },
-    { menu_label, always, menu_tap }, // last: not in the start menu itself
+    { "Map view", { "Isometric", "Overhead" },
+      { "The map at an angle.", "The map straight from above, in squares." },
+      offsetof(Options, iso_view), view_blocked, view_change },
+    { "D-Pad", { "By map", "By screen" },
+      { "Up goes north on the map.\nThat is diagonal on the screen.", "Up goes straight up on the screen." },
+      offsetof(Options, dpad_by_map), dpad_blocked, NULL },
+    { "Animations", { "On", "Off" },
+      { "The start menu moves, and panels slide in.", "Nothing moves by itself." },
+      offsetof(Options, anim_on), NULL, NULL },
+    { "Autosaves", { "Last " NUMBER_TEXT(KEEP_AUTOSAVES), "All" },
+      { "Older autosaves are deleted, some each turn.\nSaves made with SAV always stay.",
+        "Nothing is deleted. Every turn adds a file\nto the SD card." },
+      offsetof(Options, tidy_autosaves), NULL, NULL },
 };
 #define OPTION_ROW_COUNT ((int)(sizeof(OPTION_ROWS) / sizeof(OPTION_ROWS[0])))
 
-static int option_rows(void)
+static bool *option_value(int row)
 {
-    return s_options_in_game ? OPTION_ROW_COUNT : OPTION_ROW_COUNT - 1;
+    return (bool *)((char *)&g_options + OPTION_ROWS[row].offset);
+}
+
+static const char *option_blocked(int row)
+{
+    return OPTION_ROWS[row].blocked ? OPTION_ROWS[row].blocked() : NULL;
+}
+
+static void option_choose(int row, int choice)
+{
+    bool *value = option_value(row);
+    if (option_blocked(row) || *value == (choice == 0)) {
+        return;
+    }
+    if (OPTION_ROWS[row].change) {
+        OPTION_ROWS[row].change();
+    } else {
+        *value = !*value;
+    }
+    if (!options_save()) {
+        printf("Options: could not write the options file\n");
+        fflush(stdout);
+    }
+}
+
+static void ask_main_menu(void)
+{
+    s_option_sel = OPTION_ROW_COUNT;
+    s_options_ask = true;
+    s_question_wait = QUESTION_DELAY;
 }
 
 void panel_open_options(bool in_game)
@@ -548,15 +523,30 @@ void panel_open_options(bool in_game)
     s_panel_open_frame = ui_anim_frame();
     s_options_in_game = in_game;
     s_options_ask = false;
+    s_option_sel = 0;
 }
 
 static void options_keys(u32 kDown)
 {
-    if (!(kDown & KEY_B)) return;
     if (s_options_ask) {
-        s_options_ask = false;
-    } else {
+        if (kDown & KEY_B) s_options_ask = false;
+        return;
+    }
+    if (kDown & KEY_B) {
         close_panel();
+        return;
+    }
+    int count = OPTION_ROW_COUNT + (s_options_in_game ? 1 : 0);
+    if (kDown & KEY_DUP)   s_option_sel = (s_option_sel + count - 1) % count;
+    if (kDown & KEY_DDOWN) s_option_sel = (s_option_sel + 1) % count;
+    if (s_option_sel == OPTION_ROW_COUNT) {
+        if (kDown & KEY_A) ask_main_menu();
+    } else if (kDown & KEY_DLEFT) {
+        option_choose(s_option_sel, 0);
+    } else if (kDown & KEY_DRIGHT) {
+        option_choose(s_option_sel, 1);
+    } else if (kDown & KEY_A) {
+        option_choose(s_option_sel, *option_value(s_option_sel) ? 1 : 0);
     }
 }
 
@@ -570,12 +560,19 @@ static void options_touch(int px, int py)
         return;
     }
     if (py >= PANEL_FOOTER_Y) {
-        close_panel();
+        if (s_options_in_game && px < OPTIONS_MENU_W) {
+            ask_main_menu();
+        } else {
+            close_panel();
+        }
         return;
     }
-    int row = hit_test_scroll_list(py, 0, option_rows());
-    if (row >= 0 && OPTION_ROWS[row].available()) {
-        OPTION_ROWS[row].tap();
+    if (py < OPTIONS_LIST_Y) return;
+    int row = (py - OPTIONS_LIST_Y) / OPTIONS_ROW_H;
+    if (row >= OPTION_ROW_COUNT) return;
+    s_option_sel = row; // a tap on the name only explains the option
+    if (px >= OPTIONS_CHOICE_X) {
+        option_choose(row, px < OPTIONS_CHOICE_X + OPTIONS_CHOICE_W ? 0 : 1);
     }
 }
 
@@ -585,9 +582,21 @@ static void options_refresh(void)
     if (s_question_wait > 0) s_question_wait--;
 }
 
+static OptionLine option_line(int row)
+{
+    if (row == OPTION_ROW_COUNT) {
+        return (OptionLine){ .name = "Main menu",
+                             .help = { "Leave this game. You can load the autosave\nof this turn later." } };
+    }
+    const OptionRow *r = &OPTION_ROWS[row];
+    return (OptionLine){ r->name, { r->choice[0], r->choice[1] }, { r->help[0], r->help[1] },
+                         option_blocked(row), *option_value(row) ? 0 : 1 };
+}
+
 static void options_draw_top(void)
 {
-    render_options_top();
+    OptionLine line = option_line(s_option_sel);
+    render_options_top(&line);
 }
 
 static void options_draw_bottom(void)
@@ -597,11 +606,10 @@ static void options_draw_bottom(void)
         return;
     }
     OptionLine lines[OPTION_ROW_COUNT];
-    for (int i = 0; i < option_rows(); i++) {
-        OPTION_ROWS[i].label(lines[i].text, sizeof(lines[i].text));
-        lines[i].available = OPTION_ROWS[i].available();
+    for (int i = 0; i < OPTION_ROW_COUNT; i++) {
+        lines[i] = option_line(i);
     }
-    render_options_panel(lines, option_rows());
+    render_options_panel(lines, OPTION_ROW_COUNT, s_option_sel, s_options_in_game);
 }
 
 // --- Unit menu --------------------------------------------------------------

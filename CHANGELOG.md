@@ -13,8 +13,10 @@ New:
 - **Turns:** the map stays on the screen while the other players move, with a small strip below it. The number
   and the year of the new turn follow in the same place.
 - **Animations:** panels, buttons and short messages slide in. "Animations" in the options turns all movement off.
+- **Options:** bigger rows show both choices of each option. The top screen explains the selected one, and the D-Pad
+  works too. In a game, Main menu is a button of its own.
 - **Autosaves:** the game keeps the last 20 and deletes older ones, up to 10 each turn. **This also applies to the
-  autosaves you already have.** To keep them all, set "Autosaves" in the options to "Keep all" before you play on.
+  autosaves you already have.** To keep them all, set "Autosaves" in the options to "All" before you play on.
   Saves made with SAV are never deleted.
 - **Performance log:** `sdmc:/3ds/freeciv/perf.log` lists how long each turn and its autosave took, and the frame rate.
   `perf-old.log` is the one of the run before. Attach them if you report that the game is slow.

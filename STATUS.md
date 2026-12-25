@@ -21,7 +21,9 @@ that, HOME in it, and quitting right after leaving.
 The animations passed a hardware test the same day: the start menu, turns, sliding panels, and HOME while the other
 players move. Turns did not feel slower with them. The button labels at the right edge, the turn banner on the bottom
 screen, and `perf.log` were confirmed after that. So was the load list on a thread of its own (`save_list.c`): 0.46 s for about 195
-saves instead of 8.6 s, with the menu at 60 frames a second.
+saves instead of 8.6 s, with the menu at 60 frames a second. HOME worked while the
+list was read and while a save was loading. During loading the engine can't stop, so `freeciv_out.log` then says "APT
+suspend timed out waiting for park".
 
 ## Open issues
 
@@ -31,16 +33,14 @@ saves instead of 8.6 s, with the menu at 60 frames a second.
 - **Turn processing is a bit slow.** Measured on a New 3DS XL with five AI civs, turns 16 to 31: 3.2 s growing to about
   5 s, 4.3 s on average. The autosave takes 1.25 to 1.3 s of every turn, about 30 %. Drawing is not the limit: 60 frames
   a second all the time, with 5 ms of CPU and 7 ms of GPU time per frame. Loading the save took 11.4 s.
+  Deleting 10 old autosaves takes 0.85 to 1.15 s more, in each turn until 20 are left. After that it is one a turn, not
+  measured yet. It could run on a thread of its own, like the load list.
 - **Thin strip of map right after world generation.** Rare, cause unknown; SELECT or a restart clears
   it. The `POV DIAG` log line in `ui_map.c` exists to catch this and can go once it is understood.
 
 Not verified on hardware:
 
-- Deleting old autosaves (`saves_after_autosave()`): how much longer a turn takes on the console. `freeciv_out.log` has
-  "Deleted ... old autosaves in ... ms", and `perf.log` counts it as part of the save.
-- HOME in the half second in which the load list is read. The test hit the loading of the save instead.
-- HOME while a save is loading: it works, but `freeciv_out.log` said "APT suspend timed out waiting for park" once,
-  because the engine can't stop during loading. The FS call that this is meant to prevent could still hang.
+- The new options screen: whether the texts fit with the wider font of the console.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never

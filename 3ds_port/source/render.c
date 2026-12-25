@@ -2376,46 +2376,121 @@ void render_nation_picker(int selected, int scroll, int total)
     p_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
 }
 
-void render_options_top(void)
+// A text of up to two lines.
+static float draw_help(float x, float y, u32 color, const char *text)
+{
+    char line[80];
+    while (*text) {
+        size_t n = strcspn(text, "\n");
+        snprintf(line, sizeof(line), "%.*s", (int)n, text);
+        draw_text_fit(x, y, 0.55f, 392.0f - x, color, line);
+        y += 18.0f;
+        text += n + (text[n] == '\n');
+    }
+    return y;
+}
+
+void render_options_top(const OptionLine *line)
 {
     C2D_TextBufClear(g_textBuf);
 
-    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
-    u32 dim   = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
+    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 dim    = C2D_Color32(0x98, 0xA4, 0xB4, 0xFF);
+    u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
 
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
     C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
     draw_text(8, 5, 0.85f, white, "Options");
-    draw_text(8, 40, 0.5f, dim, "Tap a row to change it. Changes are saved at once.");
-    draw_text(8, 56, 0.5f, dim, "File: sdmc:/3ds/freeciv/options.txt");
+    draw_text(12, 42, 0.75f, white, line->name);
+
+    float y = 74.0f;
+    if (!line->choice[0]) {
+        draw_help(12, y, white, line->help[0]);
+    }
+    for (int i = 0; i < 2 && line->choice[0]; i++) {
+        bool on = i == line->current;
+        float top = y;
+        draw_text(20, y, 0.6f, on ? accent : dim, line->choice[i]);
+        y = draw_help(20, y + 20.0f, on ? white : dim, line->help[i]);
+        if (on) {
+            C2D_DrawRectSolid(10, top + 2, 0.0f, 3, y - top - 2, accent);
+        }
+        y += 10.0f;
+    }
+    if (line->blocked) {
+        draw_text_fit(12, 196, 0.5f, 380.0f, C2D_Color32(0xF0, 0xA8, 0xA0, 0xFF), line->blocked);
+    }
+    draw_text_fit(12, 218, 0.45f, 380.0f, dim, line->choice[0] ? "D-Pad: select and change   B: Back"
+                                                               : "A: Main menu   B: Back");
 }
 
-void render_options_panel(const OptionLine *lines, int n)
+// One of two choices side by side.
+static void draw_choice(float x, float y, bool on, bool blocked, const char *text)
+{
+    const float w = OPTIONS_CHOICE_W - 3, h = OPTIONS_ROW_H - 12;
+    u32 bg = on ? C2D_Color32(0x36, 0x6E, 0xA8, 0xFF) : C2D_Color32(0x14, 0x1C, 0x28, 0xFF);
+    u32 fg = on ? C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF) : C2D_Color32(0xA0, 0xAC, 0xBC, 0xFF);
+    if (blocked) {
+        bg = on ? C2D_Color32(0x38, 0x40, 0x4A, 0xFF) : C2D_Color32(0x18, 0x1E, 0x28, 0xFF);
+        fg = C2D_Color32(0x70, 0x78, 0x84, 0xFF);
+    }
+    p_rect(x, y, 0.0f, w, h, bg);
+    if (on && !blocked) {
+        p_rect(x, y + h - 3, 0.0f, w, 3, C2D_Color32(0xFF, 0xE0, 0x60, 0xFF));
+    }
+
+    C2D_Text txt;
+    float scale = 0.5f, tw = 0.0f;
+    C2D_TextParse(&txt, g_textBuf, text);
+    C2D_TextOptimize(&txt);
+    C2D_TextGetDimensions(&txt, scale, scale, &tw, NULL);
+    if (tw > w - 8) {
+        scale *= (w - 8) / tw;
+        tw = w - 8;
+    }
+    p_c2d_text(&txt, x + (w - tw) * 0.5f, y + 7, scale, fg);
+}
+
+void render_options_panel(const OptionLine *lines, int n, int selected, bool in_game)
 {
     C2D_TextBufClear(g_textBuf);
 
-    u32 white = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
-    u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
-    u32 grey  = C2D_Color32(0x60, 0x60, 0x60, 0xFF);
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 grey   = C2D_Color32(0x70, 0x78, 0x84, 0xFF);
+    u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+    u32 footer = C2D_Color32(0x20, 0x20, 0x20, 0xFF);
 
     if (s_panel_z > 0.0f) {
         p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
     }
-    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
     p_text(8, 5, 0.6f, white, "Options");
 
-    for (int i = 0; i < n && i < PANEL_ROWS_VISIBLE; i++) {
-        float y = PANEL_LIST_Y + i * PANEL_ROW_H;
-        if (lines[i].available) { // looks like a button, because it is one
-            p_rect(4, y, 0.0f, 312, PANEL_ROW_H - 2, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-            p_text(250, y + 2, 0.45f, white, "Change");
+    for (int i = 0; i < n; i++) {
+        const OptionLine *l = &lines[i];
+        float y = OPTIONS_LIST_Y + i * OPTIONS_ROW_H;
+        p_rect(4, y, 0.0f, 312, OPTIONS_ROW_H - 4,
+               i == selected ? C2D_Color32(0x2A, 0x40, 0x5C, 0xFF) : C2D_Color32(0x20, 0x2C, 0x3C, 0xFF));
+        if (i == selected) {
+            p_rect(4, y, 0.0f, 3, OPTIONS_ROW_H - 4, accent);
         }
-        p_text(10, y + 2, 0.45f, lines[i].available ? white : grey, lines[i].text);
+        p_text_fit(14, y + 10, 0.55f, OPTIONS_CHOICE_X - 20.0f, l->blocked ? grey : white, l->name);
+        for (int c = 0; c < 2; c++) {
+            draw_choice(OPTIONS_CHOICE_X + c * OPTIONS_CHOICE_W, y + 4, c == l->current,
+                        l->blocked != NULL, l->choice[c]);
+        }
     }
 
-    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    p_text(12, PANEL_FOOTER_Y + 8, 0.38f, dim, "Grey: not available. B: back");
-    p_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, footer);
+    if (in_game) {
+        p_rect(4, PANEL_FOOTER_Y + 3, 0.0f, OPTIONS_MENU_W - 8, 24, steel);
+        if (selected == n) {
+            p_rect(4, PANEL_FOOTER_Y + 3, 0.0f, 3, 24, accent);
+        }
+        p_text_fit(16, PANEL_FOOTER_Y + 7, 0.5f, OPTIONS_MENU_W - 28.0f, white, "Main menu");
+    }
+    p_text_fit(250, PANEL_FOOTER_Y + 6, 0.55f, 64.0f, white, "Back");
 }
 
 void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,

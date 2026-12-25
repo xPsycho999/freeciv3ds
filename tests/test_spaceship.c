@@ -140,8 +140,8 @@ void render_messages_top(const MessageLine *l, int n, int s) {}
 void render_messages_panel(int n, int s) {}
 void render_diplomacy_top(int st, const char *nm, const DiploInfo *d, const DiploState *ds) {}
 void render_diplomacy_panel(int st, const char *nm, const PlayerOption *p, int pc, int s, const DiploInfo *d, const DiploState *ds) {}
-void render_options_top(void) {}
-void render_options_panel(const OptionLine *l, int n) {}
+void render_options_top(const OptionLine *l) {}
+void render_options_panel(const OptionLine *l, int n, int sel, bool in_game) {}
 void render_unit_menu_panel(const char *h, const UnitMenuItem *it, int n, int s, int sel) {}
 void render_unit_menu_ask(const char *q, const char *note) {}
 void render_scores_top(const GameResult *res) {}

@@ -41,7 +41,8 @@ void hidCircleRead(circlePosition *p) { memset(p, 0, sizeof(*p)); }
 u32 hidKeysDownRepeat(void) { return 0; }
 bool fc3ds_server_is_busy(void) { return s_busy; }
 void fc3ds_server_request_end_turn(void) { s_end_turns++; }
-bool options_save(void) { return true; }
+static int s_opt_saves;
+bool options_save(void) { s_opt_saves++; return true; }
 
 // --- Game stubs --------------------------------------------------------------
 void get_map_dimensions(int *w, int *h) { *w = 40; *h = 40; }
@@ -161,8 +162,15 @@ void render_diplomacy_panel(int st, const char *cn, const PlayerOption *p, int p
                             const DiploInfo *d, const DiploState *ds) {}
 void render_messages_top(const MessageLine *l, int n, int s) {}
 void render_messages_panel(int n, int s) {}
-void render_options_top(void) {}
-void render_options_panel(const OptionLine *l, int n) {}
+static OptionLine s_opt_top, s_opt_lines[8];
+static int s_opt_n, s_opt_sel;
+void render_options_top(const OptionLine *l) { s_opt_top = *l; }
+void render_options_panel(const OptionLine *l, int n, int sel, bool in_game)
+{
+    memcpy(s_opt_lines, l, n * sizeof(*l));
+    s_opt_n = n;
+    s_opt_sel = sel;
+}
 void render_unit_menu_panel(const char *h, const UnitMenuItem *i, int n, int s, int sel) {}
 void render_unit_menu_ask(const char *q, const char *n) {}
 void render_scores_top(const GameResult *res)
@@ -363,9 +371,72 @@ static void wait_frames(int n)
     for (int i = 0; i < n; i++) frame(0, 0);
 }
 
+static void test_options_panel(void)
+{
+    const int left = OPTIONS_CHOICE_X + 10, right = left + OPTIONS_CHOICE_W;
+    #define ROW_Y(i) (OPTIONS_LIST_Y + (i) * OPTIONS_ROW_H + 15)
+    reset_running();
+    g_options = (Options){ .iso_view = true, .dpad_by_map = true, .anim_on = true, .tidy_autosaves = true };
+    g_view = VIEW_ISO;
+    panel_open_options(true);
+    frame(0, 0);
+    CHECK(s_opt_n == 4 && s_opt_sel == 0, "%d options, selected %d", s_opt_n, s_opt_sel);
+    CHECK(OPTIONS_LIST_Y + s_opt_n * OPTIONS_ROW_H <= PANEL_FOOTER_Y, "the rows run into the footer");
+    for (int i = 0; i < s_opt_n; i++) {
+        CHECK(s_opt_lines[i].current == 0 && !s_opt_lines[i].blocked, "%s is wrong", s_opt_lines[i].name);
+        CHECK(s_opt_lines[i].help[0] && s_opt_lines[i].help[1], "%s has no help", s_opt_lines[i].name);
+    }
+
+    // A tap picks the choice under it. The one that is already set stays.
+    s_opt_saves = 0;
+    tap(right, ROW_Y(2));
+    CHECK(!g_options.anim_on && s_opt_sel == 2 && s_opt_lines[2].current == 1, "the tap on Off did nothing");
+    CHECK(!strcmp(s_opt_top.name, s_opt_lines[2].name), "the top screen explains %s", s_opt_top.name);
+    tap(right, ROW_Y(2));
+    CHECK(!g_options.anim_on && s_opt_saves == 1, "a second tap on Off changes it, %d saves", s_opt_saves);
+    tap(left, ROW_Y(2));
+    CHECK(g_options.anim_on, "the tap on On did nothing");
+    tap(20, ROW_Y(3)); // on the name: only explains it
+    CHECK(s_opt_sel == 3 && g_options.tidy_autosaves, "a tap on the name changes the option");
+
+    // The same with the buttons.
+    frame(KEY_DRIGHT, KEY_DRIGHT);
+    CHECK(!g_options.tidy_autosaves, "Right doesn't choose the right one");
+    frame(KEY_DLEFT, KEY_DLEFT);
+    CHECK(g_options.tidy_autosaves, "Left doesn't choose the left one");
+    frame(KEY_A, KEY_A);
+    CHECK(!g_options.tidy_autosaves && s_end_turns == 0, "A doesn't change the option");
+    frame(KEY_A, KEY_A);
+    frame(KEY_DDOWN, KEY_DDOWN);
+    CHECK(s_opt_sel == 4 && !s_opt_top.choice[0], "Down doesn't reach the main menu button");
+    frame(KEY_DDOWN, KEY_DDOWN);
+    CHECK(s_opt_sel == 0, "Down doesn't go round to the first option");
+    frame(KEY_DUP, KEY_DUP);
+    frame(KEY_A, KEY_A);
+    wait_frames(30);
+    tap(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
+    CHECK(ui.leave, "A on the main menu button doesn't ask");
+
+    // The D-Pad option means nothing on the overhead map.
+    reset_running();
+    panel_open_options(false);
+    tap(right, ROW_Y(0));
+    CHECK(!g_options.iso_view && g_view == VIEW_OVERHEAD, "the map view didn't change");
+    CHECK(s_opt_lines[1].blocked != NULL, "the D-Pad can be chosen on the overhead map");
+    tap(right, ROW_Y(1));
+    CHECK(g_options.dpad_by_map && s_opt_sel == 1, "a blocked option changed");
+    frame(KEY_DUP, KEY_DUP);
+    frame(KEY_DUP, KEY_DUP);
+    CHECK(s_opt_sel == 3, "the start menu has a main menu button, selected %d", s_opt_sel);
+    tap(left, ROW_Y(0));
+    tap(300, PANEL_FOOTER_Y + 10);
+    CHECK(ui.mode == UI_MAP && g_view == VIEW_ISO, "Back doesn't close the options");
+    #undef ROW_Y
+}
+
 static void test_main_menu(void)
 {
-    const int row = PANEL_LIST_Y + 4 * PANEL_ROW_H + 5; // the last option
+    const int row = PANEL_FOOTER_Y + 10; // the button at the left of the footer
     s_busy = false;
     reset_running();
     s_stub_result.state = GAME_RUNNING;
@@ -402,6 +473,7 @@ static void test_main_menu(void)
 
 int main(void)
 {
+    test_options_panel();
     test_main_menu();
     test_opens_once_over_panel_and_stays_closed();
     test_buttons_after_game_over();
