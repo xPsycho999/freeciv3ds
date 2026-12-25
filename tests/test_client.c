@@ -1562,7 +1562,10 @@ static void test_menu_keeps_choice(struct player *pov)
 
 static void test_menu_auto_modes(struct player *pov)
 {
-    struct tile *ptile = workable_tile();
+    // At home: automatic Workers look for work near their own cities.
+    struct tile *ptile = city_list_size(pov->cities)
+                         ? city_tile(city_list_get(pov->cities, 0)) : NULL;
+    CHECK(ptile != NULL, "no city for the automatic Workers");
     if (!ptile) {
         return;
     }
