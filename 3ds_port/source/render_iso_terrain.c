@@ -25,6 +25,17 @@ static u8 s_gx[ISO_MAX_TILES], s_gy[ISO_MAX_TILES];
 // What turns a cell back into a map tile and a screen position.
 static int s_x0, s_y0, s_sx0, s_sy0, s_map_w, s_map_h;
 
+// Saved live-map terrain grid so busy frames redraw with zero game reads.
+// Kept separate from s_grid so menu_scene.c can use iso_draw_terrain() freely.
+typedef struct {
+    Cell grid[GRID][GRID];
+    u8 gx[ISO_MAX_TILES], gy[ISO_MAX_TILES];
+    int n, x0, y0, sx0, sy0, map_w, map_h;
+    int tile_sx[ISO_MAX_TILES], tile_sy[ISO_MAX_TILES];
+} TerrainCache;
+static TerrainCache s_cache;
+static bool s_in_cache = false;
+
 // The four edge neighbours, in the order of the blend and outlet sprites and of
 // the nesw bits.
 static const int DX[4] = { 0, 1, 0, -1 };
@@ -51,29 +62,35 @@ static Cell *cell(int gx, int gy)
     if (c->state != CELL_UNREAD) {
         return c;
     }
+    if (s_in_cache) {
+        c->state = CELL_OFF_MAP;
+        return c;
+    }
+    const IsoSource *src = iso_get_source();
     int x = s_x0 + gx, y = s_y0 + gy;
-    bool on_x = view_wrap(&x, s_map_w, map_wraps_x());
-    bool on_y = view_wrap(&y, s_map_h, map_wraps_y());
+    bool on_x = view_wrap(&x, s_map_w, src->map_wraps_x());
+    bool on_y = view_wrap(&y, s_map_h, src->map_wraps_y());
     if (!on_x || !on_y) {
         c->state = CELL_OFF_MAP;
         return c;
     }
     MinimapTileInfo info;
-    get_minimap_tile_info(x, y, &info);
+    src->get_minimap_tile_info(x, y, &info);
     if (info.visibility == 0) {
         c->state = CELL_UNKNOWN; // and nothing else, so nothing can leak
         return c;
     }
     c->state = CELL_KNOWN;
     c->terrain = info.terrain;
-    c->water = info.terrain == TERRAIN_OCEAN ? get_tile_water(x, y) : WATER_NONE;
-    c->river = has_river_at(x, y);
+    c->water = info.terrain == TERRAIN_OCEAN ? src->get_tile_water(x, y) : WATER_NONE;
+    c->river = src->has_river_at(x, y);
     return c;
 }
 
 // Places the listed tiles in the grid.
 static void fill_grid(const IsoTile *tiles, int n)
 {
+    const IsoSource *src = iso_get_source();
     static signed char dx[ISO_MAX_TILES], dy[ISO_MAX_TILES];
     int min_x = 0, min_y = 0;
     for (int i = 0; i < n; i++) {
@@ -91,16 +108,18 @@ static void fill_grid(const IsoTile *tiles, int n)
     s_y0 = tiles[0].y - ay;
     s_sx0 = tiles[0].sx - (ax - ay) * (ISO_TILE_W / 2);
     s_sy0 = tiles[0].sy - (ax + ay) * (ISO_TILE_H / 2);
-    get_map_dimensions(&s_map_w, &s_map_h);
+    src->get_map_dimensions(&s_map_w, &s_map_h);
 
     memset(s_grid, 0, sizeof(s_grid));
     for (int i = 0; i < n; i++) {
         s_gx[i] = ax + dx[i];
         s_gy[i] = ay + dy[i];
+        s_cache.tile_sx[i] = tiles[i].sx;
+        s_cache.tile_sy[i] = tiles[i].sy;
         Cell *c = &s_grid[s_gy[i]][s_gx[i]];
         c->state = CELL_KNOWN;
         c->terrain = tiles[i].info.terrain;
-        c->water = c->terrain == TERRAIN_OCEAN ? get_tile_water(tiles[i].x, tiles[i].y)
+        c->water = c->terrain == TERRAIN_OCEAN ? src->get_tile_water(tiles[i].x, tiles[i].y)
                                                : WATER_NONE;
         c->river = tiles[i].info.has_river;
     }
@@ -163,7 +182,7 @@ static void draw_ocean(int n)
 
 // Land, with the neighbours' ground dithered over the edges. Both sides of an
 // edge do this, as in Freeciv's fill_terrain_sprite_blending().
-static void draw_land(const IsoTile *tiles, int n)
+static void draw_land_xy(const int *sx_arr, const int *sy_arr, int n)
 {
     for (int i = 0; i < n; i++) {
         int gx = s_gx[i], gy = s_gy[i];
@@ -172,12 +191,12 @@ static void draw_land(const IsoTile *tiles, int n)
             continue;
         }
         // The ground and blend families start at grassland, the first land.
-        draw(ISO_GROUND + terrain - TERRAIN_GRASSLAND, tiles[i].sx, tiles[i].sy);
+        draw(ISO_GROUND + terrain - TERRAIN_GRASSLAND, sx_arr[i], sy_arr[i]);
         for (int d = 0; d < 4; d++) {
             const Cell *o = cell(gx + DX[d], gy + DY[d]);
             if (o->state == CELL_KNOWN && o->terrain != TERRAIN_OCEAN && o->terrain != terrain) {
                 draw(ISO_BLEND + (o->terrain - TERRAIN_GRASSLAND) * 4 + d,
-                     tiles[i].sx + QX[d], tiles[i].sy + QY[d]);
+                     sx_arr[i] + QX[d], sy_arr[i] + QY[d]);
             }
         }
     }
@@ -185,7 +204,7 @@ static void draw_land(const IsoTile *tiles, int n)
 
 // Like Freeciv, a river joins other rivers and the sea, and shows its mouth on
 // the water tile.
-static void draw_rivers(const IsoTile *tiles, int n)
+static void draw_rivers_xy(const int *sx_arr, const int *sy_arr, int n)
 {
     for (int i = 0; i < n; i++) {
         int gx = s_gx[i], gy = s_gy[i];
@@ -194,7 +213,7 @@ static void draw_rivers(const IsoTile *tiles, int n)
             for (int d = 0; d < 4; d++) {
                 const Cell *o = cell(gx + DX[d], gy + DY[d]);
                 if (o->state == CELL_KNOWN && o->river) {
-                    draw(ISO_OUTLET + d, tiles[i].sx, tiles[i].sy);
+                    draw(ISO_OUTLET + d, sx_arr[i], sy_arr[i]);
                 }
             }
         } else if (c->river) {
@@ -205,7 +224,7 @@ static void draw_rivers(const IsoTile *tiles, int n)
                     bits |= 1 << d;
                 }
             }
-            draw(ISO_RIVER + bits, tiles[i].sx, tiles[i].sy);
+            draw(ISO_RIVER + bits, sx_arr[i], sy_arr[i]);
         }
     }
 }
@@ -222,7 +241,7 @@ static int relief_group(int terrain)
     }
 }
 
-static void draw_relief(const IsoTile *tiles, int n)
+static void draw_relief_xy(const int *sx_arr, const int *sy_arr, int n)
 {
     for (int i = 0; i < n; i++) {
         int gx = s_gx[i], gy = s_gy[i];
@@ -245,8 +264,8 @@ static void draw_relief(const IsoTile *tiles, int n)
             }
         }
         C2D_Image img = C2D_SpriteSheetGetImage(g_isoTerrain, family + bits);
-        C2D_DrawImageAt(img, tiles[i].sx + (ISO_TILE_W - img.subtex->width) / 2,
-                        tiles[i].sy + ISO_TILE_H - img.subtex->height, ISO_Z, NULL, 1.0f, 1.0f);
+        C2D_DrawImageAt(img, sx_arr[i] + (ISO_TILE_W - img.subtex->width) / 2,
+                        sy_arr[i] + ISO_TILE_H - img.subtex->height, ISO_Z, NULL, 1.0f, 1.0f);
     }
 }
 
@@ -255,9 +274,57 @@ void iso_draw_terrain(const IsoTile *tiles, int n)
     if (n == 0) {
         return;
     }
+    s_in_cache = false;
     fill_grid(tiles, n);
     draw_ocean(n);
-    draw_land(tiles, n);
-    draw_relief(tiles, n);
-    draw_rivers(tiles, n); // over the hills, as in Freeciv, or they would vanish
+    draw_land_xy(s_cache.tile_sx, s_cache.tile_sy, n);
+    draw_relief_xy(s_cache.tile_sx, s_cache.tile_sy, n);
+    draw_rivers_xy(s_cache.tile_sx, s_cache.tile_sy, n); // over the hills, as in Freeciv, or they would vanish
+}
+
+void iso_terrain_save_cache(int n)
+{
+    if (n <= 0) {
+        s_cache.n = 0;
+        return;
+    }
+    memcpy(s_cache.grid, s_grid, sizeof(s_grid));
+    memcpy(s_cache.gx, s_gx, sizeof(s_gx));
+    memcpy(s_cache.gy, s_gy, sizeof(s_gy));
+    s_cache.n = n;
+    s_cache.x0 = s_x0;
+    s_cache.y0 = s_y0;
+    s_cache.sx0 = s_sx0;
+    s_cache.sy0 = s_sy0;
+    s_cache.map_w = s_map_w;
+    s_cache.map_h = s_map_h;
+}
+
+void iso_draw_terrain_cached(void)
+{
+    if (s_cache.n <= 0) {
+        return;
+    }
+    memcpy(s_grid, s_cache.grid, sizeof(s_grid));
+    for (int gy = 0; gy < GRID; gy++) {
+        for (int gx = 0; gx < GRID; gx++) {
+            s_grid[gy][gx].corner_done = 0;
+            s_grid[gy][gx].spilled = 0;
+        }
+    }
+    memcpy(s_gx, s_cache.gx, sizeof(s_gx));
+    memcpy(s_gy, s_cache.gy, sizeof(s_gy));
+    s_x0 = s_cache.x0;
+    s_y0 = s_cache.y0;
+    s_sx0 = s_cache.sx0;
+    s_sy0 = s_cache.sy0;
+    s_map_w = s_cache.map_w;
+    s_map_h = s_cache.map_h;
+
+    s_in_cache = true;
+    draw_ocean(s_cache.n);
+    draw_land_xy(s_cache.tile_sx, s_cache.tile_sy, s_cache.n);
+    draw_relief_xy(s_cache.tile_sx, s_cache.tile_sy, s_cache.n);
+    draw_rivers_xy(s_cache.tile_sx, s_cache.tile_sy, s_cache.n);
+    s_in_cache = false;
 }
