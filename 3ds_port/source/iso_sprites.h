@@ -18,8 +18,9 @@
  * walls, and city_* otherwise. Never draw both.
  *
  * Relief sprites are bottom aligned too. Mountains are 44 px tall.
- * Every other tile sprite, ocean, ground and fog included, has its
- * box top left at the box top left. Ocean and fog fill the whole 64x32 box.
+ * An ocean sprite belongs to the corner where four tiles meet, and is centred
+ * on it: for the lower corner of a tile, draw it 16 px below the box top.
+ * Every other tile sprite has its top left at the box top left.
  */
 
 #define ISO_OCEAN                  0  /* sheet iso_terrain, 81 sprites */
@@ -31,13 +32,13 @@
 #define ISO_RELIEF_JUNGLE          179  /* sheet iso_terrain, 16 sprites */
 #define ISO_RIVER                  195  /* sheet iso_terrain, 16 sprites */
 #define ISO_OUTLET                 211  /* sheet iso_terrain, 4 sprites */
-#define ISO_IRRIGATION             215  /* sheet iso_terrain, 16 sprites */
-#define ISO_FARMLAND               231  /* sheet iso_terrain, 16 sprites */
-#define ISO_ROAD                   247  /* sheet iso_terrain, 9 sprites */
-#define ISO_RAIL                   256  /* sheet iso_terrain, 9 sprites */
-#define ISO_MAGLEV                 265  /* sheet iso_terrain, 9 sprites */
-#define ISO_FOG                    274  /* sheet iso_terrain, 1 sprite */
-#define ISO_DARK                   275  /* sheet iso_terrain, 4 sprites */
+#define ISO_IRRIGATION             215  /* sheet iso_terrain, 1 sprite */
+#define ISO_FARMLAND               216  /* sheet iso_terrain, 1 sprite */
+#define ISO_ROAD                   217  /* sheet iso_terrain, 9 sprites */
+#define ISO_RAIL                   226  /* sheet iso_terrain, 9 sprites */
+#define ISO_MAGLEV                 235  /* sheet iso_terrain, 9 sprites */
+#define ISO_FOG                    244  /* sheet iso_terrain, 1 sprite */
+#define ISO_DARK                   245  /* sheet iso_terrain, 4 sprites */
 #define ISO_RESOURCE               0  /* sheet iso_objects, 24 sprites */
 #define ISO_MINE                   24  /* sheet iso_objects, 1 sprite */
 #define ISO_OIL_MINE               25  /* sheet iso_objects, 1 sprite */

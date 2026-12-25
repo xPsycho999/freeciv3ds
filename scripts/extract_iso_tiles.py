@@ -400,12 +400,9 @@ def build_items(data_dir, sprites):
         items.append(Item(SHEET_TERRAIN, 'outlet', 'outlet_' + d,
                           piece(sprites.cell('road.river_outlet_%s:0' % d))))
 
-    # amplio2 has one irrigation and one farmland sprite, not one per neighbour
-    # pattern. The renderer indexes 16 slots, so each slot gets a copy.
-    for family, tag in (('irrigation', 'tx.irrigation:0'), ('farmland', 'tx.farmland:0')):
-        img = piece(sprites.cell(tag))
-        for k in range(16):
-            items.append(Item(SHEET_TERRAIN, family, '%s_%02d' % (family, k), img))
+    # amplio2 has one sprite each, not one per neighbour pattern.
+    for family in ('irrigation', 'farmland'):
+        items.append(Item(SHEET_TERRAIN, family, family, piece(sprites.cell('tx.%s:0' % family))))
 
     for family, prefix in (('road', 'road.road'), ('rail', 'road.rail'), ('maglev', 'road.maglev')):
         for d in DIRS8:
@@ -415,9 +412,11 @@ def build_items(data_dir, sprites):
                           piece(sprites.cell('%s_isolated:0' % prefix))))
 
     items.append(Item(SHEET_TERRAIN, 'fog', 'fog', diamond(sprites.cell('tx.fog'))))
-    dark = diamond(sprites.cell('tx.darkness'))
+    # tx.darkness is the dither tile: its alpha is the pattern, so don't fill it.
+    black = Image.new('RGBA', (TILE_W, TILE_H), (0, 0, 0, 255))
+    dark = dither_mask(sprites.cell('tx.darkness'))
     for d in ('n', 'e', 's', 'w'):
-        items.append(Item(SHEET_TERRAIN, 'dark', 'dark_' + d, quarter(dark, QUARTERS[d])))
+        items.append(Item(SHEET_TERRAIN, 'dark', 'dark_' + d, quarter(black, QUARTERS[d], dark)))
 
     # --- objects sheet ---
     for tag in read_resource_tags():
@@ -533,8 +532,9 @@ def make_header(items, styles, unit_list, full_top, tile, fam):
     w(' * walls, and city_* otherwise. Never draw both.')
     w(' *')
     w(' * Relief sprites are bottom aligned too. Mountains are 44 px tall.')
-    w(' * Every other tile sprite, ocean, ground and fog included, has its')
-    w(' * box top left at the box top left. Ocean and fog fill the whole 64x32 box.')
+    w(' * An ocean sprite belongs to the corner where four tiles meet, and is centred')
+    w(' * on it: for the lower corner of a tile, draw it 16 px below the box top.')
+    w(' * Every other tile sprite has its top left at the box top left.')
     w(' */')
     w('')
     order = ['ocean', 'ground', 'blend', 'relief_hills', 'relief_mountains', 'relief_forest',
