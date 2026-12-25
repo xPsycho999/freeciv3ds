@@ -85,6 +85,8 @@ struct NetDgram {
     NetDgramStats stats;
 };
 
+_Static_assert(65536 % NET_DGRAM_WINDOW == 0 && NET_DGRAM_WINDOW <= 32, "see NET_DGRAM_WINDOW");
+
 static inline int32_t seq_diff(uint16_t a, uint16_t b)
 {
     return (int32_t)(int16_t)(a - b);

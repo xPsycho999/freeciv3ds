@@ -12,7 +12,9 @@
 #define NET_DGRAM_MAX_FRAME   1478 // matches UDS_DATAFRAME_MAXSIZE (0x5C6)
 #define NET_DGRAM_HEADER      20
 #define NET_DGRAM_MAX_PAYLOAD (NET_DGRAM_MAX_FRAME - NET_DGRAM_HEADER)
-#define NET_DGRAM_WINDOW      24   // max packets in flight; <= 32 for the SACK bitmask
+// Packets in flight. The SACK bitmask has room for 32. It must divide 65536, or two packets
+// of one window get the same slot when their numbers wrap.
+#define NET_DGRAM_WINDOW      32
 
 typedef struct NetDgram NetDgram;
 

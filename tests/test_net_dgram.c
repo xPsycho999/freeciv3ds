@@ -336,6 +336,43 @@ static void test_sequence_wrap(void)
     net_dgram_destroy(b);
 }
 
+// The numbers go from 65535 to 0 while the window is full. Each packet in it needs a slot
+// of its own.
+static void test_full_window_at_wrap(void)
+{
+    static Radio r;
+    static uint8_t block[4096], back[4096];
+    memset(&r, 0, sizeof(r));
+    r.now_ms = 5000;
+    r.delay_min_ms = 1;
+    r.delay_max_ms = 1;
+    NetDgram *a = net_dgram_create(2, NET_DGRAM_HEADER + 16, radio_send, &r);
+    NetDgram *b = net_dgram_create(1, NET_DGRAM_HEADER + 16, radio_send, &r);
+    uint32_t sent = 0, got = 0, bad = 0;
+    const uint32_t total = 66000u * 16u;
+    for (int step = 0; step < 400000 && got < total; step++) {
+        if (sent > 65000u * 16u) { // slow and with losses, so that the window fills
+            r.loss_pct = 20;
+            r.delay_max_ms = 30;
+        }
+        uint32_t n = total - sent < sizeof(block) ? total - sent : sizeof(block);
+        for (uint32_t i = 0; i < n; i++) block[i] = (uint8_t)((sent + i) * 2654435761u >> 24);
+        sent += net_dgram_write(a, block, n, r.now_ms);
+        net_dgram_poll(a, r.now_ms);
+        net_dgram_poll(b, r.now_ms);
+        r.now_ms++;
+        radio_deliver(&r, a, b);
+        size_t k;
+        while ((k = net_dgram_read(b, back, sizeof(back))) > 0) {
+            for (size_t i = 0; i < k; i++) bad += back[i] != (uint8_t)((got + i) * 2654435761u >> 24);
+            got += k;
+        }
+    }
+    CHECK(got == total && bad == 0, "full window at the wrap: got %u of %u, %u bad", got, total, bad);
+    net_dgram_destroy(a);
+    net_dgram_destroy(b);
+}
+
 int main(void)
 {
     const size_t one_mb = 1024 * 1024;
@@ -346,6 +383,7 @@ int main(void)
     test_junk_and_window_limit();
     test_silent_peer_backoff();
     test_sequence_wrap();
+    test_full_window_at_wrap();
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
     return s_failures != 0;
 }
