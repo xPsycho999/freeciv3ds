@@ -121,7 +121,9 @@ void hidTouchRead(touchPosition *t) { *t = s_touch; }
 bool fc3ds_server_is_busy(void) { return s_busy; }
 void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg) { s_begin_new_n++; }
 void fc3ds_server_begin_load_game(const char *filename) {}
-int get_save_files(SaveFile *out, int max) { return 0; }
+void save_list_start(void) {}
+void save_list_wait(void) {}
+const SaveFile *save_list_get(int *count) { *count = 0; return NULL; }
 void panel_open_options(bool in_game) { ui.mode = UI_OPTIONS; }
 void panel_touch(void) {}
 void panel_keys(u32 kDown) {}

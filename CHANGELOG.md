@@ -19,6 +19,8 @@ New:
 Fixed:
 
 - The labels of the buttons at the right edge were cut off, above all GOTO.
+- Load Game stopped the menu for seconds with many saves: 8.6 s with 194 of them. Now the menu goes on while it reads
+  them, which is also much faster. SAV read them too, twice for each save.
 
 ## v0.4.0 (2026-12-25)
 

@@ -10,6 +10,7 @@
 #include "game.h"
 #include "map.h"
 #include "game_loop.h"
+#include "save_list.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,6 +74,7 @@ static void fc3ds_apt_hook(APT_HookType hook, void *param)
     case APTHOOK_ONSUSPEND:
     case APTHOOK_ONSLEEP:
         fc3ds_server_pause();
+        save_list_wait(); // it must not be inside an FS call either
         if (s_choosing) {
             break; // idle in the start menu, and never parked there
         }

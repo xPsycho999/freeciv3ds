@@ -6,6 +6,7 @@
 #include "newgame.h"
 #include "options.h"
 #include "render.h"
+#include "save_list.h"
 #include "ui_anim.h"
 
 // The server thread waits for one of the fc3ds_server_begin_*() calls below
@@ -22,7 +23,7 @@ typedef enum {
 static MenuScreen s_screen = MENU_START;
 static uint32_t s_screen_start = 0;
 static int s_pressed_btn = -1;
-static SaveFile s_files[MAX_SAVE_FILES];
+static const SaveFile *s_files = NULL; // NULL while they are being read
 static int s_file_count = 0;
 static int s_scroll = 0;
 
@@ -50,6 +51,19 @@ static int start_button_at(int px, int py)
     if (py >= STARTMENU_LOAD_Y && py < STARTMENU_LOAD_Y + STARTMENU_BTN_H) return 1;
     if (py >= STARTMENU_OPT_Y && py < STARTMENU_OPT_Y + STARTMENU_BTN_H) return 2;
     return -1;
+}
+
+// Every way into a game goes through these two, see save_list_wait().
+static void begin_new_game(bool dev, const NewGameConfig *cfg)
+{
+    save_list_wait();
+    fc3ds_server_begin_new_game(dev, cfg);
+}
+
+static void begin_load_game(const char *filename)
+{
+    save_list_wait();
+    fc3ds_server_begin_load_game(filename);
 }
 
 static void ensure_newgame_init(void)
@@ -81,7 +95,7 @@ static bool menu_touch(int px, int py, bool dev)
     int btn = start_button_at(px, py);
     if (btn == 0) {
         if (dev) {
-            fc3ds_server_begin_new_game(true, NULL);
+            begin_new_game(true, NULL);
             return true;
         }
         ensure_newgame_init();
@@ -90,7 +104,9 @@ static bool menu_touch(int px, int py, bool dev)
         return false;
     }
     if (btn == 1) {
-        s_file_count = get_save_files(s_files, MAX_SAVE_FILES);
+        save_list_start();
+        s_files = NULL;
+        s_file_count = 0;
         s_scroll = 0;
         set_screen(MENU_LOAD);
     }
@@ -110,7 +126,7 @@ static bool load_list_touch(int py)
     if (row < 0) {
         return false;
     }
-    fc3ds_server_begin_load_game(s_files[row].filename);
+    begin_load_game(s_files[row].filename);
     return true;
 }
 
@@ -123,7 +139,7 @@ static bool newgame_touch(int px, int py)
     if (px >= NEWGAME_START_X && px < NEWGAME_START_X + NEWGAME_START_W
         && py >= NEWGAME_START_Y && py < NEWGAME_START_Y + NEWGAME_START_H) {
         s_setup_row = NEWGAME_ROW_START;
-        fc3ds_server_begin_new_game(false, &s_newgame);
+        begin_new_game(false, &s_newgame);
         return true;
     }
     int rel_y = py - NEWGAME_LIST_Y;
@@ -164,6 +180,9 @@ bool menu_input(u32 kDown, u32 kHeld)
         if (kDown & KEY_TOUCH) panel_touch();
         if (ui.mode == UI_OPTIONS) panel_keys(kDown);
         return false;
+    }
+    if (s_screen == MENU_LOAD && !s_files) {
+        s_files = save_list_get(&s_file_count);
     }
     if (kHeld & KEY_TOUCH) {
         touchPosition touch;
@@ -213,7 +232,7 @@ bool menu_input(u32 kDown, u32 kHeld)
                 newgame_step_row(&s_newgame, (NewGameRow)s_setup_row, +1);
             }
         } else if (kDown & KEY_A) {
-            fc3ds_server_begin_new_game(false, &s_newgame);
+            begin_new_game(false, &s_newgame);
             return true;
         }
         if (kDown & KEY_B) {
@@ -289,7 +308,7 @@ void menu_draw_bottom(void)
     render_set_slide(dx, 0.7f);
     switch (s_screen) {
     case MENU_LOAD:
-        render_load_picker(s_files, s_file_count, s_scroll);
+        render_load_picker(s_files, s_files ? s_file_count : -1, s_scroll);
         break;
     case MENU_NEWGAME:
         ensure_newgame_init();

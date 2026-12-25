@@ -14,6 +14,7 @@
 #include "perf_log.h"
 #include "render.h"
 #include "render_iso.h"
+#include "save_list.h"
 #include "ui_anim.h"
 #include "view.h"
 #include "audio.h"
@@ -337,6 +338,7 @@ int main(int argc, char* argv[])
     // server thread's own exit() into threadExit(). Then the normal return
     // does a clean libctru shutdown (proper APT close handshake), which
     // returns to the Homebrew Launcher without a crash or hang.
+    save_list_wait();
     perf_summary();
     perf_printf("end");
     perf_save();

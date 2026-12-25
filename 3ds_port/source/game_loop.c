@@ -2239,8 +2239,8 @@ void freeciv3ds_process_pending_actions(void)
             }
             // Index the autosaves so far, then this save, so the load picker
             // lists it in the order it was made rather than in readdir order.
-            // The picker is only reachable before a game starts, so nothing
-            // else is using get_save_files() now.
+            // Nothing else is using get_save_files() now: ui_menu.c waits for
+            // save_list.c before it starts a game.
             SaveFile newest;
             get_save_files(&newest, 1);
             save_game(name, "User request", FALSE);
@@ -3301,8 +3301,17 @@ static bool is_savegame_name(const char *name)
 
 typedef struct { char name[64]; long size; } SaveIndexEntry;
 
-static long saves_file_size(const char *dir, const char *name)
+// The size of the file that readdir() has just returned.
+static long saves_file_size(DIR *d, const char *dir, const char *name)
 {
+#ifdef __3DS__
+    // The listing already contains it. A stat() for each file took 44 ms on the
+    // console, 8.6 s for 194 saves.
+    const archive_dir_t *list = d->dirData->dirStruct;
+    if (list->magic == ARCHIVE_DIRITER_MAGIC && list->index >= 0 && (size_t)list->index < list->size) {
+        return (long)list->entry_data[list->index].fileSize;
+    }
+#endif
     char path[128];
     fc_snprintf(path, sizeof(path), "%s/%s", dir, name);
     struct stat st;
@@ -3347,7 +3356,7 @@ int get_save_files(SaveFile *out, int max)
         if (nexist < SAVE_INDEX_CAP) {
             fc_strlcpy(existing[nexist++], ent->d_name, sizeof(existing[0]));
         }
-        long dsize = saves_file_size(SAVES_DIR, ent->d_name);
+        long dsize = saves_file_size(dir, SAVES_DIR, ent->d_name);
         long last = 0;
         bool found = false;
         for (int i = nidx - 1; i >= 0; i--) {

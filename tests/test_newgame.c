@@ -10,6 +10,7 @@
 #include "newgame.h"
 #include "options.h"
 #include "render.h"
+#include "save_list.h"
 #include "ui.h"
 
 static int s_checks, s_failures;
@@ -43,8 +44,27 @@ void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg)
     s_begin_dev = dev;
     if (cfg) s_begin_cfg = *cfg;
 }
-void fc3ds_server_begin_load_game(const char *filename) { s_begin_load_n++; }
-int get_save_files(SaveFile *files, int max) { return 0; }
+static char s_loaded[64];
+static int s_list_waits;
+void fc3ds_server_begin_load_game(const char *filename)
+{
+    s_begin_load_n++;
+    snprintf(s_loaded, sizeof(s_loaded), "%s", filename);
+}
+static int s_sync_reads; // on the main thread, where they stop the menu
+int get_save_files(SaveFile *files, int max) { s_sync_reads++; return 0; }
+static SaveFile s_saves[3] = { { .filename = "c.sav.gz" }, { .filename = "b.sav.gz" }, { .filename = "a.sav.gz" } };
+static bool s_list_ready;
+static int s_list_starts, s_list_waits;
+void save_list_start(void) { s_list_starts++; }
+void save_list_wait(void) { s_list_waits++; }
+const SaveFile *save_list_get(int *count)
+{
+    *count = s_list_ready ? 3 : 0;
+    return s_list_ready ? s_saves : NULL;
+}
+static int s_last_load_n;
+static char s_loaded[64];
 void panel_open_options(bool in_game) { s_options_opened++; }
 void panel_touch(void) {}
 void panel_keys(u32 kDown) {}
@@ -70,7 +90,7 @@ void render_start_menu_anim(uint32_t start, bool anim, int pressed) { s_drew_sta
 void render_set_slide(float dx, float z_base) {}
 void menu_scene_draw_bottom(bool animate) {}
 void render_start_top(AudioStatus audio) {}
-void render_load_picker(const SaveFile *files, int n, int scroll) { s_drew_load = true; }
+void render_load_picker(const SaveFile *files, int n, int scroll) { s_drew_load = true; s_last_load_n = n; }
 void render_newgame_top(const NewGameConfig *cfg, int row)
 {
     s_last_top_cfg = *cfg;
@@ -326,12 +346,50 @@ static void test_setup_input(void)
           s_begin_cfg.nation, s_begin_cfg.opponents, s_begin_cfg.difficulty);
 }
 
+// The console took 8.6 seconds to read 194 saves, and the menu stood still.
+static void test_load_list_in_background(void)
+{
+    const int x = STARTMENU_BTN_X + 5, first_row = PANEL_LIST_Y + 5;
+    menu_reset();
+    s_sync_reads = s_list_starts = s_list_waits = s_begin_load_n = 0;
+    s_list_ready = false;
+
+    CHECK(!tap(x, STARTMENU_LOAD_Y + 5, 0), "opening the list started a game");
+    CHECK(s_sync_reads == 0, "the menu read the saves itself");
+    CHECK(s_list_starts == 1, "reading started %d times", s_list_starts);
+    CHECK(s_drew_load && s_last_load_n < 0, "no hint that the saves are being read (n=%d)", s_last_load_n);
+    CHECK(!tap(x, first_row, 0) && s_begin_load_n == 0, "a tap loaded a save that isn't there yet");
+
+    // Back, and in again, while the first reading still runs.
+    tap(x, PANEL_FOOTER_Y + 5, 0);
+    CHECK(s_drew_start_menu, "Back doesn't work while the saves are being read");
+    tap(x, STARTMENU_LOAD_Y + 5, 0);
+
+    s_list_ready = true;
+    menu_input(0, 0);
+    draw();
+    CHECK(s_last_load_n == 3, "the list shows %d saves", s_last_load_n);
+    CHECK(tap(x, first_row + PANEL_ROW_H, 0) && s_begin_load_n == 1, "the tap loaded nothing");
+    CHECK(!strcmp(s_loaded, "b.sav.gz"), "loaded %s", s_loaded);
+
+    // A new game must not start while the list is being read either.
+    menu_reset();
+    s_list_ready = false;
+    tap(x, STARTMENU_LOAD_Y + 5, 0);
+    tap(x, PANEL_FOOTER_Y + 5, 0);
+    s_list_waits = 0;
+    CHECK(tap(x, STARTMENU_NEW_Y + 5, KEY_L | KEY_R), "the test game didn't start");
+    CHECK(s_list_waits == 1, "the game started while the saves were being read");
+    menu_reset();
+}
+
 int main(void)
 {
     test_defaults_and_tables();
     test_map_sizes();
     test_write_script();
     test_setup_input();
+    test_load_list_in_background();
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
     return s_failures != 0;
 }

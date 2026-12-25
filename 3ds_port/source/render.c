@@ -2208,7 +2208,9 @@ void render_load_picker(const SaveFile *files, int n, int scroll)
     p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
     p_text(8, 5, 0.6f, white, "Load Game");
 
-    if (n == 0) {
+    if (n < 0) {
+        p_text(8, PANEL_LIST_Y + 2, 0.5f, dim, "Reading the saves...");
+    } else if (n == 0) {
         p_text(8, PANEL_LIST_Y + 2, 0.5f, dim, "No saves found.");
     } else {
         ScrollRow rows[PANEL_ROWS_VISIBLE];

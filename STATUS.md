@@ -35,6 +35,8 @@ screen, and `perf.log` were confirmed after that.
 
 Not verified on hardware:
 
+- The load list, read on a thread of its own (`save_list.c`) with the sizes from the folder listing. `perf.log` says how
+  long it takes. Before that, 194 saves stopped the menu for 8.6 s. Also HOME while it reads.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never

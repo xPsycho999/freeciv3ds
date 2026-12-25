@@ -96,6 +96,13 @@ static void busy_bot(void)
     map_draw_bottom_cached();
     render_busy_strip(320, 240, s_busy_reason, 0, g_options.anim_on);
 }
+// save_list.c without its thread.
+static SaveFile s_saves[MAX_SAVE_FILES];
+static int s_num_saves;
+void save_list_start(void) { s_num_saves = get_save_files(s_saves, MAX_SAVE_FILES); }
+void save_list_wait(void) {}
+const SaveFile *save_list_get(int *count) { *count = s_num_saves; return s_saves; }
+
 static void banner_bot(void)
 {
     map_draw_bottom_cached();
@@ -458,6 +465,7 @@ static bool panel_picture(const char *panel)
         if (!strcmp(panel, "load")) {
             s_touch = (touchPosition){ STARTMENU_BTN_X + 1, STARTMENU_LOAD_Y + 1 };
             menu_input(KEY_TOUCH, 0);
+            menu_input(0, 0); // takes the list
         } else if (!strcmp(panel, "newgame") || !strcmp(panel, "nations")) {
             s_touch = (touchPosition){ STARTMENU_BTN_X + 1, STARTMENU_NEW_Y + 1 };
             menu_input(KEY_TOUCH, 0);

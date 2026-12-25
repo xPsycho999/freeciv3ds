@@ -320,6 +320,7 @@ void render_start_top(AudioStatus audio);
 // Load-file picker: uses the PANEL_* list layout above, so hit_test_scroll_list()
 // applies to it too.
 #define MAX_SAVE_FILES 32
+// n < 0: the saves are still being read.
 void render_load_picker(const SaveFile *files, int n, int scroll);
 
 // New-game setup screen (bottom screen) and nation picker (uses PANEL_* layout).
