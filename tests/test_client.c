@@ -20,6 +20,8 @@
 #include "game.h"
 #include "improvement.h"
 #include "map.h"
+#include "maphand.h"
+#include "movement.h"
 #include "player.h"
 #include "srv_main.h"
 #include "terrain.h"
@@ -334,6 +336,354 @@ static void test_move_busy_units(struct player *pov)
     }
 }
 
+// --- Land units on ships -----------------------------------------------------
+// A coast painted on the open map: s_land with an inland strip west of it, two
+// ocean tiles east of it, and a second island behind them.
+static struct tile *s_land, *s_inland, *s_sea, *s_sea2, *s_isle;
+static struct { struct terrain *terrain; bv_extras extras; } s_old_terrain[81];
+static struct tile *s_painted[81];
+static int s_painted_count;
+
+static struct tile *step(struct tile *ptile, enum direction8 dir, int n)
+{
+    while (ptile && n-- > 0) {
+        ptile = mapstep(&(wld.map), ptile, dir);
+    }
+    return ptile;
+}
+
+static bool paint_coast(struct player *pov)
+{
+    struct tile *center = NULL;
+    whole_map_iterate(&(wld.map), ptile) {
+        bool free_area = !center;
+        if (free_area) {
+            int n = 0;
+            square_iterate(&(wld.map), ptile, 4, near) {
+                free_area = free_area && !tile_city(near) && !unit_list_size(near->units);
+                n++;
+            } square_iterate_end;
+            if (free_area && n == 9 * 9) {
+                center = ptile;
+            }
+        }
+    } whole_map_iterate_end;
+    if (!center) {
+        return false;
+    }
+    struct terrain *ocean = terrain_by_rule_name("Ocean");
+    struct terrain *grass = terrain_by_rule_name("Grassland");
+    s_painted_count = 0;
+    square_iterate(&(wld.map), center, 4, ptile) {
+        int i = s_painted_count++;
+        s_painted[i] = ptile;
+        s_old_terrain[i].terrain = tile_terrain(ptile);
+        s_old_terrain[i].extras = ptile->extras;
+        BV_CLR_ALL(ptile->extras);
+        tile_set_terrain(ptile, ocean);
+    } square_iterate_end;
+    s_land = center;
+    s_inland = step(center, DIR8_WEST, 3);
+    s_sea = step(center, DIR8_EAST, 1);
+    s_sea2 = step(center, DIR8_EAST, 2);
+    s_isle = step(center, DIR8_EAST, 3);
+    for (int i = 0; i <= 3; i++) {
+        tile_set_terrain(step(center, DIR8_WEST, i), grass);
+    }
+    tile_set_terrain(s_isle, grass);
+    // Goto plans straight through tiles the player has never seen.
+    for (int i = 0; i < s_painted_count; i++) {
+        map_show_tile(pov, s_painted[i]);
+    }
+    return true;
+}
+
+static void clear_coast(void)
+{
+    for (int i = 0; i < s_painted_count; i++) {
+        struct tile *ptile = s_painted[i];
+        struct city *pcity = tile_city(ptile);
+        // Cargo goes with its ship, so take the units one at a time.
+        while (unit_list_size(ptile->units)) {
+            wipe_unit(unit_list_get(ptile->units, 0), ULR_DISBANDED, NULL);
+        }
+        if (pcity) {
+            remove_city(pcity);
+        }
+    }
+}
+
+static void unpaint_coast(void)
+{
+    clear_coast();
+    for (int i = 0; i < s_painted_count; i++) {
+        tile_set_terrain(s_painted[i], s_old_terrain[i].terrain);
+        s_painted[i]->extras = s_old_terrain[i].extras;
+    }
+}
+
+static struct unit *spawn(struct player *pplayer, struct tile *ptile, const char *type)
+{
+    struct unit *punit = create_unit(pplayer, ptile, unit_type_by_rule_name(type), 0, 0, -1);
+    CHECK(punit != NULL, "no %s for the ship tests", type);
+    return punit;
+}
+
+static struct unit *spawn_aboard(struct player *pplayer, struct unit *ship, const char *type)
+{
+    struct unit *punit = create_unit_full(pplayer, unit_tile(ship),
+                                          unit_type_by_rule_name(type), 0, 0, -1, -1, ship);
+    CHECK(punit && unit_transport_get(punit) == ship, "no %s aboard", type);
+    return punit;
+}
+
+static char s_said[64];
+
+static const char *said(void)
+{
+    client_process_pending_actions();
+    s_said[0] = '\0';
+    freeciv_take_action_notice(s_said, sizeof(s_said));
+    return s_said;
+}
+
+static const char *dpad_to(struct unit *punit, struct tile *dst)
+{
+    for (int d = 0; d < 8; d++) {
+        static const enum direction8 dirs[8] = { DIR8_NORTH, DIR8_NORTHEAST, DIR8_EAST,
+            DIR8_SOUTHEAST, DIR8_SOUTH, DIR8_SOUTHWEST, DIR8_WEST, DIR8_NORTHWEST };
+        if (mapstep(&(wld.map), unit_tile(punit), dirs[d]) == dst) {
+            freeciv_request_unit_move(punit->id, (MoveDir)d);
+            return said();
+        }
+    }
+    CHECK(false, "the D-Pad target isn't next to the unit");
+    return "";
+}
+
+static const char *goto_tile(struct unit *punit, struct tile *dst)
+{
+    int x, y;
+    index_to_native_pos(&x, &y, tile_index(dst));
+    freeciv_request_unit_goto(punit->id, x, y);
+    return said();
+}
+
+static bool at(const struct unit *punit, const struct tile *ptile, const struct unit *ship)
+{
+    return unit_tile(punit) == ptile && unit_transport_get(punit) == ship;
+}
+
+// Cases 1 to 3: aboard, sailing, and ashore again.
+static void test_ship_trip(struct player *pov)
+{
+    struct unit *ship = spawn(pov, s_sea, "Trireme");
+    struct unit *a = spawn(pov, s_land, "Warriors");
+    struct unit *b = spawn(pov, s_land, "Settlers");
+    struct unit *c = spawn(pov, s_land, "Warriors");
+
+    dpad_to(a, s_sea);
+    CHECK(at(a, s_sea, ship), "the D-Pad doesn't put Warriors aboard");
+    dpad_to(b, s_sea);
+    CHECK(at(b, s_sea, ship), "the D-Pad doesn't put Settlers aboard");
+    const char *n = dpad_to(c, s_sea);
+    CHECK(at(c, s_land, NULL) && !strcmp(n, "The Trireme is full"),
+          "onto a full ship: \"%s\"", n);
+    n = dpad_to(c, step(s_land, DIR8_NORTHEAST, 1));
+    CHECK(at(c, s_land, NULL) && !strcmp(n, "No ship there"), "onto open water: \"%s\"", n);
+
+    dpad_to(ship, s_sea2);
+    CHECK(at(a, s_sea2, ship) && at(b, s_sea2, ship), "cargo doesn't follow the D-Pad");
+    ship->moves_left = unit_move_rate(ship);
+    goto_tile(ship, s_sea);
+    CHECK(at(a, s_sea, ship) && at(b, s_sea, ship), "cargo doesn't follow Goto");
+
+    static const enum unit_activity acts[] = { ACTIVITY_IDLE, ACTIVITY_SENTRY,
+                                               ACTIVITY_FORTIFYING };
+    for (int i = 0; i < ARRAY_SIZE(acts); i++) {
+        struct unit *p = i ? spawn_aboard(pov, ship, "Warriors") : a;
+        set_unit_activity(p, acts[i], activity_default_action(acts[i]));
+        p->moves_left = unit_move_rate(p); // the next turn
+        n = dpad_to(p, s_land);
+        CHECK(at(p, s_land, NULL), "%s passenger doesn't land: \"%s\"",
+              unit_activity_name(acts[i]), n);
+        wipe_unit(p, ULR_DISBANDED, NULL);
+    }
+    tile_add_extra(s_land, extra_type_by_rule_name("Hut"));
+    int id = b->id;
+    b->moves_left = unit_move_rate(b);
+    n = dpad_to(b, s_land);
+    b = game_unit_by_number(id);
+    CHECK(!b || at(b, s_land, NULL), "a passenger doesn't land on a hut: \"%s\"", n);
+    clear_coast();
+    tile_remove_extra(s_land, extra_type_by_rule_name("Hut"));
+
+    create_city(pov, s_land, "3DS Harbor", pov);
+    ship = spawn(pov, s_sea, "Transport");
+    a = spawn_aboard(pov, ship, "Warriors");
+    dpad_to(a, s_land);
+    CHECK(at(a, s_land, NULL), "a passenger doesn't land in an own city");
+    clear_coast();
+}
+
+// Cases 4 and 5: the ship and the unit in the same port.
+static void test_ship_port(struct player *pov)
+{
+    create_city(pov, s_land, "3DS Harbor", pov);
+    struct unit *a = spawn(pov, s_land, "Warriors");
+    struct unit *ship = spawn(pov, s_land, "Trireme");
+
+    const char *n = press_x(a->id);
+    CHECK(at(a, s_land, ship) && !strcmp(n, "Boarded the Trireme"), "X in port: \"%s\"", n);
+    n = press_x(a->id);
+    CHECK(at(a, s_land, NULL) && !strcmp(n, "Left the Trireme"), "second X in port: \"%s\"", n);
+
+    // Settlers can't found on a city, so X boards. Workers board before a job.
+    struct unit *b = spawn(pov, s_land, "Settlers");
+    press_x(b->id);
+    CHECK(at(b, s_land, ship), "X doesn't put Settlers aboard in port");
+    struct unit *w = spawn(pov, s_land, "Workers");
+    press_x(w->id);
+    CHECK(at(w, s_land, ship) && w->activity == ACTIVITY_IDLE,
+          "X doesn't put Workers aboard in port");
+    n = press_x(a->id);
+    CHECK(at(a, s_land, NULL) && !strcmp(n, "The Trireme is full"),
+          "X next to a full ship: \"%s\"", n);
+
+    set_unit_activity(a, ACTIVITY_SENTRY, ACTION_NONE); // the ship must leave it
+    dpad_to(ship, s_sea);
+    CHECK(at(b, s_sea, ship) && at(w, s_sea, ship) && at(a, s_land, NULL),
+          "the ship doesn't leave port with exactly its cargo");
+    ship->moves_left = unit_move_rate(ship);
+    dpad_to(ship, s_land);
+    CHECK(at(b, s_land, ship), "cargo doesn't arrive in port");
+    b->moves_left = unit_move_rate(b);
+    n = dpad_to(b, step(s_land, DIR8_WEST, 1));
+    CHECK(at(b, step(s_land, DIR8_WEST, 1), NULL), "no way from a ship in port to land: \"%s\"", n);
+    w->moves_left = unit_move_rate(w);
+    press_x(w->id);
+    CHECK(at(w, s_land, NULL), "X doesn't take Workers off the ship in port");
+    clear_coast();
+}
+
+// Case 6: Goto.
+static void test_ship_goto(struct player *pov)
+{
+    struct unit *ship = spawn(pov, s_sea, "Trireme");
+    struct unit *a = spawn(pov, s_land, "Warriors");
+    const char *n = goto_tile(a, s_sea);
+    CHECK(at(a, s_sea, ship), "Goto doesn't put Warriors aboard: \"%s\"", n);
+
+    a->moves_left = unit_move_rate(a);
+    n = goto_tile(a, s_inland);
+    CHECK(unit_tile(a) != s_sea && !unit_transported(a), "a passenger's Goto inland: \"%s\"", n);
+
+    struct unit *b = spawn(pov, s_land, "Warriors");
+    n = goto_tile(b, s_isle);
+    CHECK(at(b, s_land, NULL) && !strcmp(n, "No route there"), "Goto another island: \"%s\"", n);
+    n = goto_tile(b, step(s_land, DIR8_NORTHEAST, 1));
+    CHECK(at(b, s_land, NULL) && !strcmp(n, "No ship there"), "Goto open water: \"%s\"", n);
+    spawn_aboard(pov, ship, "Warriors");
+    spawn_aboard(pov, ship, "Warriors");
+    n = goto_tile(b, s_sea);
+    CHECK(at(b, s_land, NULL) && !strcmp(n, "The Trireme is full"), "Goto a full ship: \"%s\"", n);
+    clear_coast();
+}
+
+// Cases 7 and 8: attacks from a ship, no moves left, and a ship that sinks.
+static void test_ship_trouble(struct player *pov)
+{
+    struct player *other = NULL;
+    players_iterate(pplayer) {
+        if (pplayer != pov && !other) {
+            other = pplayer;
+        }
+    } players_iterate_end;
+    CHECK(other != NULL, "no second player");
+    if (other) {
+        struct player_diplstate *ds = player_diplstate_get(pov, other);
+        struct player_diplstate *back = player_diplstate_get(other, pov);
+        enum diplstate_type old = ds->type, old_back = back->type;
+        ds->type = back->type = DS_WAR;
+
+        struct unit *ship = spawn(pov, s_sea, "Transport");
+        struct unit *a = spawn_aboard(pov, ship, "Warriors");
+        spawn(other, s_land, "Warriors");
+        const char *n = dpad_to(a, s_land);
+        CHECK(at(a, s_sea, ship) && !strcmp(n, "Can't attack from a ship"),
+              "attack from a ship: \"%s\"", n);
+        n = goto_tile(a, s_land);
+        CHECK(at(a, s_sea, ship) && !strcmp(n, "Can't attack from a ship"),
+              "Goto attack from a ship: \"%s\"", n);
+        while (unit_list_size(s_land->units)) {
+            wipe_unit(unit_list_get(s_land->units, 0), ULR_DISBANDED, NULL);
+        }
+        create_city(other, s_land, "3DS Enemy", other);
+        n = dpad_to(a, s_land);
+        CHECK(at(a, s_sea, ship) && !strcmp(n, "Can't attack from a ship"),
+              "conquest from a ship: \"%s\"", n);
+        clear_coast();
+        ds->type = old;
+        back->type = old_back;
+    }
+
+    struct unit *ship = spawn(pov, s_sea, "Trireme");
+    struct unit *a = spawn_aboard(pov, ship, "Warriors");
+    a->moves_left = 0;
+    const char *n = dpad_to(a, s_land);
+    CHECK(at(a, s_sea, ship) && !strcmp(n, "No moves left this turn"), "landing: \"%s\"", n);
+    ship->moves_left = 0;
+    n = dpad_to(ship, s_sea2);
+    CHECK(at(a, s_sea, ship) && !strcmp(n, "No moves left this turn"), "sailing: \"%s\"", n);
+
+    // The client still has the passenger selected when the ship goes down.
+    int id = a->id, x, y;
+    wipe_unit(ship, ULR_KILLED, NULL);
+    CHECK(!game_unit_by_number(id), "a passenger survives its ship");
+    CHECK(!find_unit_tile_by_id(id, &x, &y) && !strcmp(press_x(id), ""),
+          "a drowned passenger is still there");
+    freeciv_request_unit_move(id, MOVE_DIR_WEST);
+    freeciv_request_unit_goto(id, 0, 0);
+    client_process_pending_actions();
+    clear_coast();
+}
+
+// What the top screen says, and what a tap on a ship picks.
+static void test_ship_info(struct player *pov)
+{
+    struct unit *ship = spawn(pov, s_sea, "Trireme");
+    struct unit *a = spawn_aboard(pov, ship, "Warriors");
+    int x, y;
+    index_to_native_pos(&x, &y, tile_index(s_sea));
+    TileInfo info;
+    get_tile_info(x, y, &info);
+    CHECK(info.unit_id == ship->id, "the map shows the %s, not the ship", info.unit_name);
+    CHECK(select_pov_unit_on_tile(x, y, -1, false) == ship->id, "a tap picks the passenger");
+    CHECK(select_pov_unit_on_tile(x, y, ship->id, true) == a->id
+          && select_pov_unit_on_tile(x, y, a->id, true) == ship->id,
+          "taps don't go through the ship and its passenger");
+    tile_info_show_unit(&info, x, y, ship->id);
+    CHECK(!strcmp(info.unit_carry, "Cargo 1/2"), "ship: \"%s\"", info.unit_carry);
+    tile_info_show_unit(&info, x, y, a->id);
+    CHECK(!strcmp(info.unit_carry, "Aboard Trireme"), "passenger: \"%s\"", info.unit_carry);
+    clear_coast();
+}
+
+static void test_ships(struct player *pov)
+{
+    bool painted = paint_coast(pov);
+    CHECK(painted, "no free area for the ship tests");
+    if (!painted) {
+        return;
+    }
+    test_ship_trip(pov);
+    test_ship_port(pov);
+    test_ship_goto(pov);
+    test_ship_trouble(pov);
+    test_ship_info(pov);
+    unpaint_coast();
+}
+
 // get_tile_water(): land has none, Ocean is shallow and Deep Ocean is deep.
 static void test_water(void)
 {
@@ -640,6 +990,7 @@ void freeciv3ds_process_pending_actions(void)
         test_found_city(pov, home, x, y);
         test_city_tiles(pov, home);
         test_move_busy_units(pov);
+        test_ships(pov);
         test_water();
         test_save_names();
     } else {

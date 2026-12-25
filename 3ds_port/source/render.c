@@ -595,7 +595,13 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int s
 
             if (armed_unit_id >= 0) {
                 u32 selected = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
-                if (sel->unit_activity[0]) {
+                if (sel->unit_carry[0]) {
+                    // Shares the line: there is no room for another one in a city.
+                    const char *more = sel->unit_activity[0] ? sel->unit_activity
+                                       : sel->num_units > 1 ? "tap for next" : "D-Pad to move";
+                    snprintf(line, sizeof(line), "%s - %s", sel->unit_carry, more);
+                    draw_text_fit(8, y, 0.5f, COL_W, selected, line);
+                } else if (sel->unit_activity[0]) {
                     snprintf(line, sizeof(line), "Now: %s", sel->unit_activity);
                     draw_text_fit(8, y, 0.5f, COL_W, selected, line);
                 } else {

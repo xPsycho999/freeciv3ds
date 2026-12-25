@@ -10,6 +10,7 @@
 #include "srv_main.h"
 #include "game.h"
 #include "map.h"
+#include "movement.h"
 #include "terrain.h"
 #include "tile.h"
 #include "unit.h"
@@ -488,6 +489,97 @@ static bool try_stack_actions(struct player *pov, struct unit *punit, struct til
 // by freeciv_take_action_notice() only while the server is parked.
 static char s_action_notice[40];
 
+// --- Land units on ships -----------------------------------------------------
+
+static bool enemy_at(const struct player *pov, const struct tile *ptile)
+{
+    const struct city *pcity = tile_city(ptile);
+    if (pcity && pplayers_at_war(pov, city_owner(pcity))) {
+        return true;
+    }
+    unit_list_iterate(ptile->units, punit) {
+        if (pplayers_at_war(pov, unit_owner(punit))) {
+            return true;
+        }
+    } unit_list_iterate_end;
+    return false;
+}
+
+// A ship on ptile that could carry punit, but has no room left. NULL if there
+// is one with room, or none at all; *room says which.
+static const struct unit *full_ship(const struct player *pov, const struct unit *punit,
+                                    const struct tile *ptile, bool *room)
+{
+    const struct unit *full = NULL;
+    *room = false;
+    unit_list_iterate(ptile->units, ptrans) {
+        if (ptrans != punit && pplayers_allied(pov, unit_owner(ptrans))
+            && can_unit_type_transport(unit_type_get(ptrans), unit_class_get(punit))) {
+            if (get_transporter_occupancy(ptrans) < get_transporter_capacity(ptrans)) {
+                *room = true;
+                return NULL;
+            }
+            full = ptrans;
+        }
+    } unit_list_iterate_end;
+    return full;
+}
+
+static void say_full(const struct unit *ship)
+{
+    fc_snprintf(s_action_notice, sizeof(s_action_notice), "The %s is full",
+                unit_rule_name(ship));
+}
+
+// Says why the engine refused to take punit to dst, if the reason is certain.
+// The engine itself tells a player without a connection nothing.
+static bool explain_refusal(struct player *pov, const struct unit *punit,
+                            const struct tile *dst)
+{
+    if (unit_transported(punit) && is_ocean_tile(unit_tile(punit))
+        && real_map_distance(unit_tile(punit), dst) == 1 && enemy_at(pov, dst)) {
+        fc_strlcpy(s_action_notice, "Can't attack from a ship", sizeof(s_action_notice));
+        return true;
+    }
+    if (!is_ocean_tile(dst) || can_unit_exist_at_tile(&(wld.map), punit, dst)) {
+        return false;
+    }
+    bool room;
+    const struct unit *full = full_ship(pov, punit, dst, &room);
+    if (room) {
+        return false; // so it is something else
+    }
+    if (full) {
+        say_full(full);
+    } else {
+        fc_strlcpy(s_action_notice, "No ship there", sizeof(s_action_notice));
+    }
+    return true;
+}
+
+// X with a ship on the unit's tile: get aboard, or get off again. A step onto
+// the ship or off it does the same at sea, but in a port there is no step.
+static bool try_ship_action(struct player *pov, struct unit *punit)
+{
+    struct unit *ptrans = unit_transport_get(punit);
+    action_id act = ACTION_TRANSPORT_DEBOARD;
+    const char *done = "Left the %s";
+    if (!ptrans) {
+        ptrans = transporter_for_unit(punit);
+        act = ACTION_TRANSPORT_BOARD;
+        done = "Boarded the %s";
+    }
+    if (!ptrans || !is_action_enabled_unit_on_unit(&(wld.map), act, punit, ptrans)) {
+        return false;
+    }
+    char notice[sizeof(s_action_notice)];
+    fc_snprintf(notice, sizeof(notice), done, unit_rule_name(ptrans));
+    if (unit_perform_action(pov, punit->id, ptrans->id, 0, "", act, ACT_REQ_PLAYER)) {
+        fc_strlcpy(s_action_notice, notice, sizeof(s_action_notice));
+    }
+    return true;
+}
+
 // Resolve "move punit onto dst" into attack/conquer-city/capture if dst is
 // occupied by someone else, falling back to a plain move otherwise. This is
 // what gives moving into an enemy the standard Freeciv "bump to attack" UX
@@ -535,7 +627,12 @@ static void move_or_fight(struct player *pov, struct unit *punit, struct tile *d
     // (server/unittools.c) - movement points, terrain, ZOC etc are all
     // checked inside. move_do_not_act=TRUE: a plain move, no action menu -
     // safe here since the enabler-controlled cases above were already tried.
-    unit_move_handling(punit, dst, TRUE);
+    int unit_id = punit->id;
+    struct tile *src = unit_tile(punit);
+    if (!unit_move_handling(punit, dst, TRUE) && game_unit_by_number(unit_id)
+        && unit_tile(punit) == src) {
+        explain_refusal(pov, punit, dst);
+    }
 }
 
 // UNIT_ACTION_FORTIFY_SENTRY: Fortify if not already fortified/fortifying,
@@ -552,12 +649,20 @@ static void do_fortify_sentry(struct unit *punit)
 }
 
 // UNIT_ACTION_CONTEXT: Found City for a Settler, else Build Road/Irrigate/
-// Mine (first available extra) for a Worker.
+// Mine (first available extra) for a Worker. Getting on or off a ship comes
+// before these in a city or at sea, and after them elsewhere.
 static void do_context_action(struct player *pov, struct unit *punit)
 {
     struct tile *ptile = unit_tile(punit);
 
-    if (unit_can_do_action(punit, ACTION_FOUND_CITY)) {
+    bool founder = unit_can_do_action(punit, ACTION_FOUND_CITY);
+    bool in_port = tile_city(ptile) || is_ocean_tile(ptile);
+    // In a city or at sea there is no city to found, and a job can wait.
+    if (in_port && try_ship_action(pov, punit)) {
+        return;
+    }
+
+    if (founder) {
         int unit_id = punit->id;
         unit_do_action(pov, punit->id, tile_index(ptile), 0,
                        city_name_suggestion(pov, ptile), ACTION_FOUND_CITY);
@@ -590,6 +695,16 @@ static void do_context_action(struct player *pov, struct unit *punit)
                 return;
             }
         }
+    }
+    if (!in_port && try_ship_action(pov, punit)) {
+        return;
+    }
+    bool room;
+    const struct unit *full = unit_transported(punit)
+                              ? NULL : full_ship(pov, punit, ptile, &room);
+    if (full) {
+        say_full(full);
+        return;
     }
     fc_snprintf(s_action_notice, sizeof(s_action_notice), "%s: nothing to do here",
                 unit_rule_name(punit));
@@ -649,6 +764,10 @@ void freeciv3ds_process_pending_actions(void)
                 struct pf_map *pfm = pf_map_new(&parameter);
                 struct pf_path *path = pf_map_path(pfm, dst_tile);
 
+                int unit_id = punit->id;
+                struct tile *src = unit_tile(punit);
+                bool stuck = !path || path->length <= 1;
+
                 // NULL (no path at all) and a length-1 path (already there)
                 // both mean "nothing to order". An unreachable tile is exactly
                 // this NULL case, so it must be checked before any deref.
@@ -690,6 +809,13 @@ void freeciv3ds_process_pending_actions(void)
                     pkt.dest_tile = tile_index(old_tile);
 
                     handle_unit_orders(pov, &pkt);
+                    // Refused at the first step: the orders are gone again.
+                    punit = game_unit_by_number(unit_id);
+                    stuck = punit && unit_tile(punit) == src
+                            && punit->moves_left > 0 && !unit_has_orders(punit);
+                }
+                if (stuck && dst_tile != src && !explain_refusal(pov, punit, dst_tile)) {
+                    fc_strlcpy(s_action_notice, "No route there", sizeof(s_action_notice));
                 }
                 if (path) {
                     pf_path_destroy(path);
@@ -897,7 +1023,14 @@ void get_tile_info(int x, int y, TileInfo *out)
     if (ptile->units) {
         out->num_units = unit_list_size(ptile->units);
         if (out->num_units > 0) {
+            // A ship stands for its passengers, on the map too.
             struct unit *punit = unit_list_get(ptile->units, 0);
+            unit_list_iterate(ptile->units, top) {
+                if (!unit_transported(top)) {
+                    punit = top;
+                    break;
+                }
+            } unit_list_iterate_end;
             if (punit) {
                 out->unit_owner = player_index(unit_owner(punit));
                 out->unit_id = punit->id;
@@ -1079,23 +1212,26 @@ int select_pov_unit_on_tile(int x, int y, int current_id, bool advance)
     }
     int first = -1;
     bool found_current = false;
-    unit_list_iterate(ptile->units, punit) {
-        if (unit_owner(punit) != pov) {
-            continue;
-        }
-        if (found_current) {
-            return punit->id; // the one after current_id
-        }
-        if (first < 0) {
-            first = punit->id;
-        }
-        if (punit->id == current_id) {
-            if (!advance) {
-                return current_id;
+    // Ships come before their passengers.
+    for (int aboard = 0; aboard < 2; aboard++) {
+        unit_list_iterate(ptile->units, punit) {
+            if (unit_owner(punit) != pov || unit_transported(punit) != aboard) {
+                continue;
             }
-            found_current = true;
-        }
-    } unit_list_iterate_end;
+            if (found_current) {
+                return punit->id; // the one after current_id
+            }
+            if (first < 0) {
+                first = punit->id;
+            }
+            if (punit->id == current_id) {
+                if (!advance) {
+                    return current_id;
+                }
+                found_current = true;
+            }
+        } unit_list_iterate_end;
+    }
     return first;
 }
 
@@ -1124,6 +1260,15 @@ void tile_info_show_unit(TileInfo *info, int x, int y, int unit_id)
     info->unit_owner = player_index(unit_owner(punit));
     info->unit_id = punit->id;
     fc_strlcpy(info->unit_name, unit_rule_name(punit), sizeof(info->unit_name));
+    if (unit_transported(punit)) {
+        fc_snprintf(info->unit_carry, sizeof(info->unit_carry), "Aboard %s",
+                    unit_rule_name(unit_transport_get(punit)));
+    } else if (get_transporter_capacity(punit) > 0) {
+        fc_snprintf(info->unit_carry, sizeof(info->unit_carry), "Cargo %d/%d",
+                    get_transporter_occupancy(punit), get_transporter_capacity(punit));
+    } else {
+        info->unit_carry[0] = '\0';
+    }
     if (punit->activity == ACTIVITY_IDLE) {
         info->unit_activity[0] = '\0';
     } else {
