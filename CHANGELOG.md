@@ -9,6 +9,10 @@ New:
   screen shows happy, content, unhappy and angry citizens.
 - **Spaceship:** finished parts are placed by themselves. The Spaceship button on the Scores panel shows your ship and
   the ships of others, with the chance of success and the arrival year, and launches it after a question.
+- **Start menu:** a landscape with cities, units and ships moves slowly behind the menu.
+- **Turns:** the map stays on the screen while the other players move, with a small strip below it. A banner shows the
+  number and the year of the new turn.
+- **Animations:** panels, buttons and short messages slide in. "Animations" in the options turns all movement off.
 
 ## v0.4.0 (2026-12-25)
 

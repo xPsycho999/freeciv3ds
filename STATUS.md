@@ -29,6 +29,8 @@ that, HOME in it, and quitting right after leaving.
 
 Not verified on hardware:
 
+- The animations: the landscape in the start menu, the strip and the banner of a turn, and sliding panels. Check the
+  frame rate, and whether a turn takes longer now that the map is drawn while the other players move.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never
