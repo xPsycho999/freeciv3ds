@@ -11,7 +11,7 @@
 // server is parked. Drawing uses what the last refresh saved.
 
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
-               UI_MESSAGES, UI_OPTIONS } UiMode;
+               UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU } UiMode;
 
 // What the map and the panels share. Everything else is private to its file.
 typedef struct {
@@ -35,7 +35,8 @@ void menu_draw_bottom(void);
 void map_shortcuts(u32 kDown); // buttons that end the turn or open a panel
 void map_keys(u32 kDown, u32 kHeld);
 void map_pan(void);
-void map_tick(bool busy); // counts down the toast; call every frame
+void map_tick(bool busy); // counts down the toast, polls notices and menu requests
+void map_toast(const char *text); // shows a short banner on the bottom screen
 void map_touch(u32 kDown);
 void map_ignore_touch(void); // until the stylus goes down again
 void map_refresh(void);
@@ -45,6 +46,12 @@ void map_draw_bottom(void);
 // --- ui_panels.c: every other mode ---
 void open_city(int city_id);
 void open_panel(UiMode mode);
+// Opens the unit menu for unit_id on tile (x, y). from_request is true for an
+// engine request (targets another tile, always opens the list); false for X
+// on the unit's own tile (may run a lone action or show a toast instead).
+void open_unit_menu(int unit_id, int x, int y, bool from_request);
+// Asks to confirm the Disband row (the last row on the unit's own tile).
+void open_unit_disband(int unit_id, int x, int y);
 // The options panel. in_game is false in the start menu, which has no camera
 // yet and may not read game state.
 void panel_open_options(bool in_game);

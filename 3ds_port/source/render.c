@@ -175,7 +175,7 @@ void render_init(void)
     C2D_TextParse(&s_txt_tap_map_hint, s_staticTextBuf, "Tap the map to select a tile.");
     C2D_TextParse(&s_txt_selected_dpad_move, s_staticTextBuf, "Selected - D-Pad: move");
     C2D_TextParse(&s_txt_selected_tap_next, s_staticTextBuf, "Tap again: next unit");
-    C2D_TextParse(&s_txt_selected_actions_hint, s_staticTextBuf, "B: Fortify/Sentry  X: Action");
+    C2D_TextParse(&s_txt_selected_actions_hint, s_staticTextBuf, "B: Fortify/Sentry  X: Actions");
     C2D_TextParse(&s_txt_goto_button_hint, s_staticTextBuf, "Y: Disband  GOTO: multi-turn");
     C2D_TextParse(&s_txt_goto_destination_hint, s_staticTextBuf, "Goto: tap the destination tile");
     C2D_TextParse(&s_txt_goto_cancel_hint, s_staticTextBuf, "B, or tap the unit again: cancel");
@@ -1733,26 +1733,21 @@ void render_diplomacy_top(int stage, const char *counterpart_name, const DiploIn
     draw_text(8, 218, 0.5f, label, stage == 3 ? "B: No" : "B: Close");
 }
 
-// The question of stage 3. It names the step, the result is one line, and
-// Yes and No are the two big buttons.
-static void draw_diplo_question(const char *counterpart_name, const DiploState *state)
+// Shared Yes/No confirmation screen (diplomacy stage 3 and unit menu).
+// Uses DIPLO_YESNO_* rectangles so hit-test and drawing stay in sync.
+static void draw_yesno_panel(const char *question, const char *detail)
 {
-    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
-    u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
-    u32 red    = C2D_Color32(0xA8, 0x28, 0x28, 0xFF);
-    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
-    char line[96];
+    u32 white = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
+    u32 red   = C2D_Color32(0xA8, 0x28, 0x28, 0xFF);
+    u32 steel = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
-    if (state->cancel_state == DIPLO_STATE_WAR) {
-        snprintf(line, sizeof(line), "Declare war on %s?", counterpart_name);
-    } else {
-        snprintf(line, sizeof(line), "End alliance with %s?", counterpart_name);
-    }
-    draw_text_fit(8, 5, 0.6f, 304.0f, white, line);
+    draw_text_fit(8, 5, 0.6f, 304.0f, white, question);
 
-    snprintf(line, sizeof(line), "Result: %s", diplstate_name(state->cancel_state));
-    draw_text(8, 60, 0.6f, dim, line);
+    if (detail && detail[0]) {
+        draw_text_fit(8, 60, 0.6f, 304.0f, dim, detail);
+    }
 
     C2D_DrawRectSolid(DIPLO_YES_X, DIPLO_YESNO_Y, 0.0f, DIPLO_YESNO_W, DIPLO_YESNO_H, red);
     draw_text(DIPLO_YES_X + 50, DIPLO_YESNO_Y + 22, 0.9f, white, "Yes");
@@ -1760,6 +1755,21 @@ static void draw_diplo_question(const char *counterpart_name, const DiploState *
     draw_text(DIPLO_NO_X + 52, DIPLO_YESNO_Y + 22, 0.9f, white, "No");
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    draw_text(8, PANEL_FOOTER_Y + 6, 0.5f, dim, "B: No");
+}
+
+// The question of stage 3. It names the step, the result is one line, and
+// Yes and No are the two big buttons.
+static void draw_diplo_question(const char *counterpart_name, const DiploState *state)
+{
+    char question[96], detail[64];
+    if (state->cancel_state == DIPLO_STATE_WAR) {
+        snprintf(question, sizeof(question), "Declare war on %s?", counterpart_name);
+    } else {
+        snprintf(question, sizeof(question), "End alliance with %s?", counterpart_name);
+    }
+    snprintf(detail, sizeof(detail), "Result: %s", diplstate_name(state->cancel_state));
+    draw_yesno_panel(question, detail);
 }
 
 void render_diplomacy_panel(int stage, const char *counterpart_name,
@@ -1798,7 +1808,6 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
 
     if (stage == 3) {
         draw_diplo_question(counterpart_name, state);
-        draw_text(8, PANEL_FOOTER_Y + 6, 0.5f, dim, "B: No");
         return;
     }
 
@@ -1969,4 +1978,89 @@ void render_options_panel(const OptionLine *lines, int n)
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     draw_text(12, PANEL_FOOTER_Y + 8, 0.38f, dim, "Grey: not available. B: back");
     draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+}
+
+void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,
+                            int scroll, int selected)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
+    u32 hi_dim = C2D_Color32(0xD0, 0xD8, 0xE0, 0xFF);
+    u32 warn   = C2D_Color32(0xF0, 0xA8, 0xA0, 0xFF);
+    u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    draw_text_fit(8, 5, 0.6f, 304.0f, white, header && header[0] ? header : "Actions");
+
+    draw_text(8, 42, 0.45f, dim, "Tap a row, or D-Pad + X/A");
+    if (n > PANEL_ROWS_VISIBLE) {
+        int last = scroll + PANEL_ROWS_VISIBLE;
+        if (last > n) last = n;
+        char range[48];
+        snprintf(range, sizeof(range), "Rows %d-%d of %d", scroll + 1, last, n);
+        draw_text(8, 68, 0.42f, dim, range);
+    }
+
+    bool has_bar = n > PANEL_ROWS_VISIBLE;
+    float right_x = has_bar ? 306.0f : 312.0f;
+    float left_x  = 10.0f;
+
+    for (int i = 0; i < PANEL_ROWS_VISIBLE; i++) {
+        int idx = scroll + i;
+        if (idx >= n) break;
+        const UnitMenuItem *item = &items[idx];
+        float y = PANEL_LIST_Y + i * PANEL_ROW_H;
+        bool is_sel = (idx == selected);
+
+        if (is_sel) {
+            C2D_DrawRectSolid(4, y, 0.0f, right_x, PANEL_ROW_H - 2, steel);
+            C2D_DrawRectSolid(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
+        }
+
+        u32 text_color = item->confirm ? warn : (is_sel ? accent : white);
+        u32 note_color = is_sel ? hi_dim : dim;
+        float text_max_w = right_x - left_x;
+
+        if (item->note[0]) {
+            C2D_Text note_txt;
+            float note_w = 0.0f;
+            float note_scale = 0.40f;
+            const float NOTE_MAX_W = 112.0f;
+            C2D_TextParse(&note_txt, g_textBuf, item->note);
+            C2D_TextOptimize(&note_txt);
+            C2D_TextGetDimensions(&note_txt, note_scale, note_scale, &note_w, NULL);
+            if (note_w > NOTE_MAX_W) {
+                note_scale *= NOTE_MAX_W / note_w;
+                note_w = NOTE_MAX_W;
+            }
+            float note_x = right_x - note_w;
+            text_max_w = note_x - 8.0f - left_x;
+            C2D_DrawText(&note_txt, C2D_WithColor, note_x, y + 3, 0.0f,
+                         note_scale, note_scale, note_color);
+        }
+        draw_text_fit(left_x, y + 2, 0.45f, text_max_w, text_color, item->text);
+    }
+
+    if (has_bar) {
+        float track_h = PANEL_ROW_H * PANEL_ROWS_VISIBLE - 2;
+        float thumb_h = track_h * PANEL_ROWS_VISIBLE / n;
+        if (thumb_h < 12.0f) thumb_h = 12.0f;
+        float max_scroll = n - PANEL_ROWS_VISIBLE;
+        float thumb_y = PANEL_LIST_Y + (track_h - thumb_h) * (scroll / max_scroll);
+        C2D_DrawRectSolid(313, PANEL_LIST_Y, 0.0f, 4, track_h, C2D_Color32(0x28, 0x28, 0x28, 0xFF));
+        C2D_DrawRectSolid(313, thumb_y, 0.0f, 4, thumb_h, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+    }
+
+    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
+    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+}
+
+void render_unit_menu_ask(const char *question, const char *note)
+{
+    C2D_TextBufClear(g_textBuf);
+    draw_yesno_panel(question, note);
 }

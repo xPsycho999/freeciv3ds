@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "game_loop.h"
 #include "options.h"
@@ -373,17 +374,26 @@ static void diplomacy_touch_treaty(int px, int py)
     }
 }
 
+// Returns 1 for Yes, -1 for No, 0 outside both buttons.
+static int hit_test_yesno(int px, int py)
+{
+    if (py < DIPLO_YESNO_Y || py >= DIPLO_YESNO_Y + DIPLO_YESNO_H) {
+        return 0;
+    }
+    if (px >= DIPLO_YES_X && px < DIPLO_YES_X + DIPLO_YESNO_W) return 1;
+    if (px >= DIPLO_NO_X && px < DIPLO_NO_X + DIPLO_YESNO_W)   return -1;
+    return 0;
+}
+
 // Yes sends the step only if the engine still gives the step the question
 // named. The state is read again, because it may have changed since the
 // question was drawn. Anything else goes back to stage 2 and sends nothing.
 static void diplomacy_touch_question(int px, int py)
 {
-    if (py < DIPLO_YESNO_Y || py >= DIPLO_YESNO_Y + DIPLO_YESNO_H) {
-        return;
-    }
-    if (px >= DIPLO_NO_X && px < DIPLO_NO_X + DIPLO_YESNO_W) {
+    int hit = hit_test_yesno(px, py);
+    if (hit < 0) {
         s_dipl_stage = 2;
-    } else if (px >= DIPLO_YES_X && px < DIPLO_YES_X + DIPLO_YESNO_W) {
+    } else if (hit > 0) {
         get_diplo_state(s_other_id, &s_state);
         if (s_state.cancel == CANCEL_ALLOWED && s_state.cancel_state == s_question_to) {
             freeciv_request_diplomacy_cancel_pact(s_other_id);
@@ -599,6 +609,298 @@ static void options_draw_bottom(void)
     render_options_panel(lines, OPTION_ROW_COUNT);
 }
 
+// --- Unit menu --------------------------------------------------------------
+static int          s_menu_unit_id = -1;
+static int          s_menu_x = -1, s_menu_y = -1;
+static bool         s_menu_from_request = false;
+static UnitMenuItem s_menu_items[MAX_UNIT_MENU];
+static int          s_menu_count = 0;
+static int          s_menu_sel = 0;
+static bool         s_menu_ask = false;
+static bool         s_menu_ask_direct = false; // opened directly by Y on the map
+static bool         s_menu_ask_disband = false;
+static UnitMenuItem s_menu_ask_item;
+static char         s_menu_unit_name[48] = "";
+static char         s_menu_header[100] = "";
+
+static bool same_menu_item(const UnitMenuItem *a, const UnitMenuItem *b)
+{
+    return a->command == b->command && a->target == b->target
+           && a->sub_target == b->sub_target && a->x == b->x && a->y == b->y
+           && a->confirm == b->confirm && strcmp(a->text, b->text) == 0;
+}
+
+static int find_menu_item(const UnitMenuItem *needle, const UnitMenuItem *list, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (same_menu_item(needle, &list[i])) return i;
+    }
+    return -1;
+}
+
+// On the unit's own tile, game_loop.h places Disband last with confirm set.
+static bool is_disband_row(int idx, int n)
+{
+    return !s_menu_from_request && n > 0 && idx == n - 1 && s_menu_items[idx].confirm;
+}
+
+static void unit_name_on(int unit_id, int x, int y, char *out, size_t outsz)
+{
+    TileInfo info;
+    get_tile_info(x, y, &info);
+    tile_info_show_unit(&info, x, y, unit_id);
+    snprintf(out, outsz, "%s", info.unit_name[0] ? info.unit_name : "Unit");
+}
+
+static void unit_menu_load_names(void)
+{
+    int ux, uy;
+    if (find_unit_tile_by_id(s_menu_unit_id, &ux, &uy)) {
+        unit_name_on(s_menu_unit_id, ux, uy, s_menu_unit_name, sizeof(s_menu_unit_name));
+    } else {
+        snprintf(s_menu_unit_name, sizeof(s_menu_unit_name), "Unit");
+    }
+    if (!s_menu_from_request) {
+        snprintf(s_menu_header, sizeof(s_menu_header), "%s", s_menu_unit_name);
+        return;
+    }
+    TileInfo tinfo;
+    TileDetails tdet;
+    get_tile_info(s_menu_x, s_menu_y, &tinfo);
+    get_tile_details(s_menu_x, s_menu_y, &tdet);
+    if (tinfo.city_owner >= 0 && tinfo.city_name[0]) {
+        snprintf(s_menu_header, sizeof(s_menu_header), "%s: %s",
+                 s_menu_unit_name, tinfo.city_name);
+    } else if (tdet.explored && tdet.terrain[0]) {
+        snprintf(s_menu_header, sizeof(s_menu_header), "%s: %s",
+                 s_menu_unit_name, tdet.terrain);
+    } else {
+        snprintf(s_menu_header, sizeof(s_menu_header), "%s", s_menu_unit_name);
+    }
+}
+
+static void unit_menu_keep_sel_visible(void)
+{
+    if (s_menu_sel < ui.scroll) {
+        ui.scroll = s_menu_sel;
+    } else if (s_menu_sel >= ui.scroll + PANEL_ROWS_VISIBLE) {
+        ui.scroll = s_menu_sel - PANEL_ROWS_VISIBLE + 1;
+    }
+    ui.scroll = clamp_scroll(ui.scroll, s_menu_count, PANEL_ROWS_VISIBLE);
+}
+
+static void unit_menu_leave_question(void)
+{
+    if (s_menu_ask_direct) {
+        close_panel();
+    } else {
+        s_menu_ask = false;
+    }
+}
+
+static void unit_menu_choose_row(int row, const UnitMenuItem *items, int count)
+{
+    if (row < 0 || row >= count) {
+        return;
+    }
+    const UnitMenuItem *item = &items[row];
+    if (item->confirm) {
+        s_menu_ask = true;
+        s_menu_ask_direct = false;
+        s_menu_ask_item = *item;
+        s_menu_ask_disband = !s_menu_from_request && row == count - 1;
+        return;
+    }
+    freeciv_request_unit_menu(s_menu_unit_id, item);
+    close_panel();
+}
+
+void open_unit_menu(int unit_id, int x, int y, bool from_request)
+{
+    UnitMenuItem items[MAX_UNIT_MENU];
+    int n = get_unit_menu(unit_id, x, y, items, MAX_UNIT_MENU);
+    if (!from_request) {
+        if (n <= 0 || (n == 1 && items[0].confirm)) {
+            char name[48], msg[40];
+            unit_name_on(unit_id, x, y, name, sizeof(name));
+            snprintf(msg, sizeof(msg), "%.19s: nothing to do here", name);
+            map_toast(msg);
+            return;
+        }
+        if (n == 2 && !items[0].confirm && items[1].confirm) {
+            freeciv_request_unit_menu(unit_id, &items[0]);
+            return;
+        }
+    } else if (n <= 0) {
+        return;
+    }
+
+    ui.mode = UI_UNIT_MENU;
+    ui.scroll = 0;
+    s_menu_unit_id = unit_id;
+    s_menu_x = x;
+    s_menu_y = y;
+    s_menu_from_request = from_request;
+    s_menu_count = n;
+    memcpy(s_menu_items, items, (size_t)n * sizeof(items[0]));
+    s_menu_sel = 0;
+    s_menu_ask = false;
+    s_menu_ask_direct = false;
+    s_menu_ask_disband = false;
+    unit_menu_load_names();
+}
+
+void open_unit_disband(int unit_id, int x, int y)
+{
+    UnitMenuItem items[MAX_UNIT_MENU];
+    int n = get_unit_menu(unit_id, x, y, items, MAX_UNIT_MENU);
+    if (n <= 0 || !items[n - 1].confirm) {
+        char name[48], msg[40];
+        unit_name_on(unit_id, x, y, name, sizeof(name));
+        snprintf(msg, sizeof(msg), "%.23s: cannot disband", name);
+        map_toast(msg);
+        return;
+    }
+
+    ui.mode = UI_UNIT_MENU;
+    ui.scroll = 0;
+    s_menu_unit_id = unit_id;
+    s_menu_x = x;
+    s_menu_y = y;
+    s_menu_from_request = false;
+    s_menu_count = n;
+    memcpy(s_menu_items, items, (size_t)n * sizeof(items[0]));
+    s_menu_sel = n - 1;
+    s_menu_ask = true;
+    s_menu_ask_direct = true;
+    s_menu_ask_disband = true;
+    s_menu_ask_item = items[n - 1];
+    unit_menu_load_names();
+}
+
+static void unit_menu_keys(u32 kDown)
+{
+    if (s_menu_ask) {
+        if (kDown & KEY_B) unit_menu_leave_question();
+        return;
+    }
+    if (kDown & KEY_B) {
+        close_panel();
+        return;
+    }
+    if (kDown & KEY_DUP) {
+        if (s_menu_sel > 0) s_menu_sel--;
+        unit_menu_keep_sel_visible();
+    }
+    if (kDown & KEY_DDOWN) {
+        if (s_menu_sel + 1 < s_menu_count) s_menu_sel++;
+        unit_menu_keep_sel_visible();
+    }
+    if (kDown & (KEY_X | KEY_A)) {
+        unit_menu_choose_row(s_menu_sel, s_menu_items, s_menu_count);
+    }
+}
+
+static void unit_menu_touch_question(int px, int py)
+{
+    int hit = hit_test_yesno(px, py);
+    if (hit < 0) {
+        unit_menu_leave_question();
+    } else if (hit > 0) {
+        // Re-read the list: never send a row that vanished since refresh.
+        UnitMenuItem fresh[MAX_UNIT_MENU];
+        int n = get_unit_menu(s_menu_unit_id, s_menu_x, s_menu_y, fresh, MAX_UNIT_MENU);
+        int idx = find_menu_item(&s_menu_ask_item, fresh, n);
+        if (idx >= 0) {
+            freeciv_request_unit_menu(s_menu_unit_id, &fresh[idx]);
+            close_panel();
+        } else {
+            unit_menu_leave_question();
+        }
+    }
+}
+
+static void unit_menu_touch(int px, int py)
+{
+    if (s_menu_ask) {
+        unit_menu_touch_question(px, py);
+        return;
+    }
+    int row = hit_test_scroll_list(py, ui.scroll, s_menu_count);
+    if (row >= 0) {
+        // Check against fresh state before acting on or asking about the row.
+        UnitMenuItem target = s_menu_items[row];
+        UnitMenuItem fresh[MAX_UNIT_MENU];
+        int n = get_unit_menu(s_menu_unit_id, s_menu_x, s_menu_y, fresh, MAX_UNIT_MENU);
+        int idx = find_menu_item(&target, fresh, n);
+        if (idx >= 0) {
+            s_menu_count = n;
+            memcpy(s_menu_items, fresh, (size_t)n * sizeof(fresh[0]));
+            s_menu_sel = idx;
+            unit_menu_choose_row(idx, s_menu_items, s_menu_count);
+        }
+    } else if (py >= PANEL_FOOTER_Y) {
+        close_panel();
+    }
+}
+
+static void unit_menu_refresh(void)
+{
+    int ux, uy;
+    if (!find_unit_tile_by_id(s_menu_unit_id, &ux, &uy)) {
+        close_panel();
+        return;
+    }
+    UnitMenuItem prev_sel;
+    bool have_prev_sel = s_menu_sel >= 0 && s_menu_sel < s_menu_count;
+    if (have_prev_sel) prev_sel = s_menu_items[s_menu_sel];
+
+    s_menu_count = get_unit_menu(s_menu_unit_id, s_menu_x, s_menu_y, s_menu_items, MAX_UNIT_MENU);
+    if (s_menu_count <= 0) {
+        close_panel();
+        return;
+    }
+
+    if (have_prev_sel) {
+        int found = find_menu_item(&prev_sel, s_menu_items, s_menu_count);
+        if (found >= 0) s_menu_sel = found;
+    }
+    if (s_menu_sel >= s_menu_count) s_menu_sel = s_menu_count - 1;
+    if (s_menu_sel < 0) s_menu_sel = 0;
+    unit_menu_keep_sel_visible();
+
+    if (s_menu_ask) {
+        int idx = find_menu_item(&s_menu_ask_item, s_menu_items, s_menu_count);
+        if (idx >= 0) {
+            s_menu_ask_item = s_menu_items[idx];
+            s_menu_ask_disband = is_disband_row(idx, s_menu_count);
+        } else {
+            unit_menu_leave_question();
+        }
+    }
+    unit_menu_load_names();
+}
+
+static void unit_menu_draw_top(void)
+{
+    map_draw_top();
+}
+
+static void unit_menu_draw_bottom(void)
+{
+    if (s_menu_ask) {
+        char question[80];
+        if (s_menu_ask_disband) {
+            snprintf(question, sizeof(question), "Disband %s?", s_menu_unit_name);
+        } else {
+            snprintf(question, sizeof(question), "%s?", s_menu_ask_item.text);
+        }
+        render_unit_menu_ask(question, s_menu_ask_item.note);
+        return;
+    }
+    render_unit_menu_panel(s_menu_header, s_menu_items, s_menu_count, ui.scroll, s_menu_sel);
+}
+
 // ----------------------------------------------------------------------------
 typedef struct {
     void (*keys)(u32 kDown);
@@ -621,6 +923,8 @@ static const Panel PANELS[] = {
                         messages_draw_top, messages_draw_bottom },
     [UI_OPTIONS]    = { options_keys, options_touch, options_refresh,
                         options_draw_top, options_draw_bottom },
+    [UI_UNIT_MENU]  = { unit_menu_keys, unit_menu_touch, unit_menu_refresh,
+                        unit_menu_draw_top, unit_menu_draw_bottom },
 };
 
 void open_panel(UiMode mode)

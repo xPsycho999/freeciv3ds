@@ -22,6 +22,10 @@ static int  s_touch_px = -1, s_touch_py = -1; // last stylus position
 // a tap on the tile there and deselect the unit.
 static bool s_touch_used = false;
 
+// Remembered from map_keys(), which may not read game state; acted on in map_tick().
+typedef enum { WANT_NONE, WANT_MENU, WANT_DISBAND } MenuWish;
+static MenuWish s_want_action = WANT_NONE;
+
 // Saved by map_refresh() for drawing.
 static TileInfo s_sel_info;
 static bool     s_have_sel = false;
@@ -129,8 +133,8 @@ void map_keys(u32 kDown, u32 kHeld)
         move_unit(kDown);
         // The server ignores whatever the unit can't do.
         if (kDown & KEY_B) freeciv_request_unit_action(ui.unit_id, UNIT_ACTION_FORTIFY_SENTRY);
-        if (kDown & KEY_X) freeciv_request_unit_action(ui.unit_id, UNIT_ACTION_CONTEXT);
-        if (kDown & KEY_Y) freeciv_request_unit_action(ui.unit_id, UNIT_ACTION_DISBAND);
+        if (kDown & KEY_X) s_want_action = WANT_MENU;
+        if (kDown & KEY_Y) s_want_action = WANT_DISBAND;
     } else {
         if (kHeld & KEY_DUP)    ui.cam_y -= 2;
         if (kHeld & KEY_DDOWN)  ui.cam_y += 2;
@@ -147,11 +151,51 @@ void map_pan(void)
     if (abs(pos.dy) > 15) ui.cam_y -= pos.dy / 32;
 }
 
+void map_toast(const char *text)
+{
+    snprintf(s_toast_text, sizeof(s_toast_text), "%s", text);
+    s_toast_frames = TOAST_FRAMES;
+}
+
 void map_tick(bool busy)
 {
     if (s_toast_frames > 0) s_toast_frames--;
-    if (!busy && freeciv_take_action_notice(s_toast_text, sizeof(s_toast_text))) {
+    if (busy) {
+        return;
+    }
+    if (freeciv_take_action_notice(s_toast_text, sizeof(s_toast_text))) {
         s_toast_frames = TOAST_FRAMES;
+    }
+    int req_unit, req_x, req_y;
+    bool have_req = freeciv_take_menu_request(&req_unit, &req_x, &req_y);
+    if (ui.mode != UI_MAP) {
+        s_want_action = WANT_NONE;
+        return;
+    }
+    if (have_req) {
+        s_want_action = WANT_NONE;
+        int ux, uy;
+        if (find_unit_tile_by_id(req_unit, &ux, &uy)) {
+            ui.unit_id = req_unit;
+            ui.sel_x = ux;
+            ui.sel_y = uy;
+            open_unit_menu(req_unit, req_x, req_y, true);
+        }
+        return;
+    }
+    if (s_want_action != WANT_NONE) {
+        MenuWish wish = s_want_action;
+        s_want_action = WANT_NONE;
+        int ux, uy;
+        if (ui.unit_id >= 0 && find_unit_tile_by_id(ui.unit_id, &ux, &uy)) {
+            ui.sel_x = ux;
+            ui.sel_y = uy;
+            if (wish == WANT_MENU) {
+                open_unit_menu(ui.unit_id, ux, uy, false);
+            } else {
+                open_unit_disband(ui.unit_id, ux, uy);
+            }
+        }
     }
 }
 
@@ -315,7 +359,7 @@ void map_refresh(void)
         tile_info_show_unit(&s_sel_info, ui.sel_x, ui.sel_y, ui.unit_id);
         get_tile_details(ui.sel_x, ui.sel_y, &s_hud.tile);
     }
-    if (ui.mode == UI_MAP) {
+    if (ui.mode == UI_MAP || ui.mode == UI_UNIT_MENU) {
         get_civ_info(&s_hud.civ);
         s_hud.message_count = get_message_lines(s_hud.messages, HUD_MESSAGE_LINES);
     }

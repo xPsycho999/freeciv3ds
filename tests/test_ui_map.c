@@ -42,6 +42,7 @@ void freeciv_request_save_game(const char *name) {}
 void freeciv_request_unit_action(int unit_id, UnitActionKind kind) {}
 void freeciv_request_unit_goto(int unit_id, int x, int y) {}
 bool freeciv_take_action_notice(char *buf, size_t n) { return false; }
+bool freeciv_take_menu_request(int *unit_id, int *x, int *y) { return false; }
 void get_civ_info(CivInfo *out) { memset(out, 0, sizeof(*out)); }
 int get_game_turn(void) { return 1; }
 int get_message_lines(MessageLine *out, int max) { return 0; }
@@ -53,6 +54,8 @@ int select_founder_on_tile(int x, int y) { return -1; }
 void tile_info_show_unit(TileInfo *info, int x, int y, int unit_id) {}
 void open_city(int city_id) {}
 void open_panel(UiMode mode) {}
+void open_unit_menu(int unit_id, int x, int y, bool from_request) {}
+void open_unit_disband(int unit_id, int x, int y) {}
 void panel_open_options(bool in_game) {}
 void render_action_bar(void) {}
 void render_bottom_screen(int cx, int cy, int sx, int sy, int u, int tx, int ty, int gx, int gy) {}
