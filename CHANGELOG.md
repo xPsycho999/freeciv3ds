@@ -9,6 +9,9 @@ New:
   of one person. A screen then shows only who is next, until that person taps Ready. The AI moves after the last one.
 - **Treaties between two people:** accept your offer and close it. The other person sees it on their turn, marked
   "Offer" in the list, and accepts or refuses it. It stays over the end of a turn and in a saved game.
+- **An advisor:** a button "!" on the map counts what needs attention, and is red if it is urgent: riots, enemies near a
+  city, hunger, no defender, an empty treasury, no research, no production, a building that a city needs to grow, a
+  better government, and units without orders. Tap it, choose a line, and the game goes there.
 - Who is out of the game is skipped. The game goes on until nobody of you is left or somebody wins.
 
 ## Unreleased
