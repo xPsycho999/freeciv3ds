@@ -16,8 +16,10 @@
 #include "actions.h"
 #include "city.h"
 #include "citytools.h"
+#include "effects.h"
 #include "extras.h"
 #include "game.h"
+#include "government.h"
 #include "improvement.h"
 #include "map.h"
 #include "maphand.h"
@@ -682,6 +684,202 @@ static void test_ships(struct player *pov)
     test_ship_trouble(pov);
     test_ship_info(pov);
     unpaint_coast();
+// --- Declaring war and ending treaties ---------------------------------------
+
+static struct player *first_ai(struct player *pov)
+{
+    players_iterate_alive(pplayer) {
+        if (pplayer != pov && !is_barbarian(pplayer)) {
+            return pplayer;
+        }
+    } players_iterate_alive_end;
+    return NULL;
+}
+
+// Sets both sides of the pair, as the engine does when a treaty takes effect.
+static void set_diplstate(struct player *p1, struct player *p2, enum diplstate_type type,
+                          int turns)
+{
+    struct player_diplstate *ds12 = player_diplstate_get(p1, p2);
+    struct player_diplstate *ds21 = player_diplstate_get(p2, p1);
+    ds12->type = ds21->type = type;
+    ds12->turns_left = ds21->turns_left = turns;
+}
+
+// Queues one cancel with other and returns the notice it leaves.
+static const char *cancel_pact(struct player *other, char *notice, size_t n)
+{
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, n); // drops an old one
+    freeciv_request_diplomacy_cancel_pact(player_number(other));
+    client_process_pending_actions();
+    freeciv_take_action_notice(notice, n);
+    return notice;
+}
+
+static const char *ds_name(enum diplstate_type type)
+{
+    static const char *names[] = { "armistice", "war", "ceasefire", "peace", "alliance",
+                                   "no contact" };
+    return names[type];
+}
+
+// Each state, what a cancel leads to, and the notice. "%s" is the name.
+static void test_end_treaty(struct player *pov, struct player *ai)
+{
+    static const struct {
+        enum diplstate_type before;
+        int turns;
+        enum diplstate_type next;
+        CancelCheck check;
+        const char *notice;
+        enum diplstate_type after;
+    } cases[] = {
+        { DS_PEACE, 0, DS_WAR, CANCEL_ALLOWED, "You are at war with %s", DS_WAR },
+        { DS_CEASEFIRE, 12, DS_WAR, CANCEL_ALLOWED, "You are at war with %s", DS_WAR },
+        { DS_ARMISTICE, 9, DS_WAR, CANCEL_ALLOWED, "You are at war with %s", DS_WAR },
+        { DS_ALLIANCE, 0, DS_ARMISTICE, CANCEL_ALLOWED, "Now armistice with %s", DS_ARMISTICE },
+        { DS_WAR, 0, DS_WAR, CANCEL_NOT_POSSIBLE, "Already at war with %s", DS_WAR },
+        { DS_NO_CONTACT, 0, DS_NO_CONTACT, CANCEL_NOT_POSSIBLE, "No contact with %s",
+          DS_NO_CONTACT },
+    };
+    enum diplstate_type saved = player_diplstate_get(pov, ai)->type;
+    int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+        const char *from = ds_name(cases[i].before);
+        set_diplstate(pov, ai, cases[i].before, cases[i].turns);
+
+        DiploState ds;
+        get_diplo_state(player_number(ai), &ds);
+        CHECK(ds.state == (int)cases[i].before, "%s: the state reads as %d", from, ds.state);
+        CHECK(ds.turns_left == cases[i].turns, "%s: %d turns left, want %d", from,
+              ds.turns_left, cases[i].turns);
+        CHECK(ds.cancel_state == (int)cases[i].next, "%s: a cancel leads to %d, want %d", from,
+              ds.cancel_state, cases[i].next);
+        CHECK(ds.cancel == cases[i].check, "%s: cancel check %d, want %d", from, ds.cancel,
+              cases[i].check);
+
+        char want[40], notice[64];
+        snprintf(want, sizeof(want), cases[i].notice, player_name(ai));
+        const char *got = cancel_pact(ai, notice, sizeof(notice));
+        CHECK(!strcmp(got, want), "%s: notice \"%s\", want \"%s\"", from, got, want);
+        CHECK(strlen(got) <= 39, "%s: the notice is %d characters", from, (int)strlen(got));
+        CHECK(player_diplstate_get(pov, ai)->type == cases[i].after,
+              "%s: the state became %d, want %d", from,
+              player_diplstate_get(pov, ai)->type, cases[i].after);
+    }
+    set_diplstate(pov, ai, saved, saved_turns);
+}
+
+// Republic has a senate in classic: no cancel without a reason, and no war.
+static void test_senate(struct player *pov, struct player *ai)
+{
+    struct government *old = pov->government;
+    struct government *republic = government_by_rule_name("Republic");
+    if (!republic) {
+        printf("  skipped: classic has no Republic for the senate test\n");
+        return;
+    }
+    enum diplstate_type saved = player_diplstate_get(pov, ai)->type;
+    int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+    pov->government = republic;
+    if (get_player_bonus(pov, EFT_HAS_SENATE) <= 0) {
+        printf("  skipped: Republic has no senate in this ruleset\n");
+        pov->government = old;
+        return;
+    }
+    set_diplstate(pov, ai, DS_PEACE, 0);
+
+    DiploState ds;
+    get_diplo_state(player_number(ai), &ds);
+    CHECK(ds.cancel == CANCEL_SENATE, "a senate doesn't block a cancel: check %d", ds.cancel);
+
+    char notice[64];
+    const char *got = cancel_pact(ai, notice, sizeof(notice));
+    CHECK(!strcmp(got, "The senate blocks this"), "the senate says \"%s\"", got);
+    CHECK(player_diplstate_get(pov, ai)->type == DS_PEACE, "the senate let the peace end");
+
+    pov->government = old;
+    set_diplstate(pov, ai, saved, saved_turns);
+}
+
+// The first free land tile next to from, and the direction to it, or NULL.
+static struct tile *free_neighbour(struct tile *from, MoveDir *dir)
+{
+    static const enum direction8 dirs[8] = { DIR8_NORTH, DIR8_NORTHEAST, DIR8_EAST,
+        DIR8_SOUTHEAST, DIR8_SOUTH, DIR8_SOUTHWEST, DIR8_WEST, DIR8_NORTHWEST };
+    for (int d = 0; d < 8; d++) {
+        struct tile *ptile = mapstep(&(wld.map), from, dirs[d]);
+        if (ptile && !is_ocean_tile(ptile) && !tile_city(ptile)
+            && !unit_list_size(ptile->units)) {
+            *dir = (MoveDir)d;
+            return ptile;
+        }
+    }
+    return NULL;
+}
+
+// A D-Pad press at a unit of the counterpart: nothing at peace, an attack
+// right after the declaration of war.
+static void test_attack_after_declaration(struct player *pov, struct player *ai)
+{
+    struct tile *home = workable_tile();
+    MoveDir dir = MOVE_DIR_NORTH;
+    struct tile *target = home ? free_neighbour(home, &dir) : NULL;
+    struct unit *attacker = target ? create_unit(pov, home, unit_type_by_rule_name("Warriors"),
+                                                 0, 0, -1) : NULL;
+    struct unit *defender = attacker ? create_unit(ai, target, unit_type_by_rule_name("Warriors"),
+                                                   0, 0, -1) : NULL;
+    CHECK(defender != NULL, "no units for the attack test");
+    if (!defender) {
+        return;
+    }
+    enum diplstate_type saved = player_diplstate_get(pov, ai)->type;
+    int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+    int a_id = attacker->id, d_id = defender->id, hp = defender->hp;
+    set_diplstate(pov, ai, DS_PEACE, 0);
+
+    freeciv_request_unit_move(a_id, dir);
+    client_process_pending_actions();
+    attacker = game_unit_by_number(a_id);
+    defender = game_unit_by_number(d_id);
+    CHECK(attacker && unit_tile(attacker) == home && defender && defender->hp == hp,
+          "the D-Pad attacks at peace");
+
+    char notice[64];
+    cancel_pact(ai, notice, sizeof(notice));
+    CHECK(player_diplstate_get(pov, ai)->type == DS_WAR, "no war after the declaration");
+
+    attacker = game_unit_by_number(a_id);
+    int moves = attacker ? attacker->moves_left : 0;
+    freeciv_request_unit_move(a_id, dir);
+    client_process_pending_actions();
+    attacker = game_unit_by_number(a_id);
+    defender = game_unit_by_number(d_id);
+    bool attacked = !attacker || !defender || defender->hp < hp || attacker->moves_left < moves;
+    CHECK(attacked, "the D-Pad doesn't attack right after the declaration of war");
+
+    if (attacker) {
+        wipe_unit(attacker, ULR_DISBANDED, NULL);
+    }
+    if (defender) {
+        wipe_unit(defender, ULR_DISBANDED, NULL);
+    }
+    set_diplstate(pov, ai, saved, saved_turns);
+}
+
+// Runs the treaty tests against the first AI player. new-game has one; a game
+// without any has nothing to declare war on.
+static void test_declare_war(struct player *pov)
+{
+    struct player *ai = first_ai(pov);
+    if (!ai) {
+        printf("  skipped: no AI player to declare war on\n");
+        return;
+    }
+    test_end_treaty(pov, ai);
+    test_senate(pov, ai);
+    test_attack_after_declaration(pov, ai);
 }
 
 // get_tile_water(): land has none, Ocean is shallow and Deep Ocean is deep.
@@ -991,6 +1189,7 @@ void freeciv3ds_process_pending_actions(void)
         test_city_tiles(pov, home);
         test_move_busy_units(pov);
         test_ships(pov);
+        test_declare_war(pov);
         test_water();
         test_save_names();
     } else {

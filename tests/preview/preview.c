@@ -20,6 +20,7 @@
 
 #include "audio.h"
 #include "game_loop.h"
+#include "government.h"
 #include "render.h"
 #include "render_iso.h"
 #include "ui.h"
@@ -36,7 +37,7 @@ extern struct player *get_pov_player(void);
 static struct {
     int turns, scale, seed, tile_x, tile_y;
     bool reveal, showcase, found_city, has_tile;
-    const char *prefix, *panels[MAX_PANELS];
+    const char *prefix, *panels[MAX_PANELS], *player_name;
     int n_panels;
 } opt = { .turns = -1, .scale = 1, .seed = 1, .found_city = true };
 
@@ -121,8 +122,50 @@ static struct city *first_city(void)
     return city_list_size(pov->cities) ? city_list_get(pov->cities, 0) : NULL;
 }
 
+// The treaty with the first other player, who is at peace with us. "war" also
+// taps the header button, so the question shows. The taps go through
+// panel_touch(), as on the device.
+static bool diplomacy_picture(const char *panel, bool question, bool senate)
+{
+    struct player *pov = get_pov_player();
+    PlayerOption players[32];
+    int n = get_other_players(players, 32);
+    struct player *other = n > 0 ? player_by_number(players[0].player_id) : NULL;
+    if (!other) {
+        fprintf(stderr, "preview: no other player to negotiate with\n");
+        return false;
+    }
+    // Before the picker reads the names, which the panel keeps for the header.
+    if (opt.player_name) {
+        snprintf(other->name, sizeof(other->name), "%s", opt.player_name);
+    }
+    open_panel(UI_DIPLOMACY);
+    panel_refresh();
+    // Peace on both sides, as a treaty sets it. A senate (Republic) blocks the cancel.
+    player_diplstate_get(pov, other)->type = DS_PEACE;
+    player_diplstate_get(other, pov)->type = DS_PEACE;
+    if (senate) {
+        pov->government = government_by_rule_name("Republic");
+    }
+
+    s_touch = (touchPosition){ 20, PANEL_LIST_Y + 2 }; // the first player in the list
+    panel_touch();
+    panel_refresh();
+    if (question) {
+        s_touch = (touchPosition){ DIPLO_CANCEL_BTN_X + 4, DIPLO_CANCEL_BTN_Y + 4 };
+        panel_touch();
+        panel_refresh();
+    }
+    picture(panel, panel_draw_top, panel_draw_bottom);
+    ui.mode = UI_MAP;
+    return true;
+}
+
 static bool panel_picture(const char *panel)
 {
+    if (!strcmp(panel, "treaty") || !strcmp(panel, "war") || !strcmp(panel, "treaty-senate")) {
+        return diplomacy_picture(panel, !strcmp(panel, "war"), !strcmp(panel, "treaty-senate"));
+    }
     static const struct { const char *name; UiMode mode; } PANELS[] = {
         { "research", UI_RESEARCH }, { "techtree", UI_RESEARCH }, { "rates", UI_RATES },
         { "government", UI_GOVERNMENT }, { "diplomacy", UI_DIPLOMACY },
@@ -280,7 +323,11 @@ static void usage(void)
          "  --reveal         reveal the whole map (still fogged outside your sight)\n"
          "  --showcase       edit the game so that three screens show nearly everything\n"
          "  --panel NAME     also draw city, research, techtree, rates, government,\n"
-         "                   diplomacy, messages, options, menu or load; can be repeated\n"
+         "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
+         "                   menu or load; can be repeated. The treaty pictures show the\n"
+         "                   first other player at peace; war has the question open;\n"
+         "                   treaty-senate has a senate that blocks the cancel\n"
+         "  --player-name N  the name of that player for treaty and war\n"
          "  --out PREFIX     start of the file names, in tests/build/preview/\n"
          "  --scale N        enlarge the PNGs N times\n"
          "  --seed N         map and game seed (1; 0 picks a random one)\n"
@@ -294,6 +341,7 @@ int main(int argc, char **argv)
         { "view", 1, 0, 'v' }, { "tile", 1, 0, 'c' }, { "reveal", 0, 0, 'r' },
         { "showcase", 0, 0, 'S' }, { "panel", 1, 0, 'p' }, { "out", 1, 0, 'o' },
         { "scale", 1, 0, 'x' }, { "seed", 1, 0, 'e' }, { "no-city", 0, 0, 'n' },
+        { "player-name", 1, 0, 'N' },
         { "help", 0, 0, 'h' }, { 0 }
     };
     // Set by preview.sh: where to work, and where the .serv files are.
@@ -323,6 +371,7 @@ int main(int argc, char **argv)
         case 'x': opt.scale = atoi(optarg) > 1 ? atoi(optarg) : 1; break;
         case 'e': opt.seed = atoi(optarg); break;
         case 'n': opt.found_city = false; break;
+        case 'N': opt.player_name = optarg; break;
         case 'h': usage(); return 0;
         default: usage(); return 2;
         }

@@ -385,6 +385,27 @@ int get_other_players(PlayerOption *out, int max);
 // only. See DiploInfo's comment for what active=false means.
 void get_diplo_info(int counterpart_id, DiploInfo *out);
 
+// Whether a cancel is possible now, as pplayer_can_cancel_treaty() says.
+typedef enum {
+    CANCEL_ALLOWED,      // the next step goes ahead
+    CANCEL_SENATE,       // a senate blocks it until it has a reason to cancel
+    CANCEL_NOT_POSSIBLE  // at war, no contact, a team mate, or a dead player
+} CancelCheck;
+
+// The diplomatic state with one counterpart, and what ending it would do.
+// Filled whether or not a meeting is open, because the AI can refuse a
+// meeting and war must still be possible then. turns_left is only set for
+// ceasefire and armistice, which end by themselves.
+typedef struct {
+    int         state;       // enum diplstate_type, as PlayerOption.diplstate
+    int         turns_left;
+    int         cancel_state; // enum diplstate_type that one cancel leads to
+    CancelCheck cancel;
+} DiploState;
+
+// Fill *out with the pov/counterpart state. !busy only.
+void get_diplo_state(int counterpart_id, DiploState *out);
+
 // Queue opening a diplomacy meeting with counterpart. No-ops server-side
 // (via handle_diplomacy_init_meeting_req()) if one is already open, no
 // contact exists, or diplomacy is otherwise blocked (e.g. EFT_NO_DIPLOMACY).
@@ -413,6 +434,12 @@ void freeciv_request_diplomacy_remove_clause(int counterpart, int clause_type, i
 // open. If both sides end up accepted, the treaty resolves server-side
 // immediately and the meeting closes (DiploInfo.active goes false).
 void freeciv_request_diplomacy_accept(int counterpart);
+
+// Queue one step down from the pov/counterpart state: peace, ceasefire and
+// armistice become war, an alliance becomes armistice. The senate can block
+// it, and an open meeting is closed. The result is left as the notice for
+// freeciv_take_action_notice().
+void freeciv_request_diplomacy_cancel_pact(int counterpart);
 
 // Find the first map tile that contains a point-of-view-owned unit. Returns
 // false if the pov player has no units yet (e.g. not placed this frame) or
