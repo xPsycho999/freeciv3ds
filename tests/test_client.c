@@ -21,6 +21,7 @@
 #include "city.h"
 #include "citytools.h"
 #include "cityturn.h"
+#include "diplhand.h"
 #include "effects.h"
 #include "extras.h"
 #include "game.h"
@@ -30,6 +31,7 @@
 #include "maphand.h"
 #include "movement.h"
 #include "player.h"
+#include "plrhand.h"
 #include "research.h"
 #include "specialist.h"
 #include "srv_main.h"
@@ -2105,10 +2107,129 @@ static void finish(void)
 }
 
 // The engine calls this when a victory or a defeat ends the game.
+static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_END_LOSE } s_mode = MODE_NORMAL;
+
+static void check_end_win_result(void)
+{
+    GameResult r;
+    get_game_result(&r);
+    CHECK(r.state == GAME_WON, "win state=%d", r.state);
+    CHECK(strcmp(r.reason, "Conquest") == 0, "win reason='%s'", r.reason);
+    CHECK(r.turn > 0 && r.year[0] != '\0', "win turn=%d year='%s'", r.turn, r.year);
+    CHECK(r.player_count == 2, "win player_count=%d", r.player_count);
+    bool found_human = false, found_ai = false;
+    for (int i = 0; i < r.player_count; i++) {
+        CHECK(r.players[i].score_known, "score hidden after game over for %s", r.players[i].name);
+        if (i > 0) {
+            CHECK(r.players[i - 1].score >= r.players[i].score, "scores not sorted descending");
+        }
+        if (r.players[i].is_human) {
+            found_human = true;
+            CHECK(r.players[i].winner && r.players[i].alive, "human not living winner");
+        } else {
+            found_ai = true;
+            CHECK(!r.players[i].winner && !r.players[i].alive, "ai not dead loser");
+        }
+    }
+    CHECK(found_human && found_ai, "missing human=%d ai=%d", found_human, found_ai);
+    // Commands after game over must be dropped safely.
+    freeciv_request_set_rates(40, 20, 40);
+    freeciv_request_save_game("after-end");
+}
+
+static void check_end_lose_result(void)
+{
+    GameResult r;
+    get_game_result(&r);
+    CHECK(r.state == GAME_LOST, "lose state=%d", r.state);
+    CHECK(strcmp(r.reason, "Conquest") == 0, "lose reason='%s'", r.reason);
+    CHECK(r.player_count == 2, "lose player_count=%d", r.player_count);
+    bool found_human = false, found_ai = false;
+    for (int i = 0; i < r.player_count; i++) {
+        CHECK(r.players[i].score_known, "score hidden after game over for %s", r.players[i].name);
+        if (r.players[i].is_human) {
+            found_human = true;
+            CHECK(!r.players[i].winner && !r.players[i].alive, "human not dead loser");
+        } else {
+            found_ai = true;
+            CHECK(r.players[i].winner && r.players[i].alive, "ai not living winner");
+        }
+    }
+    CHECK(found_human && found_ai, "missing human=%d ai=%d", found_human, found_ai);
+}
+
 void freeciv3ds_game_over(void)
 {
+    if (s_mode == MODE_END_WIN) {
+        check_end_win_result();
+        finish();
+    }
+    if (s_mode == MODE_END_LOSE) {
+        check_end_lose_result();
+        finish();
+    }
     CHECK(false, "the game ended in the middle of the tests");
     finish();
+}
+
+static void run_end_mode_turn(struct player *pov, int turn)
+{
+    if (turn == 1) {
+        if (s_mode == MODE_END_WIN) {
+            // Before killing AI: verify embassy rule hides opponent score while running.
+            GameResult r;
+            get_game_result(&r);
+            CHECK(r.state == GAME_RUNNING, "initial state=%d", r.state);
+            struct player *ai = NULL;
+            players_iterate(p) {
+                if (p != pov && !is_barbarian(p)) ai = p;
+            } players_iterate_end;
+            CHECK(ai != NULL, "no AI found");
+            if (ai) {
+                for (int i = 0; i < r.player_count; i++) {
+                    if (r.players[i].is_human) {
+                        CHECK(r.players[i].score_known, "human score hidden");
+                    } else {
+                        CHECK(!r.players[i].score_known && r.players[i].score == -1,
+                              "unembassied AI score leaked: known=%d score=%d",
+                              r.players[i].score_known, r.players[i].score);
+                    }
+                }
+                establish_embassy(pov, ai);
+                get_game_result(&r);
+                bool ai_known = false;
+                for (int i = 0; i < r.player_count; i++) {
+                    if (!r.players[i].is_human) ai_known = r.players[i].score_known;
+                }
+                CHECK(ai_known, "embassied AI score stayed hidden");
+            }
+            players_iterate(p) {
+                if (p != pov && !is_barbarian(p) && p->is_alive) {
+                    kill_player(p);
+                }
+            } players_iterate_end;
+        } else {
+            kill_player(pov);
+        }
+    } else if (s_mode == MODE_END_DEFEAT && turn == 2) {
+        GameResult r;
+        get_game_result(&r);
+        CHECK(r.state == GAME_DEFEATED, "defeat state=%d", r.state);
+        CHECK(strcmp(r.reason, "Defeated") == 0, "defeat reason='%s'", r.reason);
+        CHECK(r.player_count == 3, "defeat player_count=%d", r.player_count);
+        int alive = 0;
+        for (int i = 0; i < r.player_count; i++) {
+            if (r.players[i].alive) alive++;
+            if (r.players[i].is_human) CHECK(!r.players[i].alive, "human still alive");
+        }
+        CHECK(alive == 2, "expected 2 live AIs, got %d", alive);
+    } else if (s_mode == MODE_END_DEFEAT && turn >= 3) {
+        finish();
+    } else if (turn > s_turns) {
+        CHECK(false, "expected game over before turn %d", turn);
+        finish();
+    }
+    force_end_of_sniff = TRUE;
 }
 
 void freeciv3ds_process_pending_actions(void)
@@ -2120,6 +2241,11 @@ void freeciv3ds_process_pending_actions(void)
         return;
     }
     if (game.info.turn == last_turn) {
+        return;
+    }
+    if (s_mode != MODE_NORMAL) {
+        last_turn = game.info.turn;
+        run_end_mode_turn(pov, last_turn);
         return;
     }
     if (last_turn == 0) {
@@ -2166,10 +2292,17 @@ void freeciv3ds_process_pending_actions(void)
 int main(int argc, char **argv)
 {
     s_turns = atoi(argv[2]);
+    if (argc >= 4) {
+        if (strcmp(argv[3], "end-win") == 0)         s_mode = MODE_END_WIN;
+        else if (strcmp(argv[3], "end-defeat") == 0) s_mode = MODE_END_DEFEAT;
+        else if (strcmp(argv[3], "end-lose") == 0)   s_mode = MODE_END_LOSE;
+    }
     setvbuf(stdout, NULL, _IOLBF, 0);
-    test_options();
-    test_minimap_frame();
-    test_minimap_iso();
+    if (s_mode == MODE_NORMAL) {
+        test_options();
+        test_minimap_frame();
+        test_minimap_iso();
+    }
     srv_init();
     init_game_seed();
     srvarg.ruleset = "classic"; // as in fc3ds_server.c

@@ -29,6 +29,8 @@ gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test
     3ds_port/source/ui_map.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_unit_menu.c \
     3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
+gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_scores.c \
+    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/view.c -o "$OUT/test_scores"
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
@@ -48,14 +50,23 @@ echo "== map input: $("$OUT/test_ui_map" | tail -3 | tr '\n' ' ')"
 "$OUT/test_ui_map" > /dev/null || status=1
 echo "== unit menu: $("$OUT/test_unit_menu" | tail -3 | tr '\n' ' ')"
 "$OUT/test_unit_menu" > /dev/null || status=1
-run() { # <name> <serv file> <turns>
+echo "== scores: $("$OUT/test_scores" | tail -3 | tr '\n' ' ')"
+"$OUT/test_scores" > /dev/null || status=1
+run() { # <name> <serv file> <turns> [mode]
   # The 3DS build only has gzip. rulesetdir resets this, so set it afterwards.
   sed 's/^start$/set compresstype LIBZ\nstart/' "3ds_port/romfs/$2" > "$OUT/$1.serv"
-  (cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 120 "$OUT/test_client" "$OUT/$1.serv" "$3" \
+  (cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 120 "$OUT/test_client" "$OUT/$1.serv" "$3" ${4:+"$4"} \
      < /dev/null > "$OUT/$1.log" 2>&1) || { status=1; tail -5 "$OUT/$1.log"; }
   echo "== $1: $(grep -aE '^(OK|FAILED|FAIL) ?|: .* checks' "$OUT/$1.log" | tr '\n' ' ')"
 }
 run dev-game dev.serv 25
 run new-game start.serv 12
+run end-win dev.serv 5 end-win
+run end-lose dev.serv 5 end-lose
+sed 's/^set aifill 2/set aifill 3/' 3ds_port/romfs/dev.serv > "$OUT/dev3.serv"
+sed 's/^start$/set compresstype LIBZ\nstart/' "$OUT/dev3.serv" > "$OUT/end-defeat.serv"
+(cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 120 "$OUT/test_client" "$OUT/end-defeat.serv" 5 end-defeat \
+   < /dev/null > "$OUT/end-defeat.log" 2>&1) || { status=1; tail -5 "$OUT/end-defeat.log"; }
+echo "== end-defeat: $(grep -aE '^(OK|FAILED|FAIL) ?|: .* checks' "$OUT/end-defeat.log" | tr '\n' ' ')"
 echo "Full output: tests/build/*.log"
 exit $status

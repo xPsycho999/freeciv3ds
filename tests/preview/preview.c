@@ -203,8 +203,81 @@ static void draw_unitask(void)
                          "12345678901234567890123");
 }
 
+static GameResult s_sample_result;
+
+static void fill_sample_scores(GameEndState state, const char *reason)
+{
+    static const struct {
+        int id, score;
+        const char *name, *nation;
+        bool known, alive, winner, human;
+    } ROWS[GAME_RESULT_MAX_PLAYERS] = {
+        { 0, 1480, "Maximilian von Hohenzollern-Sigmaringen", "Holy Roman Empire", true, true, false, true },
+        { 1, 1620, "Alexandria Theodora Palaiologina", "Byzantine Empire", true, true, false, false },
+        { 2, 1295, "Bartholomeus van den Berghe-Kessel", "United Netherlands", true, true, false, false },
+        { 3, 940,  "Catherina Elizabeth Romanova", "Russian Federation", true, false, false, false },
+        { 4, 810,  "Darius Artaxerxes Achaemenid", "Persian Empire", false, true, false, false },
+        { 5, 420,  "Elisabeth Charlotte Wittelsbach", "Bavarian Kingdom", false, false, false, false },
+    };
+    memset(&s_sample_result, 0, sizeof(s_sample_result));
+    s_sample_result.state = state;
+    snprintf(s_sample_result.reason, sizeof(s_sample_result.reason), "%s", reason);
+    s_sample_result.turn = 187;
+    snprintf(s_sample_result.year, sizeof(s_sample_result.year), "1870 AD");
+    s_sample_result.player_count = GAME_RESULT_MAX_PLAYERS;
+    for (int i = 0; i < GAME_RESULT_MAX_PLAYERS; i++) {
+        ScoreLine *p = &s_sample_result.players[i];
+        p->player_id = ROWS[i].id;
+        snprintf(p->name, sizeof(p->name), "%s", ROWS[i].name);
+        snprintf(p->nation, sizeof(p->nation), "%s", ROWS[i].nation);
+        p->score = (state == GAME_RUNNING && !ROWS[i].known) ? -1 : ROWS[i].score;
+        p->score_known = (state != GAME_RUNNING) || ROWS[i].known;
+        p->alive = ROWS[i].alive;
+        p->winner = (state == GAME_WON && i == 0) || (state == GAME_LOST && i == 1);
+        p->is_human = ROWS[i].human;
+    }
+    if (state == GAME_WON) {
+        // Put the winner first by score.
+        s_sample_result.players[0].score = 1750;
+        s_sample_result.players[1].score = 1420;
+    } else if (state == GAME_DEFEATED) {
+        s_sample_result.players[0].alive = false;
+        s_sample_result.players[0].winner = false;
+        ScoreLine tmp = s_sample_result.players[0];
+        s_sample_result.players[0] = s_sample_result.players[1];
+        s_sample_result.players[1] = tmp;
+    } else if (state == GAME_RUNNING) {
+        ScoreLine tmp = s_sample_result.players[0];
+        s_sample_result.players[0] = s_sample_result.players[1];
+        s_sample_result.players[1] = tmp;
+    } else if (state == GAME_LOST) {
+        s_sample_result.players[0].alive = false;
+        ScoreLine tmp = s_sample_result.players[0];
+        s_sample_result.players[0] = s_sample_result.players[1];
+        s_sample_result.players[1] = tmp;
+    }
+}
+
+static void draw_scores_top(void) { render_scores_top(&s_sample_result); }
+static void draw_scores_bot(void) { render_scores_panel(&s_sample_result); }
+
 static bool panel_picture(const char *panel)
 {
+    if (!strcmp(panel, "victory")) {
+        fill_sample_scores(GAME_WON, "Conquest");
+        picture("victory", draw_scores_top, draw_scores_bot);
+        return true;
+    }
+    if (!strcmp(panel, "defeat")) {
+        fill_sample_scores(GAME_DEFEATED, "Defeated");
+        picture("defeat", draw_scores_top, draw_scores_bot);
+        return true;
+    }
+    if (!strcmp(panel, "scores")) {
+        fill_sample_scores(GAME_RUNNING, "");
+        picture("scores", draw_scores_top, draw_scores_bot);
+        return true;
+    }
     if (!strcmp(panel, "unitmenu")) {
         picture("unitmenu", map_draw_top, draw_unitmenu_3);
         picture("unitmenu-20", map_draw_top, draw_unitmenu_20);
@@ -382,7 +455,8 @@ static void usage(void)
          "  --showcase       edit the game so that three screens show nearly everything\n"
          "  --panel NAME     also draw city, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
-         "                   unitmenu, unitask, menu or load; can be repeated. The treaty\n"
+         "                   unitmenu, unitask, victory, defeat, scores, menu or load;\n"
+         "                   can be repeated. The treaty\n"
          "                   pictures show the first other player at peace; war has the\n"
          "                   question open; treaty-senate has a senate that blocks the cancel\n"
          "  --player-name N  the name of that player for treaty and war\n"
