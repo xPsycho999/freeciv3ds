@@ -404,28 +404,34 @@ static void draw_fight(const Slot *s, int cam_x, int cam_y, MapDraw *out, int *n
     bool loser_a = s->a.hp <= 0, loser_d = s->d.hp <= 0;
     bool motion = !(s->flags & F_NO_MOTION);
 
-    if (motion && attacker_drawn(s, e)) {
-        float lunge = 0.0f;
-        if (e < MAP_ANIM_LUNGE_FRAMES) {
-            float lt = (float)e / (float)MAP_ANIM_LUNGE_FRAMES;
-            lunge = LUNGE_REACH * 4.0f * lt * (1.0f - lt); // out and back
-        }
-        float lx, ly;
-        step_px(s->a.x, s->a.y, sign(s->dx), sign(s->dy), &lx, &ly);
-        MapDraw d = { .kind = MAP_DRAW_UNIT, .x = ax + lx * lunge, .y = ay + ly * lunge,
-                      .alpha = loser_a ? fade_alpha(e) : 1.0f, .owner = s->a.owner, .name = s->a.name };
-        push(out, n, max, d);
+    float lunge = 0.0f, lx = 0.0f, ly = 0.0f;
+    if (e < MAP_ANIM_LUNGE_FRAMES) {
+        float lt = (float)e / (float)MAP_ANIM_LUNGE_FRAMES;
+        lunge = LUNGE_REACH * 4.0f * lt * (1.0f - lt); // out and back
     }
+    step_px(s->a.x, s->a.y, sign(s->dx), sign(s->dy), &lx, &ly);
+    float apx = ax + lx * lunge, apy = ay + ly * lunge;
+
+    // Draw the defender before the lunging attacker so alpha-0 pixels of the
+    // attacker's sprite box never depth-clip the defender behind it.
     if (motion && defender_drawn(s, e)) {
         MapDraw d = { .kind = MAP_DRAW_UNIT, .x = dxp, .y = dyp, .alpha = fade_alpha(e),
                       .owner = s->d.owner, .name = s->d.name };
         push(out, n, max, d);
     }
+    if (motion && attacker_drawn(s, e)) {
+        MapDraw d = { .kind = MAP_DRAW_UNIT, .x = apx, .y = apy,
+                      .alpha = loser_a ? fade_alpha(e) : 1.0f,
+                      .front = e < MAP_ANIM_LUNGE_FRAMES,
+                      .owner = s->a.owner, .name = s->a.name };
+        push(out, n, max, d);
+    }
     if (motion && (loser_a || loser_d) && e >= MAP_ANIM_HIT_FRAME && e < EXPLODE_END) {
         MapDraw d = { .kind = MAP_DRAW_EXPLOSION, .alpha = 1.0f,
                       .frame = (e - MAP_ANIM_HIT_FRAME) / MAP_ANIM_EXPLODE_STEP };
-        d.x = loser_d ? dxp : ax;
-        d.y = loser_d ? dyp : ay;
+        // Follow a losing attacker so the blast lands on its lunging body.
+        d.x = loser_d ? dxp : apx;
+        d.y = loser_d ? dyp : apy;
         push(out, n, max, d);
     }
 

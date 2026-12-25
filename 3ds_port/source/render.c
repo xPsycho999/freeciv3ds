@@ -1195,9 +1195,11 @@ static void draw_anim_unit(const MapDraw *d)
     float x = (float)(int)(d->x + 0.5f), y = (float)(int)(d->y + 0.5f);
     C2D_ImageTint tint;
     C2D_AlphaImageTint(&tint, d->alpha);
+    float z = d->front ? ANIM_Z_FRONT : ANIM_Z_UNIT;
+    float zf = d->front ? ANIM_Z_FRONT_FLAG : ANIM_Z_FLAG;
     C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, get_unit_sprite(d->name)),
-                    x, y, ANIM_Z_UNIT, d->alpha < 1.0f ? &tint : NULL, 1.0f, 1.0f);
-    C2D_DrawRectSolid(x + 11, y - 3, ANIM_Z_FLAG, 8, 5, render_anim_alpha(owner_color(d->owner), d->alpha));
+                    x, y, z, d->alpha < 1.0f ? &tint : NULL, 1.0f, 1.0f);
+    C2D_DrawRectSolid(x + 11, y - 3, zf, 8, 5, render_anim_alpha(owner_color(d->owner), d->alpha));
 }
 
 int render_bottom_probe(int x, int y)

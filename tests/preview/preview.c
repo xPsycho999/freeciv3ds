@@ -17,13 +17,18 @@
 #include "player.h"
 #include "specialist.h"
 #include "srv_main.h"
+#include "terrain.h"
 #include "tile.h"
+#include "unit.h"
+#include "unittools.h"
+#include "unittype.h"
 
 #include "maphand.h"
 
 #include "audio.h"
 #include "game_loop.h"
 #include "government.h"
+#include "map_anim.h"
 #include "menu_scene.h"
 #include "options.h"
 #include "render.h"
@@ -40,6 +45,8 @@
 
 extern void client_process_pending_actions(void);
 extern struct player *get_pov_player(void);
+extern void freeciv3ds_on_unit_move(struct unit *punit, struct tile *from, struct tile *to);
+extern void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender);
 
 #define MAX_PANELS 16
 
@@ -373,6 +380,94 @@ static void spaceship_pictures(void)
     pov->spaceship = saved;
 }
 
+static bool anim_picture(const char *panel, bool is_fight, bool pov_loses)
+{
+    struct player *pov = get_pov_player();
+    PlayerOption players[32];
+    int n_other = get_other_players(players, 32);
+    struct player *other = n_other > 0 ? player_by_number(players[0].player_id) : NULL;
+    if (is_fight && !other) {
+        fprintf(stderr, "preview: no other player for %s\n", panel);
+        return false;
+    }
+
+    int cx = opt.has_tile ? opt.tile_x : wld.map.xsize / 2;
+    int cy = opt.has_tile ? opt.tile_y : wld.map.ysize / 2;
+    struct terrain *grass = terrain_by_rule_name("Grassland");
+    if (!grass) {
+        return false;
+    }
+    for (int dy = -2; dy <= 2; dy++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            struct tile *t = native_pos_to_tile(&(wld.map), cx + dx, cy + dy);
+            if (!t) continue;
+            tile_change_terrain(t, grass);
+            map_show_tile(pov, t);
+            unit_list_iterate_safe(t->units, u) {
+                wipe_unit(u, ULR_HP_LOSS, NULL);
+            } unit_list_iterate_safe_end;
+        }
+    }
+    struct tile *t_a = native_pos_to_tile(&(wld.map), cx, cy);
+    struct tile *t_b = native_pos_to_tile(&(wld.map), cx + 1, cy);
+    if (!t_a || !t_b) {
+        return false;
+    }
+
+    struct unit *attacker = create_unit(pov, t_a, unit_type_by_rule_name("Legion"), 0, 0, -1);
+    struct unit *defender = is_fight
+        ? create_unit(other, t_b, unit_type_by_rule_name("Phalanx"), 0, 0, -1)
+        : NULL;
+    if (!attacker || (is_fight && !defender)) {
+        return false;
+    }
+
+    // Center between the two tiles with no selection box over them.
+    int saved_sel_x = ui.sel_x, saved_sel_y = ui.sel_y, saved_unit = ui.unit_id;
+    ui.sel_x = ui.sel_y = -1;
+    ui.unit_id = -1;
+    view_center_camera(cx, cy, &ui.cam_x, &ui.cam_y);
+    if (g_view == VIEW_ISO) {
+        ui.cam_x += 16;
+        ui.cam_y += 8;
+    } else {
+        ui.cam_x += 15;
+    }
+
+    map_anim_reset();
+    UnitEvent drop;
+    while (freeciv_take_unit_event(&drop)) {}
+    map_refresh();
+    // Populate the cached map before the event changes it (as on a busy turn).
+    frame(map_draw_top, map_draw_bottom);
+
+    ui_anim_set_frame(0);
+    if (is_fight) {
+        attacker->hp = pov_loses ? 0 : 7;
+        defender->hp = pov_loses ? 4 : 0;
+        freeciv3ds_on_combat(attacker, defender);
+    } else {
+        freeciv3ds_on_unit_move(attacker, t_a, t_b);
+    }
+
+    map_tick(true);
+    for (int f = 0; f < opt.frame; f++) {
+        ui_anim_tick();
+        map_tick(true);
+    }
+    s_preview_busy = true;
+    picture(panel, map_draw_top_cached, map_draw_bottom_cached);
+    s_preview_busy = false;
+
+    map_anim_reset();
+    if (attacker) wipe_unit(attacker, ULR_HP_LOSS, NULL);
+    if (defender) wipe_unit(defender, ULR_HP_LOSS, NULL);
+    ui.sel_x = saved_sel_x;
+    ui.sel_y = saved_sel_y;
+    ui.unit_id = saved_unit;
+    return true;
+}
+
 static bool panel_picture(const char *panel)
 {
     if (!strcmp(panel, "victory")) {
@@ -457,6 +552,15 @@ static bool panel_picture(const char *panel)
         picture("toast", map_draw_top_cached, toast_bot);
         s_preview_busy = false;
         return true;
+    }
+    if (!strcmp(panel, "move")) {
+        return anim_picture("move", false, false);
+    }
+    if (!strcmp(panel, "fight")) {
+        return anim_picture("fight", true, false);
+    }
+    if (!strcmp(panel, "fight-loss")) {
+        return anim_picture("fight-loss", true, true);
     }
     if (!strcmp(panel, "menu") || !strcmp(panel, "load")
         || !strcmp(panel, "newgame") || !strcmp(panel, "nations")) {
@@ -682,7 +786,7 @@ static void usage(void)
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
          "                   unitmenu, unitask, victory, defeat, scores, spaceship, menu, load,\n"
          "                   newgame, nations, menu-nosound, menu-fallback, loading, turn-busy,\n"
-         "                   turn-saving, turn-banner or toast; can be repeated.\n"
+         "                   turn-saving, turn-banner, toast, move, fight or fight-loss; can be repeated.\n"
          "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"
          "                   question open; treaty-senate has a senate that blocks the cancel\n"

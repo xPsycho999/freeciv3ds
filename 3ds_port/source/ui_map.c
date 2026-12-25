@@ -441,6 +441,7 @@ void map_reset(void)
     s_banner_active = false;
     s_turn_banner[0] = '\0';
     s_pov_idx = -1;
+    s_anim_view = g_view;
     map_anim_reset();
     city_panel_reset();
 }
@@ -470,6 +471,7 @@ void map_refresh(void)
         bool ai = false;
         get_pov_summary(name, sizeof(name), &ai, &s_pov_idx);
     }
+    s_anim_view = g_view;
     map_anim_set_world(map_w, map_h, map_wraps_x(), map_wraps_y(), s_pov_idx);
 
     s_have_sel = ui.sel_x >= 0;

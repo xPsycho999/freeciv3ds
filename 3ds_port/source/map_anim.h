@@ -78,6 +78,7 @@ typedef struct {
     MapDrawKind kind;
     float       x, y;   // top left corner of the tile's 64x32 box, or of its 30x30 square
     float       alpha;  // 0 to 1
+    bool        front;  // MAP_DRAW_UNIT: lunging attacker goes above the defender and its flag
     int         owner;  // MAP_DRAW_UNIT
     const char *name;   // MAP_DRAW_UNIT, as in TileInfo.unit_name
     int         frame;  // MAP_DRAW_EXPLOSION: 0 to MAP_ANIM_EXPLODE_PICS - 1

@@ -241,6 +241,9 @@ static void test_fight_won_and_lost(void)
     CHECK(d[0].x == 180.0f, "over the winner, who is the defender");
     int units = items(d, MAP_DRAW_UNIT, 0, 0);
     CHECK(units == 1 && d[0].alpha < 1.0f, "the attacker fades out where it stands: %d, alpha %.2f", units, units ? d[0].alpha : -1.0f);
+    CHECK(units == 1 && d[0].front, "the lunging attacker is drawn in front");
+    CHECK(items(d, MAP_DRAW_EXPLOSION, 0, 0) == 1 && d[0].x > 150.0f,
+          "the blast follows the lunging attacker (x %.1f)", d[0].x);
     tick_frames(MAP_ANIM_FIGHT_FRAMES, true);
     CHECK(!map_anim_active() && !map_anim_hides(1), "over");
 }

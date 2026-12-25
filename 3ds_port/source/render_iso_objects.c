@@ -444,14 +444,16 @@ void iso_anim_unit(const MapDraw *d)
     int bx = (int)(d->x + 0.5f), by = (int)(d->y + 0.5f);
     C2D_ImageTint tint;
     C2D_AlphaImageTint(&tint, d->alpha);
+    float z = d->front ? ANIM_Z_FRONT : ANIM_Z_UNIT;
+    float zf = d->front ? ANIM_Z_FRONT_FLAG : ANIM_Z_FLAG;
     C2D_DrawImageAt(img, bx + (ISO_TILE_W - img.subtex->width) / 2 + u->dx,
-                    by + ISO_TILE_H - img.subtex->height + u->dy, ANIM_Z_UNIT,
+                    by + ISO_TILE_H - img.subtex->height + u->dy, z,
                     d->alpha < 1.0f ? &tint : NULL, 1.0f, 1.0f);
     u32 black = render_anim_alpha(C2D_Color32(0, 0, 0, 0xFF), d->alpha);
     int fx = bx + 10, fy = by - 4;
-    C2D_DrawRectSolid(fx, fy, ANIM_Z_FLAG, 11, 8, black);
-    C2D_DrawRectSolid(fx + 1, fy + 1, ANIM_Z_FLAG + 0.001f, 9, 6, render_anim_alpha(owner_color(d->owner), d->alpha));
-    C2D_DrawRectSolid(fx, fy + 8, ANIM_Z_FLAG, 2, 6, black);
+    C2D_DrawRectSolid(fx, fy, zf, 11, 8, black);
+    C2D_DrawRectSolid(fx + 1, fy + 1, zf + 0.0005f, 9, 6, render_anim_alpha(owner_color(d->owner), d->alpha));
+    C2D_DrawRectSolid(fx, fy + 8, zf, 2, 6, black);
 }
 
 void iso_draw_pieces(const IsoTile *tiles, int n, int sel_x, int sel_y, int goto_x, int goto_y)

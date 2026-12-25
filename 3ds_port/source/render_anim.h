@@ -10,10 +10,12 @@
 //
 // Everything is above the live map, which sits at z 0.9 and below (see
 // CLAUDE.md), and in the order of these values.
-#define ANIM_Z_UNIT      0.90f
-#define ANIM_Z_FLAG      0.905f
-#define ANIM_Z_EXPLOSION 0.91f
-#define ANIM_Z_LABEL     0.92f
+#define ANIM_Z_UNIT       0.900f
+#define ANIM_Z_FLAG       0.901f
+#define ANIM_Z_FRONT      0.903f
+#define ANIM_Z_FRONT_FLAG 0.904f
+#define ANIM_Z_EXPLOSION  0.910f
+#define ANIM_Z_LABEL      0.920f
 
 // Draws one unit: the view knows its sprite.
 typedef void (*AnimUnitFn)(const MapDraw *d);
