@@ -10,6 +10,9 @@ Build everything with `scripts/setup.sh`. After changing `game_loop.c` or the co
 - Draw anything on top of the live map at z=0.9f, or terrain hides it.
 - `freeciv/` is untracked, so record core changes in `port-patches/freeciv-core.patch`.
 - Don't commit ripped Nintendo/Firaxis assets; the project is distributed publicly.
-- Azahar hides real bugs, so a fix isn't confirmed until I've tested it on hardware.
+- Game logic, commands, menus and texts are confirmed by `scripts/check.sh` and a run in Azahar. Don't ask me
+  to test those on the console.
+- Azahar hides real bugs in graphics and textures, speed, memory, threads, sound and HOME suspend. A change
+  there isn't confirmed until I've tested it on hardware. Before a release I play it once on the console.
 - Check what you changed once. Go deeper for threading or hardware-only bugs.
 - Do what I asked, and list other work at the end.
