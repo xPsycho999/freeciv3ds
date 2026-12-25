@@ -132,8 +132,19 @@ static void test_dpad(void)
     ui.unit_id = -1;
 }
 
+// Each order makes the server busy for some frames, with the map from the cache.
+static void test_badge_does_not_flicker(void)
+{
+    extern int g_badge_draws;
+    g_badge_draws = 0;
+    map_draw_bottom();
+    map_draw_bottom_cached();
+    CHECK(g_badge_draws == 2, "the badge is drawn in %d of 2 frames", g_badge_draws);
+}
+
 int main(void)
 {
+    test_badge_does_not_flicker();
     test_dpad();
     test_touch_after_close();
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);

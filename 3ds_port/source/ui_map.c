@@ -595,6 +595,7 @@ void map_draw_bottom_cached(void)
         render_bottom_screen_cached();
     }
     render_action_bar();
+    advice_draw_badge(turn_banner_showing()); // the busy strip covers it
     draw_turn_banner();
     map_draw_toast();
 }
