@@ -56,10 +56,15 @@ bool C2D_DrawImageAt(C2D_Image img, float x, float y, float depth,
     s_drawn_images++;
     return true;
 }
+static float s_min_rect_y, s_max_rect_x;       // reset by the tests that use them
+static float s_text_w = 40.0f;                 // width of every text at scale 1
+static float s_min_text_x, s_max_text_x;
 bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, u32 color)
 {
     s_drawn_rects++;
     if (x < s_min_rect_x) s_min_rect_x = x;
+    if (y < s_min_rect_y) s_min_rect_y = y;
+    if (x + w > s_max_rect_x) s_max_rect_x = x + w;
     return true;
 }
 bool C2D_DrawTriangle(float x0, float y0, u32 clr0, float x1, float y1, u32 clr1,
@@ -85,13 +90,15 @@ const char *C2D_TextParse(C2D_Text *text, C2D_TextBuf buf, const char *str)
 void C2D_TextGetDimensions(const C2D_Text *text, float scaleX, float scaleY,
                            float *outWidth, float *outHeight)
 {
-    if (outWidth) *outWidth = 40.0f * scaleX;
+    if (outWidth) *outWidth = s_text_w * scaleX;
     if (outHeight) *outHeight = 20.0f * scaleY;
 }
 void C2D_DrawText(const C2D_Text *text, u32 flags, float x, float y, float z,
                   float scaleX, float scaleY, ...)
 {
     s_drawn_texts++;
+    if (x < s_min_text_x) s_min_text_x = x;
+    if (x + s_text_w * scaleX > s_max_text_x) s_max_text_x = x + s_text_w * scaleX;
 }
 
 // --- Client/server/game stubs with strict busy-read detection ----------------
@@ -528,12 +535,52 @@ static void test_busy_reads_nothing(void)
     g_isoTerrain = g_isoObjects = g_spriteSheet = NULL;
 }
 
+// The system font of the console is wider than the one in the emulator, where
+// "GOTO" just fitted. On the console it ran over the edge of the screen.
+static void test_action_bar_labels_fit(void)
+{
+    static const float WIDTHS[] = { 20.0f, 72.0f, 110.0f };
+    for (size_t i = 0; i < sizeof(WIDTHS) / sizeof(WIDTHS[0]); i++) {
+        s_text_w = WIDTHS[i];
+        render_init();
+        s_min_text_x = 1e9f;
+        s_max_text_x = -1e9f;
+        render_action_bar();
+        CHECK(s_min_text_x >= ACTIONBAR_X + 1, "width %.0f: a label starts at %.1f", s_text_w, s_min_text_x);
+        CHECK(s_max_text_x <= 319.0f, "width %.0f: a label ends at %.1f", s_text_w, s_max_text_x);
+        float left = s_min_text_x - ACTIONBAR_X, right = 320.0f - s_max_text_x;
+        CHECK(fabsf(left - right) < 1.0f, "width %.0f: not centred, %.1f and %.1f", s_text_w, left, right);
+        render_deinit();
+    }
+    s_text_w = 40.0f;
+}
+
+// At the bottom of the map, where the strip of the turn was, beside the buttons.
+static void test_turn_banner_place(void)
+{
+    render_init();
+    ui_anim_set_frame(1000 + UI_ANIM_BANNER_IN);
+    s_min_rect_x = s_min_rect_y = 1e9f;
+    s_max_rect_x = -1e9f;
+    render_turn_banner("Turn 27 - 2700 BCE", 1000, true);
+    CHECK(s_min_rect_y >= 200.0f && s_min_rect_y < 240.0f, "the banner is at y=%.1f", s_min_rect_y);
+    CHECK(s_min_rect_x >= 0.0f && s_max_rect_x <= ACTIONBAR_X, "the banner covers %.1f to %.1f",
+          s_min_rect_x, s_max_rect_x);
+    ui_anim_set_frame(1000);
+    s_min_rect_y = 1e9f;
+    render_turn_banner("Turn 27 - 2700 BCE", 1000, true);
+    CHECK(s_min_rect_y >= 240.0f, "the banner starts on the screen, at y=%.1f", s_min_rect_y);
+    render_deinit();
+}
+
 int main(void)
 {
     test_easing();
     test_menu_scene();
     test_input_during_slide();
     test_busy_reads_nothing();
+    test_action_bar_labels_fit();
+    test_turn_banner_place();
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
     return s_failures != 0;
 }

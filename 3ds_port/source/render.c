@@ -68,6 +68,8 @@ static C2D_Text s_txt_tap_choose;
 static C2D_Text s_txt_strip_loading;
 static C2D_Text s_txt_strip_saving;
 static C2D_Text s_txt_strip_turn;
+static C2D_Text s_txt_bar[ACTIONBAR_COUNT];
+static float s_bar_scale[ACTIONBAR_COUNT], s_bar_w[ACTIONBAR_COUNT];
 
 typedef struct {
     const char *normalized_name;
@@ -257,6 +259,20 @@ void render_init(void)
     C2D_TextOptimize(&s_txt_strip_loading);
     C2D_TextOptimize(&s_txt_strip_saving);
     C2D_TextOptimize(&s_txt_strip_turn);
+
+    // Measured, because the font of the console is wider than the emulator's.
+    static const char *const BAR_LABELS[ACTIONBAR_COUNT] = {
+        "RES", "TAX", "GOV", "DIP", "MSG", "SAV", "OPT", "GOTO"
+    };
+    for (int i = 0; i < ACTIONBAR_COUNT; i++) {
+        const float max_w = ACTIONBAR_BTN_W - 4;
+        float w = 0.0f;
+        C2D_TextParse(&s_txt_bar[i], s_staticTextBuf, BAR_LABELS[i]);
+        C2D_TextOptimize(&s_txt_bar[i]);
+        C2D_TextGetDimensions(&s_txt_bar[i], 1.0f, 1.0f, &w, NULL);
+        s_bar_scale[i] = w * 0.45f > max_w ? max_w / w : 0.45f;
+        s_bar_w[i] = w * s_bar_scale[i];
+    }
 }
 
 // Distinct per-player colors (index 0..). -1 -> neutral gray.
@@ -1710,8 +1726,8 @@ void render_turn_banner(const char *text, uint32_t start_frame, bool animate)
     }
 
     const float bh = 28.0f;
-    const float target_y = 32.0f;
-    const float hidden_y = -bh - 4.0f;
+    const float target_y = 240.0f - bh;
+    const float hidden_y = 240.0f;
     float y = target_y;
     if (animate) {
         if (elapsed < UI_ANIM_BANNER_IN) {
@@ -1724,23 +1740,16 @@ void render_turn_banner(const char *text, uint32_t start_frame, bool animate)
         }
     }
 
-    float bw = s_banner_w + 40.0f;
-    if (bw < 180.0f) bw = 180.0f;
-    if (bw > 360.0f) bw = 360.0f;
-    float bx = (400.0f - bw) * 0.5f;
+    const float bw = ACTIONBAR_X; // beside the buttons
     const float Z = 0.91f;
 
     u32 bg   = C2D_Color32(0x14, 0x1C, 0x28, 0xF4);
     u32 gold = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
-    u32 edge = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
 
-    C2D_DrawRectSolid(bx, y, Z, bw, bh, bg);
-    C2D_DrawRectSolid(bx, y, Z, bw, 2, gold);
-    C2D_DrawRectSolid(bx, y + bh - 2, Z, bw, 2, gold);
-    C2D_DrawRectSolid(bx, y + 2, Z, 2, bh - 4, edge);
-    C2D_DrawRectSolid(bx + bw - 2, y + 2, Z, 2, bh - 4, edge);
+    C2D_DrawRectSolid(0, y, Z, bw, bh, bg);
+    C2D_DrawRectSolid(0, y, Z, bw, 2, gold);
     C2D_DrawText(&s_banner_txt, C2D_WithColor,
-                 bx + (bw - s_banner_w) * 0.5f, y + 5, Z, 0.65f, 0.65f, gold);
+                 (bw - s_banner_w) * 0.5f, y + 5, Z, 0.65f, 0.65f, gold);
 }
 
 void render_processing_overlay(int screen_w, int screen_h, ProcessingReason reason)
@@ -1836,16 +1845,14 @@ void render_action_bar(void)
 
     // z=0.9f because this is drawn over the live map, whose terrain goes up to
     // z=0.7 and would hide the buttons wherever it is explored. The labels need
-    // the same z, so draw_text_z(), not draw_text().
+    // the same z.
     const float Z = 0.9f;
-    static const char *const LABELS[ACTIONBAR_COUNT] = {
-        "RES", "TAX", "GOV", "DIP", "MSG", "SAV", "OPT", "GOTO"
-    };
     for (int i = 0; i < ACTIONBAR_COUNT; i++) {
         float y = ACTIONBAR_Y(i);
         C2D_DrawRectSolid(ACTIONBAR_X, y, Z, ACTIONBAR_BTN_W, ACTIONBAR_BTN_H, bg);
         C2D_DrawRectSolid(ACTIONBAR_X, y, Z, ACTIONBAR_BTN_W, 2, border);
-        draw_text_z(ACTIONBAR_X + (i == ACTIONBAR_GOTO ? 1 : 4), y + 9, Z, 0.45f, white, LABELS[i]);
+        C2D_DrawText(&s_txt_bar[i], C2D_WithColor, ACTIONBAR_X + (ACTIONBAR_BTN_W - s_bar_w[i]) * 0.5f,
+                     y + 7, Z, s_bar_scale[i], s_bar_scale[i], white);
     }
 }
 

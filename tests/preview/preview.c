@@ -96,9 +96,9 @@ static void busy_bot(void)
     map_draw_bottom_cached();
     render_busy_strip(320, 240, s_busy_reason, 0, g_options.anim_on);
 }
-static void banner_top(void)
+static void banner_bot(void)
 {
-    map_draw_top_cached();
+    map_draw_bottom_cached();
     render_turn_banner("Turn 27 - 2700 BC", 0, g_options.anim_on);
 }
 static void toast_bot(void)
@@ -440,7 +440,7 @@ static bool panel_picture(const char *panel)
     if (!strcmp(panel, "turn-banner")) {
         ui_anim_set_frame((uint32_t)opt.frame);
         s_preview_busy = true;
-        picture("turn-banner", banner_top, map_draw_bottom_cached);
+        picture("turn-banner", map_draw_top_cached, banner_bot);
         s_preview_busy = false;
         return true;
     }

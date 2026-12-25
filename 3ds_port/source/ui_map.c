@@ -173,6 +173,13 @@ void map_toast(const char *text)
     s_toast_frames = TOAST_FRAMES;
 }
 
+static void draw_turn_banner(void)
+{
+    if (s_banner_active) {
+        render_turn_banner(s_turn_banner, s_banner_start, g_options.anim_on);
+    }
+}
+
 static float toast_y_offset(void)
 {
     if (!g_options.anim_on) {
@@ -460,9 +467,6 @@ void map_draw_top(void)
 {
     render_top_screen(s_have_sel ? &s_sel_info : NULL, &s_hud, ui.sel_x, ui.sel_y, ui.unit_id,
                       s_touch_px, s_touch_py, ui.goto_armed, ui.cam_x, ui.cam_y);
-    if (s_banner_active) {
-        render_turn_banner(s_turn_banner, s_banner_start, g_options.anim_on);
-    }
 }
 
 void map_draw_bottom(void)
@@ -474,15 +478,13 @@ void map_draw_bottom(void)
                              s_touch_px, s_touch_py, s_goto_x, s_goto_y);
     }
     render_action_bar();
+    draw_turn_banner();
     map_draw_toast();
 }
 
 void map_draw_top_cached(void)
 {
     render_top_screen_cached();
-    if (s_banner_active) {
-        render_turn_banner(s_turn_banner, s_banner_start, g_options.anim_on);
-    }
 }
 
 void map_draw_bottom_cached(void)
@@ -493,5 +495,6 @@ void map_draw_bottom_cached(void)
         render_bottom_screen_cached();
     }
     render_action_bar();
+    draw_turn_banner();
     map_draw_toast();
 }

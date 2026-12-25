@@ -59,7 +59,8 @@ void render_processing_overlay(int screen_w, int screen_h, ProcessingReason reas
 // Delays UI_ANIM_STRIP_DELAY frames on turn/save when animate is true so short steps do not flash.
 void render_busy_strip(int screen_w, int screen_h, ProcessingReason reason,
                        uint32_t busy_start, bool animate);
-// Slides a non-blocking turn banner (e.g. "Turn 27 - 2700 BC") over the top screen.
+// Slides a turn banner (e.g. "Turn 27 - 2700 BC") over the bottom of the map, where
+// render_busy_strip() was. It blocks nothing: touches go to the map.
 void render_turn_banner(const char *text, uint32_t start_frame, bool animate);
 // Sets horizontal slide offset and base z for the next panel draw call.
 void render_set_slide(float dx, float z_base);
@@ -89,7 +90,7 @@ typedef enum {
 
 // Eight buttons fill the 240px height: 8 * 25 + 7 * 4 = 228, from y=6 to 233.
 // A taller button would not fit: 8 * 29 + 7 * 4 = 260.
-#define ACTIONBAR_BTN_W    32
+#define ACTIONBAR_BTN_W    36
 #define ACTIONBAR_BTN_H    25
 #define ACTIONBAR_GAP      4
 #define ACTIONBAR_X        (320 - ACTIONBAR_BTN_W)
