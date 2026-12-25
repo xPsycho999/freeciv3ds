@@ -1,0 +1,364 @@
+// Tests newgame.c and the start menu / setup screen input (ui_menu.c) with
+// stubs in place of the server and renderer. scripts/check.sh runs it.
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "fc3ds_server.h"
+#include "newgame.h"
+#include "render.h"
+#include "ui.h"
+
+static int s_checks, s_failures;
+#define CHECK(cond, ...) do { \
+    s_checks++; \
+    if (!(cond)) { s_failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); puts(""); } \
+} while (0)
+
+UiState ui;
+
+// --- Stub state --------------------------------------------------------------
+static touchPosition s_touch;
+static int s_begin_new_n;
+static bool s_begin_dev;
+static NewGameConfig s_begin_cfg;
+static int s_begin_load_n;
+static int s_options_opened;
+
+static bool s_drew_start_menu, s_drew_setup, s_drew_nations, s_drew_load;
+static int s_last_row, s_last_nation_sel, s_last_nation_scroll, s_last_nation_count;
+static NewGameConfig s_last_drawn_cfg;
+static int s_last_top_row;
+static NewGameConfig s_last_top_cfg;
+
+// --- Stubs -------------------------------------------------------------------
+void hidTouchRead(touchPosition *t) { *t = s_touch; }
+void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg)
+{
+    s_begin_new_n++;
+    s_begin_dev = dev;
+    if (cfg) s_begin_cfg = *cfg;
+}
+void fc3ds_server_begin_load_game(const char *filename) { s_begin_load_n++; }
+int get_save_files(SaveFile *files, int max) { return 0; }
+void panel_open_options(bool in_game) { s_options_opened++; }
+void panel_touch(void) {}
+void panel_keys(u32 kDown) {}
+void panel_draw_top(void) {}
+void panel_draw_bottom(void) {}
+int clamp_scroll(int scroll, int n, int visible)
+{
+    int max = n > visible ? n - visible : 0;
+    return scroll < 0 ? 0 : scroll > max ? max : scroll;
+}
+int hit_test_scroll_list(int py, int scroll, int n)
+{
+    int rel_y = py - PANEL_LIST_Y;
+    if (rel_y < 0 || rel_y >= PANEL_ROW_H * PANEL_ROWS_VISIBLE) {
+        return -1;
+    }
+    int row = scroll + rel_y / PANEL_ROW_H;
+    return row < n ? row : -1;
+}
+
+void render_start_menu(void) { s_drew_start_menu = true; }
+void render_start_top(AudioStatus audio) {}
+void render_load_picker(const SaveFile *files, int n, int scroll) { s_drew_load = true; }
+void render_newgame_top(const NewGameConfig *cfg, int row)
+{
+    s_last_top_cfg = *cfg;
+    s_last_top_row = row;
+}
+void render_newgame_setup(const NewGameConfig *cfg, int selected_row)
+{
+    s_drew_setup = true;
+    s_last_drawn_cfg = *cfg;
+    s_last_row = selected_row;
+}
+void render_nation_picker(int selected, int scroll, int total)
+{
+    s_drew_nations = true;
+    s_last_nation_sel = selected;
+    s_last_nation_scroll = scroll;
+    s_last_nation_count = total;
+}
+
+static void draw(void)
+{
+    s_drew_start_menu = s_drew_setup = s_drew_nations = s_drew_load = false;
+    menu_draw_top(AUDIO_OK);
+    menu_draw_bottom();
+}
+
+static bool tap(int px, int py, u32 extra_held)
+{
+    s_touch = (touchPosition){ .px = px, .py = py };
+    bool started = menu_input(KEY_TOUCH, KEY_TOUCH | extra_held);
+    draw();
+    return started;
+}
+
+static char *slurp(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *buf = malloc((size_t)n + 1);
+    if (!buf) {
+        fclose(f);
+        return NULL;
+    }
+    size_t r = fread(buf, 1, (size_t)n, f);
+    fclose(f);
+    buf[r] = '\0';
+    return buf;
+}
+
+// --- Pure newgame.c tests ----------------------------------------------------
+static void test_defaults_and_tables(void)
+{
+    NewGameConfig cfg;
+    newgame_defaults(&cfg);
+    CHECK(cfg.nation == 0, "default nation=%d", cfg.nation);
+    CHECK(cfg.opponents == 4, "default opponents=%d (expected 4 for aifill 5)", cfg.opponents);
+    CHECK(cfg.difficulty == NEWGAME_DIFF_EASY, "default diff=%d", cfg.difficulty);
+    CHECK(cfg.map_size == NEWGAME_SIZE_NORMAL, "default map_size=%d", cfg.map_size);
+    CHECK(cfg.land == NEWGAME_LAND_NORMAL, "default land=%d", cfg.land);
+
+    int n = newgame_nation_count();
+    CHECK(n >= 45 && n <= 60, "nation count=%d", n);
+    CHECK(strcmp(newgame_nation_name(0), "Random") == 0, "index 0 not Random");
+    CHECK(newgame_nation_rule_name(0) == NULL, "index 0 rule name not NULL");
+    for (int i = 1; i < n; i++) {
+        CHECK(strcasecmp(newgame_nation_name(i), newgame_nation_name(i + 1)) <= 0,
+              "nations not sorted at %d: %s > %s",
+              i, newgame_nation_name(i), newgame_nation_name(i + 1));
+    }
+    int ger = newgame_find_nation("German");
+    CHECK(ger > 0 && strcmp(newgame_nation_name(ger), "German") == 0, "German lookup failed");
+    CHECK(newgame_find_nation("NoSuchNation") == 0, "unknown nation should return 0");
+    CHECK(newgame_nation_is_male(newgame_find_nation("English")) == false,
+          "English first leader (Elizabeth I) should be female");
+    CHECK(newgame_nation_is_male(newgame_find_nation("German")) == true,
+          "German first leader (Arminius) should be male");
+}
+
+static void test_map_size_bounds(void)
+{
+    for (int land = 0; land < NEWGAME_LAND_COUNT; land++) {
+        int lp = newgame_landmass((NewGameLand)land);
+        CHECK(lp > 0 && lp <= 100, "bad landmass %d for land=%d", lp, land);
+        for (int opp = NEWGAME_MIN_OPPONENTS; opp <= NEWGAME_MAX_OPPONENTS; opp++) {
+            for (int sz = 0; sz < NEWGAME_SIZE_COUNT; sz++) {
+                NewGameConfig cfg;
+                newgame_defaults(&cfg);
+                cfg.opponents = opp;
+                cfg.map_size = (NewGameMapSize)sz;
+                cfg.land = (NewGameLand)land;
+                int tpp = newgame_tilesperplayer(&cfg);
+                if (sz == NEWGAME_SIZE_NORMAL) {
+                    CHECK(tpp == 0, "Normal should return tpp=0");
+                    continue;
+                }
+                CHECK(tpp >= 1 && tpp <= 1000, "tpp out of range: %d", tpp);
+                int players = opp + 1;
+                double area = (double)(players * tpp * 100) / lp;
+                int i_size = (int)(sqrt(area / 24.0) + 0.49);
+                int x = 6 * i_size;
+                int y = 4 * i_size;
+                if (x < 16) x = 16;
+                if (y < 16) y = 16;
+                CHECK(x * y <= 6000,
+                      "land=%d opp=%d sz=%d tpp=%d gives %dx%d=%d > 6000",
+                      land, opp, sz, tpp, x, y, x * y);
+            }
+        }
+    }
+    // 5 opponents should get more tiles than 1 opponent on Small and Large.
+    NewGameConfig c1, c5;
+    newgame_defaults(&c1);
+    newgame_defaults(&c5);
+    c1.opponents = 1;
+    c5.opponents = 5;
+    c1.map_size = NEWGAME_SIZE_SMALL;
+    c5.map_size = NEWGAME_SIZE_SMALL;
+    CHECK(2 * newgame_tilesperplayer(&c1) < 6 * newgame_tilesperplayer(&c5),
+          "Small should grow with opponents");
+    c1.map_size = NEWGAME_SIZE_LARGE;
+    c5.map_size = NEWGAME_SIZE_LARGE;
+    CHECK(2 * newgame_tilesperplayer(&c1) < 6 * newgame_tilesperplayer(&c5),
+          "Large should grow with opponents");
+}
+
+static void test_write_script(void)
+{
+    const char *base = "3ds_port/romfs/start.serv";
+    const char *out = "/tmp/test_newgame_out.serv";
+
+    // Default choice must match start.serv byte-for-byte.
+    NewGameConfig cfg;
+    newgame_defaults(&cfg);
+    CHECK(newgame_write_script(&cfg, base, out), "default write failed");
+    char *orig = slurp(base);
+    char *gen = slurp(out);
+    CHECK(orig && gen && strcmp(orig, gen) == 0, "default script differs from start.serv");
+    free(orig);
+    free(gen);
+
+    // Non-default choice emits commands in valid order.
+    cfg.nation = newgame_find_nation("English");
+    cfg.opponents = 2;
+    cfg.difficulty = NEWGAME_DIFF_HARD;
+    cfg.map_size = NEWGAME_SIZE_SMALL;
+    cfg.land = NEWGAME_LAND_ISLANDS;
+    CHECK(newgame_write_script(&cfg, base, out), "custom write failed");
+    gen = slurp(out);
+    CHECK(gen != NULL, "custom output missing");
+    if (gen) {
+        char *p_create = strstr(gen, "create Human\n");
+        char *p_nation = strstr(gen, "playernation Human \"English\" 0\n");
+        char *p_aifill = strstr(gen, "set aifill 3\n");
+        char *p_aitog  = strstr(gen, "aitoggle Human\n");
+        char *p_skill  = strstr(gen, "\nhard\n");
+        char *p_msize  = strstr(gen, "set mapsize PLAYER\n");
+        char *p_tpp    = strstr(gen, "set tilesperplayer ");
+        char *p_gen    = strstr(gen, "set generator ISLAND\n");
+        char *p_land   = strstr(gen, "set landmass 25\n");
+        char *p_spos   = strstr(gen, "set startpos SINGLE\n");
+        char *p_start  = strstr(gen, "\nstart");
+        CHECK(p_create && p_nation && p_aifill && p_aitog && p_skill && p_msize && p_tpp
+              && p_gen && p_land && p_spos && p_start, "missing command in:\n%s", gen);
+        CHECK(p_create < p_nation && p_nation < p_start, "playernation out of order");
+        CHECK(p_aitog < p_skill && p_skill < p_start, "skill command out of order");
+        CHECK(p_msize < p_start && p_tpp < p_start && p_gen < p_start, "map setting after start");
+        CHECK(strstr(gen, "set aifill 5") == NULL, "old aifill 5 left behind");
+        free(gen);
+    }
+
+    // Missing base file returns false and creates no output file.
+    unlink(out);
+    CHECK(!newgame_write_script(&cfg, "/tmp/no_such_start.serv", out),
+          "missing base should fail");
+    CHECK(access(out, F_OK) != 0, "failed write left output file behind");
+    unlink(out);
+}
+
+// --- Setup screen & nation picker input tests --------------------------------
+static void test_setup_input(void)
+{
+    s_begin_new_n = 0;
+    s_begin_dev = false;
+    draw();
+    CHECK(s_drew_start_menu, "should begin on start menu");
+
+    // L+R + tap New Game still launches dev game at once.
+    bool started = tap(STARTMENU_BTN_X + 10, STARTMENU_NEW_Y + 10, KEY_L | KEY_R);
+    CHECK(started && s_begin_new_n == 1 && s_begin_dev, "L+R New Game did not start dev game");
+
+    // Plain tap New Game opens setup screen with Start marked.
+    s_begin_new_n = 0;
+    started = tap(STARTMENU_BTN_X + 10, STARTMENU_NEW_Y + 10, 0);
+    CHECK(!started && s_begin_new_n == 0, "plain New Game started immediately");
+    CHECK(s_drew_setup && s_last_row == NEWGAME_ROW_START,
+          "setup did not open on Start (row=%d)", s_last_row);
+    CHECK(s_last_top_row == NEWGAME_ROW_START, "top screen row out of sync");
+
+    // B returns to start menu.
+    menu_input(KEY_B, 0);
+    draw();
+    CHECK(s_drew_start_menu, "B did not return to start menu");
+
+    // Re-open, tap Back footer returns to start menu.
+    tap(STARTMENU_BTN_X + 10, STARTMENU_NEW_Y + 10, 0);
+    tap(220, PANEL_FOOTER_Y + 10, 0);
+    CHECK(s_drew_start_menu, "Back footer did not return to start menu");
+
+    // Re-open, navigate rows with D-Pad, cycle values with Left/Right/A/X.
+    tap(STARTMENU_BTN_X + 10, STARTMENU_NEW_Y + 10, 0);
+    menu_input(KEY_DDOWN, 0); // wraps from Start to Nation (row 0)
+    draw();
+    CHECK(s_last_row == NEWGAME_ROW_NATION, "DDOWN from Start did not wrap to Nation");
+
+    // Left on Nation wraps to last nation; Right wraps back to Random.
+    menu_input(KEY_DLEFT, 0);
+    draw();
+    CHECK(s_last_drawn_cfg.nation == newgame_nation_count(), "DLEFT on Random didn't wrap");
+    menu_input(KEY_DRIGHT, 0);
+    draw();
+    CHECK(s_last_drawn_cfg.nation == 0, "DRIGHT didn't wrap back to Random");
+
+    // Move to Opponents (row 1), test X/A/Left/Right and tap.
+    menu_input(KEY_DDOWN, 0);
+    menu_input(KEY_DRIGHT, 0); // 4 -> 5
+    draw();
+    CHECK(s_last_drawn_cfg.opponents == 5, "opp=%d", s_last_drawn_cfg.opponents);
+    menu_input(KEY_A, 0);      // 5 -> 1 (wrap)
+    draw();
+    CHECK(s_last_drawn_cfg.opponents == 1, "A did not wrap opp (%d)", s_last_drawn_cfg.opponents);
+    menu_input(KEY_X, 0);      // 1 -> 2
+    draw();
+    CHECK(s_last_drawn_cfg.opponents == 2, "X did not advance opp (%d)", s_last_drawn_cfg.opponents);
+    tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_OPPONENTS * NEWGAME_ROW_H + 5, 0); // 2 -> 3
+    CHECK(s_last_drawn_cfg.opponents == 3, "tap did not advance opp (%d)", s_last_drawn_cfg.opponents);
+
+    // Move to Difficulty (row 2), step right: Easy -> Normal.
+    menu_input(KEY_DDOWN, 0);
+    menu_input(KEY_DRIGHT, 0);
+    draw();
+    CHECK(s_last_drawn_cfg.difficulty == NEWGAME_DIFF_NORMAL, "diff=%d", s_last_drawn_cfg.difficulty);
+
+    // Tap Nation row -> opens scrolling nation picker.
+    tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_NATION * NEWGAME_ROW_H + 5, 0);
+    CHECK(s_drew_nations && s_last_nation_count == newgame_nation_count() + 1,
+          "nation picker did not open (count=%d)", s_last_nation_count);
+    CHECK(s_last_nation_sel == 0 && s_last_nation_scroll == 0, "picker did not start at Random");
+
+    // B cancels picker without changing nation.
+    menu_input(KEY_DDOWN, 0);
+    menu_input(KEY_B, 0);
+    draw();
+    CHECK(s_drew_setup && s_last_drawn_cfg.nation == 0, "B did not cancel nation picker");
+
+    // Re-open picker, scroll down 10 rows, confirm with A.
+    tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_NATION * NEWGAME_ROW_H + 5, 0);
+    for (int i = 0; i < 10; i++) menu_input(KEY_DDOWN, 0);
+    draw();
+    CHECK(s_last_nation_sel == 10 && s_last_nation_scroll == 5,
+          "sel=%d scroll=%d", s_last_nation_sel, s_last_nation_scroll);
+    menu_input(KEY_A, 0);
+    draw();
+    CHECK(s_drew_setup && s_last_drawn_cfg.nation == 10,
+          "A in picker did not select nation 10 (got %d)", s_last_drawn_cfg.nation);
+
+    // Re-open picker, tap a visible row (scroll=5 + slot 2 = index 7).
+    tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_NATION * NEWGAME_ROW_H + 5, 0);
+    tap(60, PANEL_LIST_Y + 2 * PANEL_ROW_H + 5, 0);
+    CHECK(s_drew_setup && s_last_drawn_cfg.nation == 7,
+          "tap in picker did not select nation 7 (got %d)", s_last_drawn_cfg.nation);
+
+    // Move to Start and press A -> begins game with chosen config.
+    menu_input(KEY_DUP, 0); // wraps from Nation to Start
+    draw();
+    CHECK(s_last_row == NEWGAME_ROW_START, "DUP from Nation did not wrap to Start");
+    started = menu_input(KEY_A, 0);
+    CHECK(started && s_begin_new_n == 1 && !s_begin_dev, "A on Start did not begin game");
+    CHECK(s_begin_cfg.nation == 7 && s_begin_cfg.opponents == 3
+          && s_begin_cfg.difficulty == NEWGAME_DIFF_NORMAL,
+          "begin cfg mismatch: nation=%d opp=%d diff=%d",
+          s_begin_cfg.nation, s_begin_cfg.opponents, s_begin_cfg.difficulty);
+}
+
+int main(void)
+{
+    test_defaults_and_tables();
+    test_map_size_bounds();
+    test_write_script();
+    test_setup_input();
+    printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
+    return s_failures != 0;
+}

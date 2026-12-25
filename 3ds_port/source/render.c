@@ -1941,6 +1941,150 @@ void render_load_picker(const SaveFile *files, int n, int scroll)
     draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
 }
 
+void render_newgame_top(const NewGameConfig *cfg, int row)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 dim    = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
+    u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+    u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, steel);
+    C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, border);
+    draw_text(8, 5, 0.85f, white, "New Game");
+
+    char help[96];
+    newgame_row_help(cfg, (NewGameRow)row, help, sizeof(help));
+    draw_text(10, 44, 0.6f, accent, newgame_row_label((NewGameRow)row));
+    draw_text_fit(10, 66, 0.5f, 380.0f, white, help);
+
+    C2D_DrawRectSolid(10, 96, 0.0f, 380, 1, C2D_Color32(0x40, 0x54, 0x68, 0xFF));
+    for (int i = 0; i < NEWGAME_ROW_START; i++) {
+        char val[64];
+        newgame_row_value(cfg, (NewGameRow)i, val, sizeof(val));
+        float y = 108.0f + i * 20.0f;
+        draw_text(10, y, 0.48f, i == row ? accent : dim, newgame_row_label((NewGameRow)i));
+        draw_text_fit(130, y, 0.48f, 260.0f, i == row ? white : dim, val);
+    }
+}
+
+void render_newgame_setup(const NewGameConfig *cfg, int selected_row)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA8, 0xB4, 0xFF);
+    u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+    u32 row_bg = C2D_Color32(0x20, 0x30, 0x44, 0xFF);
+    u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    draw_text(8, 5, 0.6f, white, "New Game");
+
+    for (int i = 0; i < NEWGAME_ROW_START; i++) {
+        float y = NEWGAME_LIST_Y + i * NEWGAME_ROW_H;
+        bool is_sel = (i == selected_row);
+        C2D_DrawRectSolid(6, y, 0.0f, 308, NEWGAME_ROW_H - 2, is_sel ? steel : row_bg);
+        if (is_sel) {
+            C2D_DrawRectSolid(6, y, 0.0f, 3, NEWGAME_ROW_H - 2, accent);
+        }
+        draw_text(14, y + 3, 0.48f, is_sel ? accent : white, newgame_row_label((NewGameRow)i));
+
+        char val[64];
+        newgame_row_value(cfg, (NewGameRow)i, val, sizeof(val));
+        C2D_Text txt;
+        float w = 0.0f;
+        float scale = 0.48f;
+        C2D_TextParse(&txt, g_textBuf, val);
+        C2D_TextOptimize(&txt);
+        C2D_TextGetDimensions(&txt, scale, scale, &w, NULL);
+        if (w > 170.0f) {
+            scale *= 170.0f / w;
+            w = 170.0f;
+        }
+        C2D_DrawText(&txt, C2D_WithColor, 306.0f - w, y + 3, 0.0f, scale, scale,
+                     is_sel ? accent : dim);
+    }
+
+    bool start_sel = (selected_row == NEWGAME_ROW_START);
+    C2D_DrawRectSolid(NEWGAME_START_X, NEWGAME_START_Y, 0.0f,
+                      NEWGAME_START_W, NEWGAME_START_H,
+                      start_sel ? C2D_Color32(0x36, 0x6E, 0xA8, 0xFF) : steel);
+    C2D_DrawRectSolid(NEWGAME_START_X, NEWGAME_START_Y, 0.0f,
+                      NEWGAME_START_W, 2, start_sel ? accent : border);
+    if (start_sel) {
+        C2D_DrawRectSolid(NEWGAME_START_X, NEWGAME_START_Y + NEWGAME_START_H - 2, 0.0f,
+                          NEWGAME_START_W, 2, accent);
+    }
+    C2D_Text stxt;
+    float sw = 0.0f;
+    C2D_TextParse(&stxt, g_textBuf, "Start");
+    C2D_TextOptimize(&stxt);
+    C2D_TextGetDimensions(&stxt, 0.65f, 0.65f, &sw, NULL);
+    C2D_DrawText(&stxt, C2D_WithColor,
+                 NEWGAME_START_X + (NEWGAME_START_W - sw) * 0.5f,
+                 NEWGAME_START_Y + 10, 0.0f, 0.65f, 0.65f,
+                 start_sel ? accent : white);
+
+    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    draw_text(10, PANEL_FOOTER_Y + 8, 0.40f, dim, "D-Pad/tap, A: Start, B: Back");
+    draw_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
+}
+
+void render_nation_picker(int selected, int scroll, int total)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
+    u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    draw_text(8, 5, 0.6f, white, "Choose Nation");
+    draw_text(8, 42, 0.45f, dim, "Tap a nation, or D-Pad + A/X");
+
+    if (total > PANEL_ROWS_VISIBLE) {
+        int last = scroll + PANEL_ROWS_VISIBLE;
+        if (last > total) last = total;
+        char range[48];
+        snprintf(range, sizeof(range), "Rows %d-%d of %d", scroll + 1, last, total);
+        draw_text(8, 68, 0.42f, dim, range);
+    }
+
+    bool has_bar = total > PANEL_ROWS_VISIBLE;
+    float row_w = has_bar ? 302.0f : 312.0f;
+    for (int i = 0; i < PANEL_ROWS_VISIBLE; i++) {
+        int idx = scroll + i;
+        if (idx >= total) break;
+        float y = PANEL_LIST_Y + i * PANEL_ROW_H;
+        bool is_sel = (idx == selected);
+        if (is_sel) {
+            C2D_DrawRectSolid(4, y, 0.0f, row_w, PANEL_ROW_H - 2, steel);
+            C2D_DrawRectSolid(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
+        }
+        draw_text_fit(12, y + 2, 0.48f, row_w - 16.0f, is_sel ? accent : white,
+                      newgame_nation_name(idx));
+    }
+
+    if (has_bar) {
+        float track_h = PANEL_ROW_H * PANEL_ROWS_VISIBLE - 2;
+        float thumb_h = track_h * PANEL_ROWS_VISIBLE / total;
+        if (thumb_h < 12.0f) thumb_h = 12.0f;
+        float max_scroll = total - PANEL_ROWS_VISIBLE;
+        float thumb_y = PANEL_LIST_Y + (track_h - thumb_h) * (scroll / max_scroll);
+        C2D_DrawRectSolid(312, PANEL_LIST_Y, 0.0f, 4, track_h, C2D_Color32(0x28, 0x28, 0x28, 0xFF));
+        C2D_DrawRectSolid(312, thumb_y, 0.0f, 4, thumb_h, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+    }
+
+    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Back");
+    draw_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
+}
+
 void render_options_top(void)
 {
     C2D_TextBufClear(g_textBuf);

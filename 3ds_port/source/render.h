@@ -4,6 +4,7 @@
 #include <citro2d.h>
 #include "audio.h"
 #include "game_loop.h"
+#include "newgame.h"
 
 extern C2D_SpriteSheet g_spriteSheet;
 
@@ -264,6 +265,17 @@ void render_start_top(AudioStatus audio);
 // applies to it too.
 #define MAX_SAVE_FILES 32
 void render_load_picker(const SaveFile *files, int n, int scroll);
+
+// New-game setup screen (bottom screen) and nation picker (uses PANEL_* layout).
+#define NEWGAME_LIST_Y   36
+#define NEWGAME_ROW_H    22
+#define NEWGAME_START_X  60
+#define NEWGAME_START_W  200
+#define NEWGAME_START_Y  158
+#define NEWGAME_START_H  40
+void render_newgame_top(const NewGameConfig *cfg, int row);
+void render_newgame_setup(const NewGameConfig *cfg, int selected_row);
+void render_nation_picker(int selected, int scroll, int total);
 
 // ---- Options panel (ui_panels.c builds the rows) ----
 typedef struct {

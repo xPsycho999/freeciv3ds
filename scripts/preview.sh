@@ -28,7 +28,7 @@ CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST
 $CC -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OBJ/game_loop.o"
 # Every drawing and UI file of the client, including ones added later.
-for f in 3ds_port/source/{render*,ui_*,view,options}.c tests/preview/{preview,showcase}.c \
+for f in 3ds_port/source/{render*,ui_*,view,options,newgame}.c tests/preview/{preview,showcase}.c \
          "$FC/server/sernet.c" "$FC/server/notify.c"; do
   $CC -c "$f" -o "$OBJ/$(basename "${f%.c}").o"
 done
