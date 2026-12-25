@@ -11,6 +11,7 @@ typedef struct {
     bool iso_view;    // view=iso (the default) or view=overhead
     bool dpad_by_map; // dpad=map (the default) or dpad=screen, see view_dpad_to_map_dir()
     bool anim_on;     // anim=on (the default) or anim=off
+    bool tidy_autosaves; // autosaves=last20 (the default) or autosaves=all, see saves_after_autosave()
 } Options;
 
 extern Options g_options;

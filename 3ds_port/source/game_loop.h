@@ -294,6 +294,15 @@ typedef struct {
 // touched).
 int get_save_files(SaveFile *out, int max);
 
+// The engine makes an autosave every turn. Call this after each save, with the
+// name given to save_game(). After an autosave it deletes the oldest ones, if the
+// player wants that (Options.tidy_autosaves), and returns how many. At most
+// TIDY_AT_ONCE, so that a card full of them doesn't stop one turn for long.
+// Saves made with SAV are never deleted. Engine thread only.
+#define KEEP_AUTOSAVES 20 // also in options.txt: autosaves=last20
+#define TIDY_AT_ONCE   10
+int saves_after_autosave(const char *name);
+
 // Server lifecycle (start/pump/busy/ready/end-turn/shutdown/pause) lives in
 // fc3ds_server.h - see that header for the cooperative-scheduling contract
 // the main loop codes against.

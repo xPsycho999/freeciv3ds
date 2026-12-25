@@ -1,5 +1,6 @@
 #include "game_loop.h"
 #include "fc3ds_server.h"
+#include "options.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <malloc.h>
@@ -3297,7 +3298,7 @@ static bool is_savegame_name(const char *name)
 // always changes size, so this also covers autosaves without a hook in the
 // server. Then the index is rewritten with one line per existing file.
 #define SAVE_INDEX_PATH  "sdmc:/3ds/freeciv/saves/.saveindex"
-#define SAVE_INDEX_CAP   400
+#define SAVE_INDEX_CAP   1000 // saves beyond that are missing in the list
 
 typedef struct { char name[64]; long size; } SaveIndexEntry;
 
@@ -3318,7 +3319,21 @@ static long saves_file_size(DIR *d, const char *dir, const char *name)
     return (stat(path, &st) == 0) ? (long)st.st_size : -1;
 }
 
-int get_save_files(SaveFile *out, int max)
+// Only the names that save_game_auto() makes: freeciv-T0087-Y-3914-auto.sav.gz,
+// or -final for the end of a game. All others belong to the player.
+static bool is_autosave_name(const char *name)
+{
+    int len = 0;
+    if (sscanf(name, "freeciv-T%*d-Y%*d-%n", &len) < 0 || len == 0) {
+        return false;
+    }
+    return !strcmp(name + len, "auto.sav.gz") || !strcmp(name + len, "final.sav.gz");
+}
+
+// Updates the index, and lists the newest `max` saves in out. `written` is a file
+// that was just saved, or NULL: it becomes the newest even if its size is the same.
+// Deletes up to `max_delete` of the oldest autosaves and counts them in *deleted.
+static int scan_saves(SaveFile *out, int max, const char *written, int max_delete, int *deleted)
 {
     static const char *SAVES_DIR = "sdmc:/3ds/freeciv/saves";
     static SaveIndexEntry idx[SAVE_INDEX_CAP];
@@ -3369,7 +3384,8 @@ int get_save_files(SaveFile *out, int max)
         // New file -> record it (size may be -1 if stat hiccuped; it still gets
         // an entry so it can never silently vanish from the picker). Known file
         // -> only bump to newest on a real, positive size change.
-        bool bump = !found || (dsize >= 0 && dsize != last);
+        bool bump = !found || (dsize >= 0 && dsize != last)
+                    || (written && !strcmp(written, ent->d_name));
         if (bump && nidx < SAVE_INDEX_CAP) {
             idx[nidx].size = dsize;
             fc_strlcpy(idx[nidx].name, ent->d_name, sizeof(idx[nidx].name));
@@ -3378,7 +3394,36 @@ int get_save_files(SaveFile *out, int max)
     }
     closedir(dir);
 
-    // 3. Emit the newest `max` DISTINCT names that still exist (newest first).
+    // 3. Delete the oldest autosaves. A deleted file is no longer in existing[],
+    //    so the steps below drop it.
+    int autosaves = 0;
+    for (int e = 0; e < nexist; e++) {
+        autosaves += is_autosave_name(existing[e]);
+    }
+    for (int i = 0; i < nidx && autosaves > KEEP_AUTOSAVES && *deleted < max_delete; i++) {
+        bool newer_record = false;
+        for (int k = i + 1; k < nidx && !newer_record; k++) {
+            newer_record = !strcmp(idx[k].name, idx[i].name);
+        }
+        if (newer_record || !is_autosave_name(idx[i].name)) {
+            continue;
+        }
+        for (int e = 0; e < nexist; e++) {
+            char path[128];
+            if (strcmp(existing[e], idx[i].name) != 0) {
+                continue;
+            }
+            fc_snprintf(path, sizeof(path), "%s/%s", SAVES_DIR, existing[e]);
+            if (remove(path) == 0) {
+                existing[e][0] = '\0';
+                autosaves--;
+                (*deleted)++;
+            }
+            break;
+        }
+    }
+
+    // 4. Emit the newest `max` DISTINCT names that still exist (newest first).
     int n = 0;
     for (int i = nidx - 1; i >= 0 && n < max; i--) {
         bool dup = false;
@@ -3399,7 +3444,7 @@ int get_save_files(SaveFile *out, int max)
         n++;
     }
 
-    // 4. Rewrite the index compacted: latest record per still-existing file, in
+    // 5. Rewrite the index compacted: latest record per still-existing file, in
     //    chronological order.
     f = fopen(SAVE_INDEX_PATH, "w");
     if (f) {
@@ -3424,6 +3469,26 @@ int get_save_files(SaveFile *out, int max)
     }
 
     return n;
+}
+
+int get_save_files(SaveFile *out, int max)
+{
+    int deleted = 0;
+    return scan_saves(out, max, NULL, 0, &deleted);
+}
+
+int saves_after_autosave(const char *name)
+{
+    char file[80];
+    int deleted = 0;
+    if (!name || !g_options.tidy_autosaves) {
+        return 0;
+    }
+    fc_snprintf(file, sizeof(file), "%s.sav.gz", name);
+    if (is_autosave_name(file)) {
+        scan_saves(NULL, 0, file, TIDY_AT_ONCE, &deleted);
+    }
+    return deleted;
 }
 
 bool has_road_at(int x, int y)

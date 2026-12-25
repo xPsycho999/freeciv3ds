@@ -50,8 +50,8 @@ The latest release is v0.4.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 - **City & civilization management** — tap a city for its production / buy / worklist / garrison
   screen; a touch action bar opens Research (with a tech-tree view), tax rates, Government (with
   revolutions), and Diplomacy (treaties with the AI, and declaring war).
-- **Save / Load** on demand to the SD card under a name you choose, plus autosaves, with a
-  newest-first load picker.
+- **Save / Load** on demand to the SD card under a name you choose, plus an autosave every turn (the last 20 are
+  kept, or all: see Options), with a newest-first load picker.
 - **Audio** — background music plus sound effects for movement, combat, and your own civ's events.
 - **HOME suspend/resume safe** — the app parks the engine before the OS freezes it.
 - **Dev quick-game preset** — hold **L+R** while tapping New Game for a tiny, fast-starting test world

@@ -365,7 +365,7 @@ static void wait_frames(int n)
 
 static void test_main_menu(void)
 {
-    const int row = PANEL_LIST_Y + 3 * PANEL_ROW_H + 5; // the fourth option (after Animations)
+    const int row = PANEL_LIST_Y + 4 * PANEL_ROW_H + 5; // the last option
     s_busy = false;
     reset_running();
     s_stub_result.state = GAME_RUNNING;

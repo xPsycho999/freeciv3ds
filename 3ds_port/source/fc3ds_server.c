@@ -49,7 +49,14 @@ void __wrap_save_game(const char *orig_filename, const char *save_reason, bool s
 {
     u64 start = svcGetSystemTick();
     __real_save_game(orig_filename, save_reason, scenario);
-    s_save_ms += (svcGetSystemTick() - start) / CPU_TICKS_PER_MSEC;
+    u64 saved = svcGetSystemTick();
+    int deleted = saves_after_autosave(orig_filename);
+    u64 end = svcGetSystemTick();
+    if (deleted > 0) {
+        printf("Deleted %d old autosaves in %.0f ms\n", deleted, (end - saved) / CPU_TICKS_PER_MSEC);
+        fflush(stdout);
+    }
+    s_save_ms += (end - start) / CPU_TICKS_PER_MSEC;
 }
 
 float fc3ds_server_take_save_ms(void)

@@ -512,10 +512,26 @@ static void anim_tap(void)
     save_options();
 }
 
+static void autosaves_label(char *out, size_t n)
+{
+    if (g_options.tidy_autosaves) {
+        snprintf(out, n, "Autosaves: Keep the last %d", KEEP_AUTOSAVES);
+    } else {
+        snprintf(out, n, "Autosaves: Keep all");
+    }
+}
+
+static void autosaves_tap(void)
+{
+    g_options.tidy_autosaves = !g_options.tidy_autosaves;
+    save_options();
+}
+
 static const OptionRow OPTION_ROWS[] = {
     { view_label, view_available, view_tap },
     { dpad_label, dpad_available, dpad_tap },
     { anim_label, always, anim_tap },
+    { autosaves_label, always, autosaves_tap },
     { menu_label, always, menu_tap }, // last: not in the start menu itself
 };
 #define OPTION_ROW_COUNT ((int)(sizeof(OPTION_ROWS) / sizeof(OPTION_ROWS[0])))

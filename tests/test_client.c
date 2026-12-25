@@ -2201,6 +2201,70 @@ static void test_save_names(void)
           files[0].filename, files[1].filename, files[2].filename);
 }
 
+static void write_text(const char *path, const char *text);
+
+static const char *fake_autosave(int i)
+{
+    static char name[64];
+    snprintf(name, sizeof(name), "freeciv-T9%03d-Y-1000-%s.sav.gz", i, i % 5 ? "auto" : "final");
+    return name;
+}
+
+static int count_autosaves(void)
+{
+    static SaveFile files[200];
+    int n = 0, all = get_save_files(files, 200);
+    for (int i = 0; i < all; i++) {
+        n += !strncmp(files[i].filename, "freeciv-T", 9)
+             && (strstr(files[i].filename, "-auto.") || strstr(files[i].filename, "-final."));
+    }
+    return n;
+}
+
+// Every turn makes an autosave. Only the newest ones stay, and never a save of
+// the player's own is deleted.
+static void test_autosave_cleanup(void)
+{
+    static const char *OWN[] = {
+        "my-auto.sav.gz", "freeciv-auto.sav.gz", "freeciv-T9001-Y-1000-manual.sav.gz",
+        "freeciv-T9001-Y-1000-auto-copy.sav.gz", "3ds-T9001.sav.gz", "xfreeciv-T9001-Y-1000-auto.sav.gz",
+    };
+    const int own = sizeof(OWN) / sizeof(OWN[0]), made = KEEP_AUTOSAVES + 15;
+    static SaveFile newest;
+    for (int i = 0; i < own; i++) write_text(OWN[i], "own");
+    for (int i = 0; i < made; i++) {
+        write_text(fake_autosave(i), "auto");
+        get_save_files(&newest, 1); // keeps the order they were made in
+    }
+    int before = count_autosaves();
+
+    g_options.tidy_autosaves = false;
+    CHECK(saves_after_autosave("freeciv-T9001-Y-1000-auto") == 0 && count_autosaves() == before,
+          "autosaves deleted although the option is off");
+
+    // The second game reaches the turn of an old autosave: the same name and
+    // size, but now it is the newest.
+    g_options.tidy_autosaves = true;
+    write_text(fake_autosave(1), "AUTO");
+    int deleted = saves_after_autosave("freeciv-T9001-Y-1000-auto");
+    CHECK(deleted > 0 && deleted <= TIDY_AT_ONCE, "%d deleted in one turn", deleted);
+    for (int i = 0; i < 100 && saves_after_autosave("freeciv-T9001-Y-1000-auto") > 0; i++) {}
+
+    CHECK(count_autosaves() == KEEP_AUTOSAVES, "%d autosaves are left", count_autosaves());
+    CHECK(save_exists(fake_autosave(1)), "the autosave just written was deleted");
+    for (int i = 0; i < made; i++) {
+        bool keep = i == 1 || i > made - KEEP_AUTOSAVES;
+        CHECK(save_exists(fake_autosave(i)) == keep, "%s is %s", fake_autosave(i), keep ? "gone" : "left");
+    }
+    for (int i = 0; i < own; i++) CHECK(save_exists(OWN[i]), "deleted a save of the player: %s", OWN[i]);
+
+    // A save by hand doesn't clean up.
+    CHECK(saves_after_autosave("my-auto") == 0 && saves_after_autosave(NULL) == 0, "a save by hand cleans up");
+
+    for (int i = 0; i < own; i++) remove(OWN[i]);
+    for (int i = 0; i < made; i++) remove(fake_autosave(i));
+}
+
 static void check_messages(void)
 {
     MessageLine lines[HUD_MESSAGE_LINES];
@@ -2282,6 +2346,7 @@ static void test_options(void)
     CHECK(o.iso_view, "a missing file doesn't give the default view");
     CHECK(o.dpad_by_map, "a missing file doesn't give the default D-Pad");
     CHECK(o.anim_on, "a missing file doesn't give animations on by default");
+    CHECK(o.tidy_autosaves, "a missing file keeps all autosaves");
 
     o.iso_view = false;
     CHECK(options_save_to(path, &o), "saving the options failed");
@@ -2291,11 +2356,14 @@ static void test_options(void)
     CHECK(o.anim_on, "saving the view changed animations");
     o.dpad_by_map = false;
     o.anim_on = false;
+    o.tidy_autosaves = false;
     options_save_to(path, &o);
     options_load_from(path, &o);
     CHECK(!o.dpad_by_map && !o.iso_view && !o.anim_on, "dpad=screen/anim=off doesn't survive a save and load");
+    CHECK(!o.tidy_autosaves, "autosaves=all doesn't survive a save and load");
     o.iso_view = true;
     o.anim_on = true;
+    o.tidy_autosaves = true;
     options_save_to(path, &o);
     options_load_from(path, &o);
     CHECK(o.iso_view && o.anim_on, "iso/anim=on doesn't survive a save and load");
@@ -2326,7 +2394,7 @@ static void test_options(void)
     write_text(path, "volume=7");
     o.iso_view = false;
     options_save_to(path, &o);
-    CHECK(!strcmp(read_text(path), "volume=7\nview=overhead\ndpad=map\nanim=on\n"),
+    CHECK(!strcmp(read_text(path), "volume=7\nview=overhead\ndpad=map\nanim=on\nautosaves=last20\n"),
           "no newline after the last line: \"%s\"", read_text(path));
 
     // Too big to read whole: the file must stay as it is.
@@ -3061,6 +3129,7 @@ void freeciv3ds_process_pending_actions(void)
         test_unit_menu(pov);
         test_water();
         test_save_names();
+        test_autosave_cleanup();
     } else {
         check_messages();
     }
