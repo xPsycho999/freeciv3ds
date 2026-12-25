@@ -2104,6 +2104,13 @@ static void finish(void)
     _exit(s_failures ? 1 : 0);
 }
 
+// The engine calls this when a victory or a defeat ends the game.
+void freeciv3ds_game_over(void)
+{
+    CHECK(false, "the game ended in the middle of the tests");
+    finish();
+}
+
 void freeciv3ds_process_pending_actions(void)
 {
     static int last_turn = 0;

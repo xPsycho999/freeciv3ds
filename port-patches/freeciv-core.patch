@@ -1,5 +1,5 @@
 diff --git a/common/game.h b/common/game.h
-index 43c120639a..a69c78adcf 100644
+index 43c1206..a69c78a 100644
 --- a/common/game.h
 +++ b/common/game.h
 @@ -403,11 +403,19 @@ static inline bool is_ruleset_compat_mode(void)
@@ -23,7 +23,7 @@ index 43c120639a..a69c78adcf 100644
  #define GAME_DEFAULT_AIFILL          5
  #define GAME_MIN_AIFILL              0
 diff --git a/common/map.h b/common/map.h
-index b124ea0ae5..4c670d485d 100644
+index b124ea0..4c670d4 100644
 --- a/common/map.h
 +++ b/common/map.h
 @@ -652,7 +652,7 @@ int map_signed_latitude(const struct tile *ptile);
@@ -36,7 +36,7 @@ index b124ea0ae5..4c670d485d 100644
  #define MAP_MIN_SIZE             0
  #define MAP_MAX_SIZE             38
 diff --git a/common/oblig_reqs.c b/common/oblig_reqs.c
-index 16f5802eeb..9f59d45074 100644
+index 16f5802..9f59d45 100644
 --- a/common/oblig_reqs.c
 +++ b/common/oblig_reqs.c
 @@ -45,7 +45,7 @@ static struct obligatory_req_vector oblig_hard_reqs_sr[ACT_SUB_RES_COUNT];
@@ -86,7 +86,7 @@ index 16f5802eeb..9f59d45074 100644
                                      const char *error_message,
                                      ...)
 diff --git a/configure.ac b/configure.ac
-index 9814bb591d..dddff02b92 100644
+index 9814bb5..dddff02 100644
 --- a/configure.ac
 +++ b/configure.ac
 @@ -669,10 +669,19 @@ if test "x$XMLREGISTRY" = "xyes" ; then
@@ -114,7 +114,7 @@ index 9814bb591d..dddff02b92 100644
  dnl This needs to be before C++ compiler check FC_WORKING_CXX, and
  dnl that in turn needs to be before FC_DEBUG that will depend on compiler
 diff --git a/server/notify.c b/server/notify.c
-index f1bcf7d0d8..1cd1a6b661 100644
+index f1bcf7d..1cd1a6b 100644
 --- a/server/notify.c
 +++ b/server/notify.c
 @@ -298,6 +298,20 @@ void notify_player(const struct player *pplayer,
@@ -190,7 +190,7 @@ index f1bcf7d0d8..1cd1a6b661 100644
        && NULL != players
        && BV_ISSET_ANY(players->vector)
 diff --git a/server/sernet.c b/server/sernet.c
-index a8530f8dfb..91a28b44e1 100644
+index a8530f8..91a28b4 100644
 --- a/server/sernet.c
 +++ b/server/sernet.c
 @@ -519,6 +519,21 @@ static void incoming_client_packets(struct connection *pconn)
@@ -283,8 +283,37 @@ index a8530f8dfb..91a28b44e1 100644
    }
  
    fc_sockaddr_list_destroy(list);
+diff --git a/server/srv_main.c b/server/srv_main.c
+index 6eae94b..df590d9 100644
+--- a/server/srv_main.c
++++ b/server/srv_main.c
+@@ -3607,6 +3607,11 @@ void server_game_free(void)
+   game_free();
+ }
+ 
++#if defined(__3DS__) || defined(FC3DS_TEST)
++/* 3DS: see the call in srv_main(). */
++extern void freeciv3ds_game_over(void);
++#endif
++
+ /**********************************************************************//**
+   Server main loop.
+ **************************************************************************/
+@@ -3643,6 +3648,12 @@ void fc__noreturn srv_main(void)
+       srv_ready(); /* srv_ready() sets server state to S_S_RUNNING. */
+       srv_running();
+       srv_scores();
++#if defined(__3DS__) || defined(FC3DS_TEST)
++      /* 3DS: no connection keeps the finished game alive, so the code below
++       * would free it at once and wait for new clients forever. This returns
++       * when the player quits. See 3ds_port/source/fc3ds_server.c. */
++      freeciv3ds_game_over();
++#endif
+     }
+ 
+     /* Remain in S_S_OVER until players log out */
 diff --git a/server/unithand.c b/server/unithand.c
-index 015749bed3..6594bbef83 100644
+index 015749b..6594bbe 100644
 --- a/server/unithand.c
 +++ b/server/unithand.c
 @@ -4538,6 +4538,16 @@ static void see_combat(struct unit *pattacker, struct unit *pdefender)
@@ -305,7 +334,7 @@ index 015749bed3..6594bbef83 100644
  
    combat.attacker_unit_id = pattacker->id;
 diff --git a/server/unittools.c b/server/unittools.c
-index bb1b21b9d4..3c2c76977f 100644
+index bb1b21b..3c2c769 100644
 --- a/server/unittools.c
 +++ b/server/unittools.c
 @@ -3700,6 +3700,13 @@ static void wakeup_neighbor_sentries(struct unit *punit)
@@ -339,7 +368,7 @@ index bb1b21b9d4..3c2c76977f 100644
  
    /* Do not pass 'punit' to unit_make_contact(), as it
 diff --git a/utility/shared.h b/utility/shared.h
-index 42a7777a0b..d623d4e18d 100644
+index 42a7777..d623d4e 100644
 --- a/utility/shared.h
 +++ b/utility/shared.h
 @@ -108,7 +108,9 @@ enum fc_tristate fc_tristate_or(enum fc_tristate one, enum fc_tristate two);
@@ -354,7 +383,7 @@ index 42a7777a0b..d623d4e18d 100644
  # define PATH_SEPARATOR ";"
  #else
 diff --git a/utility/support.c b/utility/support.c
-index 154d9301cf..2ae7de5f37 100644
+index 154d930..2ae7de5 100644
 --- a/utility/support.c
 +++ b/utility/support.c
 @@ -96,7 +96,9 @@

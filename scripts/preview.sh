@@ -29,7 +29,7 @@ $CC -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OBJ/game_loop.o"
 # Every drawing and UI file of the client, including ones added later.
 for f in 3ds_port/source/{render*,ui_*,view,options}.c tests/preview/{preview,showcase}.c \
-         "$FC/server/sernet.c" "$FC/server/notify.c"; do
+         "$FC/server/sernet.c" "$FC/server/notify.c" "$FC/server/srv_main.c"; do
   $CC -c "$f" -o "$OBJ/$(basename "${f%.c}").o"
 done
 $CC -DGFX_DIR="\"$ROOT/3ds_port/gfx\"" -c tests/preview/soft2d.c -o "$OBJ/soft2d.o"

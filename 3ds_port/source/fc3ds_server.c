@@ -251,3 +251,16 @@ void fc3ds_server_yield(void)
 
     LightEvent_Wait(&s_ev_go); // PARK - zero CPU until the main loop ticks us
 }
+
+// Called from freeciv/server/srv_main.c on the server thread, after a victory
+// or a defeat ended the game and before the server would free it (see
+// port-patches/freeciv-core.patch). Keeps parking, so that the main thread can
+// still read the map and the scores. fc3ds_server_shutdown() ends it: srv_main()
+// then quits, because exit_on_end is set. Commands sent meanwhile do nothing.
+void freeciv3ds_game_over(void)
+{
+    while (!s_quitting) {
+        LightEvent_Signal(&s_ev_parked);
+        LightEvent_Wait(&s_ev_go);
+    }
+}

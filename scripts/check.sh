@@ -32,9 +32,10 @@ gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
-# These two replace the library's copies, which were built without the hooks.
+# These replace the library's copies, which were built without the hooks.
 $CC -c "$FC/server/sernet.c" -o "$OUT/sernet.o"
 $CC -c "$FC/server/notify.c" -o "$OUT/notify.o"
+$CC -c "$FC/server/srv_main.c" -o "$OUT/srv_main.o"
 # libtool adds whatever libraries this machine's Freeciv was configured with.
 (cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -o "$OUT/test_client" "$OUT"/*.o \
    ./libfreeciv-srv.la ../common/libfreeciv.la ../dependencies/cvercmp/libcvercmp.la -lm)
