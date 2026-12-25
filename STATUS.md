@@ -27,6 +27,8 @@ confirmed the same day.
 
 Not verified on hardware:
 
+- The end of a game: the server thread parks in `freeciv3ds_game_over()` until the player quits.
+- A Large map with five opponents: memory, turn time, and drawing.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never

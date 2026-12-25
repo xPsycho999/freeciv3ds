@@ -9,6 +9,10 @@ New:
 - **Options** on the start menu and as OPT on the action bar. They switch between the isometric and the
   overhead map, and are kept in `sdmc:/3ds/freeciv/options.txt`.
 - **D-Pad option** for the isometric map: up is north on the map, as before, or straight up on the screen.
+- **New game setup:** choose your nation, the number of opponents, their skill, the size of the map and the kind
+  of land. The defaults are the game of before.
+- **End of the game:** a screen for victory or defeat with the reason and the scores of all players. The Scores
+  button in the messages shows them during the game. You see an opponent's score only with an embassy.
 - **Unit menu:** X lists everything a unit can do, and X again does the first of it. New are every job of
   Workers by choice, automatic Workers and Explorers, trade routes and wonders for Caravans, embassies,
   sabotage and more for Diplomats and Spies, upgrades, and a new home city. A Diplomat or a Caravan that moves
@@ -19,6 +23,7 @@ New:
 
 Fixed:
 
+- After a victory or a defeat the game stayed on the busy screen forever.
 - The D-Pad didn't move units that were fortified, on sentry or working, though Goto did. It now wakes
   them first. A unit without moves left says so.
 - A move or Goto that isn't possible now says so, such as "The Trireme is full" or "No route there".
