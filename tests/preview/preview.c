@@ -34,6 +34,7 @@
 #include "render.h"
 #include "render_iso.h"
 #include "render_spaceship.h"
+#include "render_treaty.h"
 #include "spacerace.h"
 #include "spaceship.h"
 #include "ui.h"
@@ -208,6 +209,7 @@ static bool diplomacy_picture(const char *panel, bool question, bool senate)
         snprintf(other->name, sizeof(other->name), "%s", opt.player_name);
     }
     open_panel(UI_DIPLOMACY);
+    ui_anim_set_frame(ui_anim_frame() + 60); // show settled panel, not mid-slide
     panel_refresh();
     // Peace on both sides, as a treaty sets it. A senate (Republic) blocks the cancel.
     player_diplstate_get(pov, other)->type = DS_PEACE;
@@ -216,7 +218,7 @@ static bool diplomacy_picture(const char *panel, bool question, bool senate)
         pov->government = government_by_rule_name("Republic");
     }
 
-    s_touch = (touchPosition){ 20, PANEL_LIST_Y + 2 }; // the first player in the list
+    s_touch = (touchPosition){ 20, TREATY_PLAYER_LIST_Y + 8 }; // the first player in the list
     panel_touch();
     panel_refresh();
     if (question) {
@@ -227,6 +229,138 @@ static bool diplomacy_picture(const char *panel, bool question, bool senate)
     picture(panel, panel_draw_top, panel_draw_bottom);
     ui.mode = UI_MAP;
     return true;
+}
+
+static TreatyOption sample_topt(ClauseGiver g, int type, int val, bool is_gold, bool sel,
+                                const char *text, const char *note)
+{
+    TreatyOption o;
+    memset(&o, 0, sizeof(o));
+    o.giver = g;
+    o.type = type;
+    o.value = val;
+    o.is_gold = is_gold;
+    o.selectable = sel;
+    snprintf(o.text, sizeof(o.text), "%s", text);
+    snprintf(o.note, sizeof(o.note), "%s", note ? note : "");
+    return o;
+}
+
+static TreatyView s_preview_tv;
+static void preview_treaty_top(void) { render_treaty_top(&s_preview_tv); }
+static void preview_treaty_bot(void) { render_treaty_panel(&s_preview_tv); }
+
+static void treaty_showcase_pictures(void)
+{
+    static const PlayerOption PLAYERS[2] = {
+        { .player_id = 1, .name = "Bismarck", .diplstate = 3 },
+        { .player_id = 2, .name = "Hatshepsut", .diplstate = 1 },
+    };
+    static const TreatyOption PACTS[1] = {
+        { .type = DIPLO_CLAUSE_ALLIANCE, .giver = CLAUSE_FROM_BOTH, .selectable = true, .text = "Alliance" },
+    };
+    static DiploState s_st;
+    static DiploInfo s_empty, s_3, s_many;
+    static int s_order3[3] = { 0, 1, 2 };
+    static int s_order8[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    static TreatyOption s_add_self[9], s_add_noemb[5];
+
+    memset(&s_st, 0, sizeof(s_st));
+    s_st.state = 3; // Peace
+    s_st.cancel_state = 1; // War
+    s_st.cancel = CANCEL_ALLOWED;
+    snprintf(s_st.attitude, sizeof(s_st.attitude), "Neutral");
+    snprintf(s_st.last_reply, sizeof(s_st.last_reply),
+             "I simply do not trust you with an alliance yet, Human.");
+
+    memset(&s_empty, 0, sizeof(s_empty));
+    s_empty.active = true;
+
+    TreatyView v;
+    memset(&v, 0, sizeof(v));
+    v.counterpart_name = "Bismarck";
+    v.players = PLAYERS;
+    v.player_count = 2;
+    v.diplo = &s_empty;
+    v.state = &s_st;
+    v.pacts = PACTS;
+    v.pact_count = 1;
+    v.stage = TREATY_STAGE_TREATY;
+
+    // Empty treaty (top screen also shows attitude + last AI reply).
+    s_preview_tv = v;
+    picture("treaty-empty", preview_treaty_top, preview_treaty_bot);
+
+    // 3 clauses: pact + you give + they give.
+    memset(&s_3, 0, sizeof(s_3));
+    s_3.active = true;
+    s_3.accept_self = true;
+    s_3.clause_count = 3;
+    s_3.clauses[0] = (ClauseInfo){ .type = DIPLO_CLAUSE_ALLIANCE, .giver = CLAUSE_FROM_BOTH, .desc = "Alliance" };
+    s_3.clauses[1] = (ClauseInfo){ .type = DIPLO_CLAUSE_GOLD, .value = 120, .giver = CLAUSE_FROM_SELF, .desc = "120 Gold" };
+    s_3.clauses[2] = (ClauseInfo){ .type = DIPLO_CLAUSE_ADVANCE, .value = 10, .giver = CLAUSE_FROM_OTHER, .desc = "Tech: Horseback Riding" };
+    s_preview_tv = v;
+    s_preview_tv.diplo = &s_3;
+    s_preview_tv.clause_order = s_order3;
+    picture("treaty-3", preview_treaty_top, preview_treaty_bot);
+
+    // Many clauses (8), showing scrollbar.
+    memset(&s_many, 0, sizeof(s_many));
+    s_many.active = true;
+    s_many.clause_count = 8;
+    s_many.clauses[0] = (ClauseInfo){ .giver = CLAUSE_FROM_BOTH,  .desc = "Ceasefire" };
+    s_many.clauses[1] = (ClauseInfo){ .giver = CLAUSE_FROM_SELF,  .desc = "Embassy" };
+    s_many.clauses[2] = (ClauseInfo){ .giver = CLAUSE_FROM_SELF,  .desc = "Sea Map" };
+    s_many.clauses[3] = (ClauseInfo){ .giver = CLAUSE_FROM_SELF,  .desc = "80 Gold" };
+    s_many.clauses[4] = (ClauseInfo){ .giver = CLAUSE_FROM_SELF,  .desc = "Tech: Mathematics" };
+    s_many.clauses[5] = (ClauseInfo){ .giver = CLAUSE_FROM_OTHER, .desc = "World Map" };
+    s_many.clauses[6] = (ClauseInfo){ .giver = CLAUSE_FROM_OTHER, .desc = "Shared Vision" };
+    s_many.clauses[7] = (ClauseInfo){ .giver = CLAUSE_FROM_OTHER, .desc = "Tech: Horseback Riding" };
+    s_preview_tv = v;
+    s_preview_tv.diplo = &s_many;
+    s_preview_tv.clause_order = s_order8;
+    s_preview_tv.clause_scroll = 1;
+    picture("treaty-many", preview_treaty_top, preview_treaty_bot);
+
+    // Add clause list (You give...).
+    s_add_self[0] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_EMBASSY, 0, false, true, "Embassy", "");
+    s_add_self[1] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_SEAMAP, 0, false, true, "Sea Map", "");
+    s_add_self[2] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_MAP, 0, false, true, "World Map", "");
+    s_add_self[3] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_VISION, 0, false, true, "Shared Vision", "");
+    s_add_self[4] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 350, true, true, "Gold", "max 350");
+    s_add_self[5] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_ADVANCE, 1, false, true, "Alphabet", "Tech");
+    s_add_self[6] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_ADVANCE, 2, false, true, "Bronze Working", "Tech");
+    s_add_self[7] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_ADVANCE, 3, false, true, "Ceremonial Burial", "Tech");
+    s_add_self[8] = sample_topt(CLAUSE_FROM_SELF, DIPLO_CLAUSE_ADVANCE, 4, false, true, "Horseback Riding", "Tech");
+    s_preview_tv = v;
+    s_preview_tv.stage = TREATY_STAGE_ADD;
+    s_preview_tv.add_giver = CLAUSE_FROM_SELF;
+    s_preview_tv.options = s_add_self;
+    s_preview_tv.option_count = 9;
+    s_preview_tv.option_sel = 4;
+    picture("treaty-add", preview_treaty_top, preview_treaty_bot);
+
+    // Add clause list without embassy (They give...).
+    s_add_noemb[0] = sample_topt(CLAUSE_FROM_OTHER, DIPLO_CLAUSE_SEAMAP, 0, false, true, "Sea Map", "");
+    s_add_noemb[1] = sample_topt(CLAUSE_FROM_OTHER, DIPLO_CLAUSE_MAP, 0, false, true, "World Map", "");
+    s_add_noemb[2] = sample_topt(CLAUSE_FROM_OTHER, DIPLO_CLAUSE_VISION, 0, false, true, "Shared Vision", "");
+    s_add_noemb[3] = sample_topt(CLAUSE_FROM_OTHER, -1, 0, false, false, "You need an embassy to see their gold", "");
+    s_add_noemb[4] = sample_topt(CLAUSE_FROM_OTHER, -1, 0, false, false, "You need an embassy to see their technologies", "");
+    s_preview_tv = v;
+    s_preview_tv.stage = TREATY_STAGE_ADD;
+    s_preview_tv.add_giver = CLAUSE_FROM_OTHER;
+    s_preview_tv.options = s_add_noemb;
+    s_preview_tv.option_count = 5;
+    s_preview_tv.option_sel = 0;
+    picture("treaty-add-noemb", preview_treaty_top, preview_treaty_bot);
+
+    // Gold picker.
+    s_preview_tv = v;
+    s_preview_tv.stage = TREATY_STAGE_GOLD;
+    s_preview_tv.add_giver = CLAUSE_FROM_SELF;
+    s_preview_tv.gold_amount = 120;
+    s_preview_tv.gold_max = 350;
+    picture("treaty-gold", preview_treaty_top, preview_treaty_bot);
 }
 
 static UnitMenuItem sample_menu_item(const char *text, const char *note, bool confirm)
@@ -511,6 +645,10 @@ static bool panel_picture(const char *panel)
     }
     if (!strcmp(panel, "unitask")) {
         picture("unitask", map_draw_top, draw_unitask);
+        return true;
+    }
+    if (!strcmp(panel, "treaty-ui")) {
+        treaty_showcase_pictures();
         return true;
     }
     if (!strcmp(panel, "treaty") || !strcmp(panel, "war") || !strcmp(panel, "treaty-senate")) {

@@ -561,8 +561,8 @@ typedef enum {
     CMD_CITY_CHANGE_SPECIALIST, // a=city_id, b=from, c=to
     CMD_DIPLOMACY_INIT,          // a=counterpart player id
     CMD_DIPLOMACY_CANCEL,        // a=counterpart player id
-    CMD_DIPLOMACY_ADD_CLAUSE,    // a=counterpart, b=clause_type, c=value
-    CMD_DIPLOMACY_REMOVE_CLAUSE, // a=counterpart, b=clause_type, c=value
+    CMD_DIPLOMACY_ADD_CLAUSE,    // a=counterpart, b=clause_type, c=value, d=ClauseGiver
+    CMD_DIPLOMACY_REMOVE_CLAUSE, // a=counterpart, b=clause_type, c=value, d=ClauseGiver
     CMD_DIPLOMACY_ACCEPT,        // a=counterpart player id
     CMD_DIPLOMACY_CANCEL_PACT,   // a=counterpart player id
     CMD_SPACESHIP_LAUNCH,        // no payload
@@ -707,14 +707,26 @@ void freeciv_request_diplomacy_cancel(int counterpart)
     enqueue_cmd(CMD_DIPLOMACY_CANCEL, counterpart, 0, 0, 0);
 }
 
+void freeciv_request_diplomacy_add_clause_from(int counterpart, ClauseGiver giver,
+                                               int clause_type, int value)
+{
+    enqueue_cmd(CMD_DIPLOMACY_ADD_CLAUSE, counterpart, clause_type, value, (int)giver);
+}
+
+void freeciv_request_diplomacy_remove_clause_from(int counterpart, ClauseGiver giver,
+                                                  int clause_type, int value)
+{
+    enqueue_cmd(CMD_DIPLOMACY_REMOVE_CLAUSE, counterpart, clause_type, value, (int)giver);
+}
+
 void freeciv_request_diplomacy_add_clause(int counterpart, int clause_type, int value)
 {
-    enqueue_cmd(CMD_DIPLOMACY_ADD_CLAUSE, counterpart, clause_type, value, 0);
+    freeciv_request_diplomacy_add_clause_from(counterpart, CLAUSE_FROM_SELF, clause_type, value);
 }
 
 void freeciv_request_diplomacy_remove_clause(int counterpart, int clause_type, int value)
 {
-    enqueue_cmd(CMD_DIPLOMACY_REMOVE_CLAUSE, counterpart, clause_type, value, 0);
+    freeciv_request_diplomacy_remove_clause_from(counterpart, CLAUSE_FROM_SELF, clause_type, value);
 }
 
 void freeciv_request_diplomacy_accept(int counterpart)
@@ -2027,6 +2039,164 @@ static const char *diplstate_word(enum diplstate_type type)
     }
 }
 
+// Check clause requirements without side effects, matching add_clause().
+static bool treaty_clause_reqs_ok(const struct player *pfrom,
+                                  const struct player *pto,
+                                  enum clause_type type)
+{
+    if (!clause_enabled(type)) {
+        return false;
+    }
+    struct clause_info *info = clause_info_get(type);
+    const struct req_context from_ctxt = { .player = pfrom };
+    const struct req_context to_ctxt = { .player = pto };
+    if (!are_reqs_active(&from_ctxt, &to_ctxt, &info->giver_reqs, RPT_POSSIBLE)) {
+        return false;
+    }
+    if (!are_reqs_active(&to_ctxt, &from_ctxt, &info->receiver_reqs, RPT_POSSIBLE)) {
+        return false;
+    }
+    if (!are_reqs_active(&from_ctxt, &to_ctxt, &info->either_reqs, RPT_POSSIBLE)
+        && !are_reqs_active(&to_ctxt, &from_ctxt, &info->either_reqs, RPT_POSSIBLE)) {
+        return false;
+    }
+    return true;
+}
+
+static bool treaty_has_clause(const struct treaty *ptreaty,
+                              const struct player *pfrom,
+                              enum clause_type type,
+                              int value,
+                              bool match_value)
+{
+    clause_list_iterate(ptreaty->clauses, pclause) {
+        if (pclause->type != type) {
+            continue;
+        }
+        if (is_pact_clause(type)) {
+            return true;
+        }
+        if (pclause->from == pfrom && (!match_value || pclause->value == value)) {
+            return true;
+        }
+    } clause_list_iterate_end;
+    return false;
+}
+
+static bool treaty_pact_legal(const struct player *pov,
+                              const struct player *other,
+                              const struct treaty *ptreaty,
+                              enum clause_type type)
+{
+    enum diplstate_type ds = player_diplstate_get(pov, other)->type;
+    enum diplstate_type target;
+    switch (type) {
+    case CLAUSE_CEASEFIRE: target = DS_CEASEFIRE; break;
+    case CLAUSE_PEACE:     target = DS_PEACE;     break;
+    case CLAUSE_ALLIANCE:  target = DS_ALLIANCE;  break;
+    default: return false;
+    }
+    if (ds == DS_TEAM) {
+        return false;
+    }
+    if ((ds == DS_PEACE && type == CLAUSE_PEACE)
+        || (ds == DS_ARMISTICE && type == CLAUSE_PEACE)
+        || (ds == DS_ALLIANCE && type == CLAUSE_ALLIANCE)
+        || (ds == DS_CEASEFIRE && type == CLAUSE_CEASEFIRE)) {
+        return false;
+    }
+    if (pplayer_can_make_treaty(pov, other, target) != DIPL_OK) {
+        return false;
+    }
+    if (!treaty_clause_reqs_ok(pov, other, type)) {
+        return false;
+    }
+    if (treaty_has_clause(ptreaty, pov, type, 0, false)) {
+        return false;
+    }
+    return true;
+}
+
+static void do_diplomacy_add_clause(struct player *pov, int counterpart,
+                                    ClauseGiver giver, enum clause_type type, int value)
+{
+    struct player *other = player_by_number(counterpart);
+    if (!other || other == pov) {
+        return;
+    }
+    struct treaty *ptreaty = find_treaty(pov, other);
+    if (!ptreaty) {
+        return;
+    }
+    struct player *pfrom = (giver == CLAUSE_FROM_OTHER) ? other : pov;
+    struct player *pto = (pfrom == pov) ? other : pov;
+
+    if (!clause_type_is_valid(type) || !treaty_clause_reqs_ok(pfrom, pto, type)) {
+        return;
+    }
+    if (is_pact_clause(type)) {
+        if (!treaty_pact_legal(pov, other, ptreaty, type)) {
+            return;
+        }
+        pfrom = pov;
+    } else if (type == CLAUSE_GOLD) {
+        if (value <= 0 || value > pfrom->economic.gold) {
+            return;
+        }
+    } else if (type == CLAUSE_EMBASSY) {
+        if (player_has_real_embassy(pto, pfrom)) {
+            return;
+        }
+    } else if (type == CLAUSE_VISION) {
+        if (gives_shared_vision(pfrom, pto)) {
+            return;
+        }
+    } else if (type == CLAUSE_ADVANCE) {
+        if (!valid_advance_by_number(value) || value == A_NONE) {
+            return;
+        }
+        if (research_invention_state(research_get(pfrom), value) != TECH_KNOWN
+            || research_invention_state(research_get(pto), value) == TECH_KNOWN
+            || !research_invention_gettable(research_get(pto), value,
+                                            game.info.tech_trade_allow_holes)) {
+            return;
+        }
+    } else if (type != CLAUSE_MAP && type != CLAUSE_SEAMAP) {
+        return;
+    }
+    handle_diplomacy_create_clause_req(pov, counterpart, player_number(pfrom), type, value);
+}
+
+static void do_diplomacy_remove_clause(struct player *pov, int counterpart,
+                                       ClauseGiver giver, enum clause_type type, int value)
+{
+    struct player *other = player_by_number(counterpart);
+    if (!other || other == pov) {
+        return;
+    }
+    struct treaty *ptreaty = find_treaty(pov, other);
+    if (!ptreaty) {
+        return;
+    }
+    if (giver == CLAUSE_FROM_BOTH || is_pact_clause(type)) {
+        // A pact proposed by the AI has pclause->from == other, so match by type.
+        struct player *from = NULL;
+        clause_list_iterate(ptreaty->clauses, pclause) {
+            if (pclause->type == type) {
+                from = pclause->from;
+                break;
+            }
+        } clause_list_iterate_end;
+        if (!from) {
+            return;
+        }
+        handle_diplomacy_remove_clause_req(pov, counterpart, player_number(from), type, value);
+        return;
+    }
+    int from_id = (giver == CLAUSE_FROM_OTHER) ? counterpart : player_number(pov);
+    handle_diplomacy_remove_clause_req(pov, counterpart, from_id, type, value);
+}
+
 // One step down from the current state with counterpart. The engine checks
 // everything (senate, team, contact) and handle_diplomacy_cancel_pact() closes
 // an open meeting. This only reads the result for the notice. The clause is
@@ -2223,6 +2393,73 @@ bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
 
 static int s_message_total; // lines ever added; the newest is at (total - 1)
 
+// Last message each AI player sent through dai_diplo_notify() (E_DIPLOMACY).
+// Written on the server thread, read while parked in get_diplo_state().
+#define MAX_AI_REPLIES 16
+typedef struct {
+    char name[48];
+    char text[160];
+} AiReply;
+static AiReply s_ai_replies[MAX_AI_REPLIES];
+
+static void clear_ai_reply(const char *name)
+{
+    if (!name || !name[0]) {
+        return;
+    }
+    for (int i = 0; i < MAX_AI_REPLIES; i++) {
+        if (strcmp(s_ai_replies[i].name, name) == 0) {
+            s_ai_replies[i].name[0] = '\0';
+            s_ai_replies[i].text[0] = '\0';
+        }
+    }
+}
+
+static void set_ai_reply(const char *name, const char *text)
+{
+    if (!name || !name[0] || !text || !text[0]) {
+        return;
+    }
+    int slot = -1;
+    for (int i = 0; i < MAX_AI_REPLIES; i++) {
+        if (strcmp(s_ai_replies[i].name, name) == 0) {
+            slot = i;
+            break;
+        }
+        if (slot < 0 && s_ai_replies[i].name[0] == '\0') {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        slot = 0;
+    }
+    fc_strlcpy(s_ai_replies[slot].name, name, sizeof(s_ai_replies[slot].name));
+    fc_strlcpy(s_ai_replies[slot].text, text, sizeof(s_ai_replies[slot].text));
+}
+
+static void capture_diplo_message(const char *plain)
+{
+    if (strstr(plain, "was agreed upon.")) {
+        fc_strlcpy(s_action_notice, "Treaty agreed", sizeof(s_action_notice));
+    }
+    // dai_diplo_notify() formats AI speech as "*<Name> (AI)* <message>".
+    if (plain[0] != '*') {
+        return;
+    }
+    const char *tag = strstr(plain + 1, " (AI)* ");
+    if (!tag) {
+        return;
+    }
+    char name[48];
+    size_t nlen = (size_t)(tag - (plain + 1));
+    if (nlen == 0 || nlen >= sizeof(name)) {
+        return;
+    }
+    memcpy(name, plain + 1, nlen);
+    name[nlen] = '\0';
+    set_ai_reply(name, tag + 7);
+}
+
 void freeciv3ds_forget_game(void)
 {
     s_cmd_tail = s_cmd_head;
@@ -2231,6 +2468,7 @@ void freeciv3ds_forget_game(void)
     s_message_total = 0;
     s_game_end_reason[0] = '\0';
     s_game_over = false;
+    memset(s_ai_replies, 0, sizeof(s_ai_replies));
 }
 
 void freeciv3ds_process_pending_actions(void)
@@ -2492,20 +2730,24 @@ void freeciv3ds_process_pending_actions(void)
         // *is* the logic. Every handler
         // self-validates (null/self counterpart, no meeting open, illegal
         // clause, etc) and no-ops rather than crashing.
-        case CMD_DIPLOMACY_INIT:
+        case CMD_DIPLOMACY_INIT: {
+            struct player *other = player_by_number(cmd.a);
+            if (other) {
+                clear_ai_reply(player_name(other));
+            }
             handle_diplomacy_init_meeting_req(pov, cmd.a);
             break;
+        }
         case CMD_DIPLOMACY_CANCEL:
             handle_diplomacy_cancel_meeting_req(pov, cmd.a);
             break;
         case CMD_DIPLOMACY_ADD_CLAUSE:
-            // giver is always pov - see freeciv_request_diplomacy_add_clause()'s comment.
-            handle_diplomacy_create_clause_req(pov, cmd.a, player_number(pov),
-                                               (enum clause_type)cmd.b, cmd.c);
+            do_diplomacy_add_clause(pov, cmd.a, (ClauseGiver)cmd.d,
+                                    (enum clause_type)cmd.b, cmd.c);
             break;
         case CMD_DIPLOMACY_REMOVE_CLAUSE:
-            handle_diplomacy_remove_clause_req(pov, cmd.a, player_number(pov),
-                                               (enum clause_type)cmd.b, cmd.c);
+            do_diplomacy_remove_clause(pov, cmd.a, (ClauseGiver)cmd.d,
+                                       (enum clause_type)cmd.b, cmd.c);
             break;
         case CMD_DIPLOMACY_ACCEPT:
             handle_diplomacy_accept_treaty_req(pov, cmd.a);
@@ -2874,6 +3116,9 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
 
     char plain[256]; // city and unit names arrive as link markup
     featured_text_to_plain_text(message, plain, sizeof(plain), NULL, FALSE);
+    if (event == E_DIPLOMACY) {
+        capture_diplo_message(plain);
+    }
     if (event == E_GAME_END) {
         if (strstr(plain, "conquest victory")) {
             fc_strlcpy(s_game_end_reason, "Conquest", sizeof(s_game_end_reason));
@@ -3523,11 +3768,155 @@ void get_diplo_info(int counterpart_id, DiploInfo *out)
         if (n >= DIPLO_MAX_CLAUSES) break;
         out->clauses[n].type = (int)pclause->type;
         out->clauses[n].value = pclause->value;
+        if (is_pact_clause(pclause->type)) {
+            out->clauses[n].giver = CLAUSE_FROM_BOTH;
+        } else if (pclause->from == pov) {
+            out->clauses[n].giver = CLAUSE_FROM_SELF;
+        } else {
+            out->clauses[n].giver = CLAUSE_FROM_OTHER;
+        }
         describe_clause(pclause->type, pclause->value,
                         out->clauses[n].desc, sizeof(out->clauses[n].desc));
         n++;
     } clause_list_iterate_end;
     out->clause_count = n;
+}
+
+static int cmp_treaty_option_text(const void *a, const void *b)
+{
+    const TreatyOption *oa = (const TreatyOption *)a;
+    const TreatyOption *ob = (const TreatyOption *)b;
+    return fc_strcasecmp(oa->text, ob->text);
+}
+
+static void add_treaty_opt(TreatyOption *out, int *n, int max,
+                           ClauseGiver giver, int type, int value,
+                           bool is_gold, bool selectable,
+                           const char *text, const char *note)
+{
+    if (*n >= max) {
+        return;
+    }
+    TreatyOption *o = &out[(*n)++];
+    memset(o, 0, sizeof(*o));
+    o->type = type;
+    o->value = value;
+    o->giver = giver;
+    o->is_gold = is_gold;
+    o->selectable = selectable;
+    fc_strlcpy(o->text, text ? text : "", sizeof(o->text));
+    fc_strlcpy(o->note, note ? note : "", sizeof(o->note));
+}
+
+int get_treaty_options(int counterpart_id, ClauseGiver giver, TreatyOption *out, int max)
+{
+    if (!out || max <= 0) {
+        return 0;
+    }
+    struct player *pov = get_pov_player();
+    struct player *other = player_by_number(counterpart_id);
+    if (!pov || !other || pov == other) {
+        return 0;
+    }
+    struct treaty *ptreaty = find_treaty(pov, other);
+    if (!ptreaty) {
+        return 0;
+    }
+
+    int n = 0;
+    if (giver == CLAUSE_FROM_BOTH) {
+        static const struct { enum clause_type type; const char *label; } PACTS[] = {
+            { CLAUSE_CEASEFIRE, "Ceasefire" },
+            { CLAUSE_PEACE,     "Peace" },
+            { CLAUSE_ALLIANCE,  "Alliance" },
+        };
+        for (int i = 0; i < (int)ARRAY_SIZE(PACTS); i++) {
+            if (treaty_pact_legal(pov, other, ptreaty, PACTS[i].type)) {
+                add_treaty_opt(out, &n, max, CLAUSE_FROM_BOTH,
+                               (int)PACTS[i].type, 0, false, true, PACTS[i].label, "");
+            }
+        }
+        return n;
+    }
+
+    struct player *pfrom = (giver == CLAUSE_FROM_OTHER) ? other : pov;
+    struct player *pto = (pfrom == pov) ? other : pov;
+    bool know_other = (giver == CLAUSE_FROM_SELF) || team_has_embassy(pov->team, other);
+
+    // Order: embassy, sea map, world map, shared vision, gold, then technologies.
+    if (treaty_clause_reqs_ok(pfrom, pto, CLAUSE_EMBASSY)
+        && !player_has_real_embassy(pto, pfrom)
+        && !treaty_has_clause(ptreaty, pfrom, CLAUSE_EMBASSY, 0, false)) {
+        add_treaty_opt(out, &n, max, giver, DIPLO_CLAUSE_EMBASSY, 0,
+                       false, true, "Embassy", "");
+    }
+    if (treaty_clause_reqs_ok(pfrom, pto, CLAUSE_SEAMAP)
+        && !treaty_has_clause(ptreaty, pfrom, CLAUSE_SEAMAP, 0, false)) {
+        add_treaty_opt(out, &n, max, giver, DIPLO_CLAUSE_SEAMAP, 0,
+                       false, true, "Sea Map", "");
+    }
+    if (treaty_clause_reqs_ok(pfrom, pto, CLAUSE_MAP)
+        && !treaty_has_clause(ptreaty, pfrom, CLAUSE_MAP, 0, false)) {
+        add_treaty_opt(out, &n, max, giver, DIPLO_CLAUSE_MAP, 0,
+                       false, true, "World Map", "");
+    }
+    if (treaty_clause_reqs_ok(pfrom, pto, CLAUSE_VISION)
+        && !gives_shared_vision(pfrom, pto)
+        && !treaty_has_clause(ptreaty, pfrom, CLAUSE_VISION, 0, false)) {
+        add_treaty_opt(out, &n, max, giver, DIPLO_CLAUSE_VISION, 0,
+                       false, true, "Shared Vision", "");
+    }
+
+    if (treaty_clause_reqs_ok(pfrom, pto, CLAUSE_GOLD)) {
+        if (!know_other) {
+            add_treaty_opt(out, &n, max, giver, -1, 0, false, false,
+                           "You need an embassy to see their gold", "");
+        } else if (pfrom->economic.gold > 0
+                   && !treaty_has_clause(ptreaty, pfrom, CLAUSE_GOLD, 0, false)) {
+            char note[24];
+            fc_snprintf(note, sizeof(note), "max %d", pfrom->economic.gold);
+            add_treaty_opt(out, &n, max, giver, DIPLO_CLAUSE_GOLD,
+                           pfrom->economic.gold, true, true, "Gold", note);
+        }
+    }
+
+    if (treaty_clause_reqs_ok(pfrom, pto, CLAUSE_ADVANCE)) {
+        if (!know_other) {
+            add_treaty_opt(out, &n, max, giver, -1, 0, false, false,
+                           "You need an embassy to see their technologies", "");
+        } else {
+            const struct research *gr = research_get(pfrom);
+            const struct research *rr = research_get(pto);
+            int tech_start = n;
+            advance_iterate(padvance) {
+                if (n >= max) break;
+                Tech_type_id tech = advance_number(padvance);
+                if (tech == A_NONE || !valid_advance_by_number(tech)) {
+                    continue;
+                }
+                if (research_invention_state(gr, tech) != TECH_KNOWN) {
+                    continue;
+                }
+                if (research_invention_state(rr, tech) == TECH_KNOWN) {
+                    continue;
+                }
+                if (!research_invention_gettable(rr, tech, game.info.tech_trade_allow_holes)) {
+                    continue;
+                }
+                if (treaty_has_clause(ptreaty, pfrom, CLAUSE_ADVANCE, tech, true)) {
+                    continue;
+                }
+                const char *tname = research_advance_name_translation(gr, tech);
+                add_treaty_opt(out, &n, max, giver, DIPLO_CLAUSE_ADVANCE, tech,
+                               false, true, tname ? tname : "?", "Tech");
+            } advance_iterate_end;
+            if (n - tech_start > 1) {
+                qsort(&out[tech_start], (size_t)(n - tech_start),
+                      sizeof(TreatyOption), cmp_treaty_option_text);
+            }
+        }
+    }
+    return n;
 }
 
 // The state reads from the engine, so the panel can say what a cancel leads
@@ -3561,6 +3950,18 @@ void get_diplo_state(int counterpart_id, DiploState *out)
         break;
     default:
         break;
+    }
+
+    if (is_ai(other)) {
+        const char *att = love_text(other->ai_common.love[player_index(pov)]);
+        fc_strlcpy(out->attitude, att ? att : "", sizeof(out->attitude));
+    }
+    const char *oname = player_name(other);
+    for (int i = 0; i < MAX_AI_REPLIES; i++) {
+        if (oname && strcmp(s_ai_replies[i].name, oname) == 0) {
+            fc_strlcpy(out->last_reply, s_ai_replies[i].text, sizeof(out->last_reply));
+            break;
+        }
     }
 }
 

@@ -11,6 +11,7 @@
 #include "render_spaceship.h"
 #include "ui_anim.h"
 #include "ui_spaceship.h"
+#include "ui_treaty.h"
 #include "view.h"
 
 static uint32_t s_panel_open_frame = 0;
@@ -27,8 +28,6 @@ void panel_mark_opened(void)
 #define MAX_TECH_OPTIONS     100 // classic has < 90 techs
 #define MAX_TECH_TREE_NODES  100
 #define MAX_GOV_OPTIONS      16
-#define MAX_DIPL_PLAYERS     32
-#define GOLD_OFFER           50 // there is no number entry
 
 static CivInfo s_civ; // shared by the research, rates and government panels
 
@@ -210,88 +209,12 @@ static void government_draw_bottom(void)
 }
 
 // --- Diplomacy --------------------------------------------------------------
-// Three stages: pick a player (1), then edit the treaty with them (2), then
-// answer the question whether to end the state with them (3). Leaving
-// stage 2 always cancels the meeting, because there is no way to resume one.
-static int          s_dipl_stage = 1;
-static PlayerOption s_players[MAX_DIPL_PLAYERS];
-static int          s_player_count = 0;
-static int          s_other_id = -1;
-static char         s_other_name[48] = "";
-static DiploInfo    s_treaty;
-static DiploState   s_state;
-// The step the question asks about: DiploState.cancel_state when it opened.
-// -1 before any question.
-static int          s_question_to = -1;
-// The meeting only starts once the server has handled the request, so an
-// inactive meeting means "over" only after it has been active.
-static bool         s_meeting_seen = false;
-
-static void diplomacy_keys(u32 kDown)
-{
-    if (s_dipl_stage == 3) { // the question: B is No, and the meeting stays
-        if (kDown & KEY_B) s_dipl_stage = 2;
-        return;
-    }
-    if ((kDown & KEY_B) && s_dipl_stage == 2) freeciv_request_diplomacy_cancel(s_other_id);
-    list_keys(kDown);
-}
-
-static void diplomacy_touch_players(int py)
-{
-    int row = hit_test_scroll_list(py, ui.scroll, s_player_count);
-    if (row >= 0) {
-        s_other_id = s_players[row].player_id;
-        snprintf(s_other_name, sizeof(s_other_name), "%s", s_players[row].name);
-        freeciv_request_diplomacy_init(s_other_id);
-        s_dipl_stage = 2;
-        s_meeting_seen = false;
-    } else if (py >= PANEL_FOOTER_Y) {
-        close_panel();
-    }
-}
-
-static void diplomacy_touch_treaty(int px, int py)
-{
-    if (px >= DIPLO_CANCEL_BTN_X && px < DIPLO_CANCEL_BTN_X + DIPLO_CANCEL_BTN_W
-        && py >= DIPLO_CANCEL_BTN_Y && py < DIPLO_CANCEL_BTN_Y + DIPLO_CANCEL_BTN_H) {
-        // A grey button does nothing: the top screen says why it is grey.
-        if (s_state.cancel == CANCEL_ALLOWED) {
-            s_question_to = s_state.cancel_state;
-            s_dipl_stage = 3;
-        }
-        return;
-    }
-    static const struct { int type, value; } CLAUSES[] = { // in button order
-        { DIPLO_CLAUSE_PEACE, 0 }, { DIPLO_CLAUSE_CEASEFIRE, 0 },
-        { DIPLO_CLAUSE_EMBASSY, 0 }, { DIPLO_CLAUSE_GOLD, GOLD_OFFER },
-    };
-    if (py >= DIPLO_ADDCLAUSE_Y && py < DIPLO_ADDCLAUSE_Y + DIPLO_ADDCLAUSE_H) {
-        int slot_w = DIPLO_ADDCLAUSE_BTN_W + DIPLO_ADDCLAUSE_GAP;
-        int i = px / slot_w;
-        if (i < 4 && px % slot_w < DIPLO_ADDCLAUSE_BTN_W) {
-            freeciv_request_diplomacy_add_clause(s_other_id, CLAUSES[i].type, CLAUSES[i].value);
-        }
-    } else if (py >= PANEL_FOOTER_Y) {
-        if (px < DIPLO_FOOTER_SPLIT1) {
-            freeciv_request_diplomacy_accept(s_other_id);
-            return;
-        }
-        freeciv_request_diplomacy_cancel(s_other_id);
-        if (px < DIPLO_FOOTER_SPLIT2) { // Cancel: back to the players
-            s_dipl_stage = 1;
-            ui.scroll = 0;
-        } else {
-            close_panel();
-        }
-    } else {
-        int row = hit_test_scroll_list(py, 0, s_treaty.clause_count); // doesn't scroll
-        if (row >= 0) {
-            freeciv_request_diplomacy_remove_clause(s_other_id, s_treaty.clauses[row].type,
-                                                    s_treaty.clauses[row].value);
-        }
-    }
-}
+// Lives in ui_treaty.c / render_treaty.c.
+static void diplomacy_keys(u32 kDown)          { treaty_keys(kDown); }
+static void diplomacy_touch(int px, int py)    { treaty_touch(px, py); }
+static void diplomacy_refresh(void)            { treaty_refresh(); }
+static void diplomacy_draw_top(void)           { treaty_draw_top(); }
+static void diplomacy_draw_bottom(void)        { treaty_draw_bottom(); }
 
 // Frames in which a new question takes no answer. The row that opened it can lie
 // under the Yes button, so a double tap would confirm.
@@ -307,71 +230,6 @@ static int hit_test_yesno(int px, int py)
     if (px >= DIPLO_YES_X && px < DIPLO_YES_X + DIPLO_YESNO_W) return 1;
     if (px >= DIPLO_NO_X && px < DIPLO_NO_X + DIPLO_YESNO_W)   return -1;
     return 0;
-}
-
-// Yes sends the step only if the engine still gives the step the question
-// named. The state is read again, because it may have changed since the
-// question was drawn. Anything else goes back to stage 2 and sends nothing.
-static void diplomacy_touch_question(int px, int py)
-{
-    int hit = hit_test_yesno(px, py);
-    if (hit < 0) {
-        s_dipl_stage = 2;
-    } else if (hit > 0) {
-        get_diplo_state(s_other_id, &s_state);
-        if (s_state.cancel == CANCEL_ALLOWED && s_state.cancel_state == s_question_to) {
-            freeciv_request_diplomacy_cancel_pact(s_other_id);
-            close_panel();
-        } else {
-            s_dipl_stage = 2;
-        }
-    }
-}
-
-static void diplomacy_touch(int px, int py)
-{
-    if (s_dipl_stage == 1) {
-        diplomacy_touch_players(py);
-    } else if (s_dipl_stage == 3) {
-        diplomacy_touch_question(px, py);
-    } else {
-        diplomacy_touch_treaty(px, py);
-    }
-}
-
-static void diplomacy_refresh(void)
-{
-    if (s_dipl_stage == 1) {
-        s_player_count = get_other_players(s_players, MAX_DIPL_PLAYERS);
-        ui.scroll = clamp_scroll(ui.scroll, s_player_count, PANEL_ROWS_VISIBLE);
-        return;
-    }
-    get_diplo_info(s_other_id, &s_treaty);
-    get_diplo_state(s_other_id, &s_state);
-    if (s_dipl_stage == 3) {
-        // The question stays while the engine gives the same step. A meeting
-        // that ends meanwhile doesn't matter: a cancel needs no meeting.
-        if (s_state.cancel != CANCEL_ALLOWED || s_state.cancel_state != s_question_to) {
-            s_dipl_stage = 2;
-        }
-        return;
-    }
-    if (s_treaty.active) {
-        s_meeting_seen = true;
-    } else if (s_meeting_seen) {
-        close_panel(); // agreed, or cancelled by the other side
-    }
-}
-
-static void diplomacy_draw_top(void)
-{
-    render_diplomacy_top(s_dipl_stage, s_other_name, &s_treaty, &s_state);
-}
-
-static void diplomacy_draw_bottom(void)
-{
-    render_diplomacy_panel(s_dipl_stage, s_other_name, s_players, s_player_count, ui.scroll,
-                           &s_treaty, &s_state);
 }
 
 // --- Messages ---------------------------------------------------------------
@@ -1103,7 +961,7 @@ void open_panel(UiMode mode)
     // Messages open at the newest; refresh() brings this into range.
     ui.scroll = mode == UI_MESSAGES ? MESSAGE_LOG_LINES : 0;
     if (mode == UI_RESEARCH)  s_tree_view = false;
-    if (mode == UI_DIPLOMACY) s_dipl_stage = 1;
+    if (mode == UI_DIPLOMACY) treaty_open();
     if (mode == UI_SPACESHIP) spaceship_open();
 }
 
