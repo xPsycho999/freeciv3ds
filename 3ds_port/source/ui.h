@@ -37,6 +37,7 @@ void map_keys(u32 kDown, u32 kHeld);
 void map_pan(void);
 void map_tick(bool busy); // counts down the toast; call every frame
 void map_touch(u32 kDown);
+void map_ignore_touch(void); // until the stylus goes down again
 void map_refresh(void);
 void map_draw_top(void);
 void map_draw_bottom(void);

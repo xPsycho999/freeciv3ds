@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+New:
+
+- **Isometric map** with sprites from Freeciv's amplio2 tileset: soft edges between terrains, coasts,
+  deep water, city names, and cities that look different by size, style and walls.
+- **Options** on the start menu and as OPT on the action bar. They switch between the isometric and the
+  overhead map, and are kept in `sdmc:/3ds/freeciv/options.txt`.
+
+Fixed:
+
+- Closing a panel with a tap also selected the map tile below it, which deselected the unit.
+
+For developers: `scripts/preview.sh` draws the client's screens into PNG files on a PC.
+
 ## v0.3.0 (2026-12-25)
 
 New:

@@ -127,17 +127,17 @@ thread to a spare core; on older hardware both are skipped.
 | B / X / Y | Fortify-Sentry / context action (found city, build road…) / disband |
 | L / R | Research / tax-rate panels |
 | SELECT | Re-center on your units |
-| Action bar (touch) | Research, Rates, Government, Diplomacy, Messages, Save, Goto |
+| Action bar (touch) | Research, Rates, Government, Diplomacy, Messages, Save, Options, Goto |
 | START | Quit to the Homebrew Launcher |
 
 ## License
 
 Freeciv is licensed under the GNU General Public License, version 2 or later. This port links the
-Freeciv engine and uses its sounds and art derived from its `trident` tileset, so it is distributed under the
+Freeciv engine and uses its sounds and art derived from its `trident` and `amplio2` tilesets, so it is distributed under the
 **GPL-2.0-or-later** as well (see `3ds_port/LICENSE`).
 
 ## Acknowledgements
 
 - The [Freeciv](https://www.freeciv.org/) project and its contributors — the engine, rulesets, AI, and
-  the sounds, and the `trident` tileset this port's art is sliced from.
+  the sounds, and the `trident` and `amplio2` tilesets this port's art is sliced from.
 - [devkitPro](https://devkitpro.org/) — `devkitARM`, `libctru`, and `citro2d`.

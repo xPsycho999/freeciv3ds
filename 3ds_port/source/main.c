@@ -145,7 +145,10 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
     // From here on, only while the server is parked: these read game state.
     if (!busy) {
         if (ui.mode == UI_MAP && (kHeld & KEY_TOUCH)) map_touch(kDown);
-        if (mode_at_start != UI_MAP && ui.mode != UI_MAP && (kDown & KEY_TOUCH)) panel_touch();
+        if (mode_at_start != UI_MAP && ui.mode != UI_MAP && (kDown & KEY_TOUCH)) {
+            panel_touch();
+            if (ui.mode == UI_MAP) map_ignore_touch(); // the tap on Close
+        }
         map_refresh();
         if (ui.mode != UI_MAP) panel_refresh();
     }

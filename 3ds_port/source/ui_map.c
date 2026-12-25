@@ -16,9 +16,9 @@
 static int  s_toast_frames = 0; // > 0 while s_toast_text shows
 static char s_toast_text[40] = "";
 static int  s_touch_px = -1, s_touch_py = -1; // last stylus position
-// True for the rest of a tap that set or cancelled a goto. The stylus is
-// usually still down on the next frame, which would otherwise count as a tap
-// on the destination and deselect the unit.
+// True for the rest of a tap that set or cancelled a goto, or closed a panel. The
+// stylus is usually still down on the next frame, which would otherwise count as
+// a tap on the tile there and deselect the unit.
 static bool s_touch_used = false;
 
 // Saved by map_refresh() for drawing.
@@ -224,6 +224,11 @@ static void select_tile(int x, int y, bool new_tap)
         ui.unit_id = unit;
         if (unit < 0) ui.goto_armed = false;
     }
+}
+
+void map_ignore_touch(void)
+{
+    s_touch_used = true;
 }
 
 void map_touch(u32 kDown)

@@ -22,6 +22,8 @@ with five AI civs to turn 31.
 
 Not verified on hardware:
 
+- The isometric view: frame rate, texture memory, and the colours. It draws up to about 430 sprites on a
+  screen, about twice the overhead view. It works in Azahar.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never
@@ -34,9 +36,10 @@ Not verified on hardware:
 
 ## Decisions
 
-- **Square overhead map with the `trident` tileset**, not isometric. Iso is a large rewrite for a
-  modest visual gain. Trident has no blend sprites, so hard seams between different terrains are
-  expected.
+- **Two map views, isometric by default.** The isometric one uses `amplio2` scaled to 2/3 (64x32), which
+  shows about as many tiles as the overhead one with `trident` (30x30). Both draw the same square map
+  (`view.c`), so saves and the engine don't care. Up on the D-Pad is north-west on the map. Trident has
+  no blend sprites, so hard seams between different terrains are expected there.
 - **The minimap is drawn as rectangles, not a texture.** A texture built at runtime was sampled
   differently on hardware and in Azahar, and never rendered correctly on the console.
 - **Saves ending in `-final` show the whole map.** That is stock Freeciv behaviour at game end. Use
@@ -46,6 +49,7 @@ Not verified on hardware:
 
 `scripts/setup.sh` builds everything. `scripts/check.sh` plays two short games through the real
 `game_loop.c` on the PC; it doesn't cover drawing, input or threading.
+`scripts/preview.sh` draws the client's screens into PNG files, with a showcase of every sprite kind.
 
 Azahar has hidden bugs that only appeared on the console: draw order over the live map, texture byte
 order, screen scaling, and anything that depends on having many saves. Treat it as a first pass.
