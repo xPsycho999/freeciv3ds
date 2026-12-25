@@ -167,6 +167,11 @@ void render_scores_panel(const GameResult *res)
     s_drew_scores_bot = true;
     s_drawn_result = *res;
 }
+void get_spaceship(int player_id, SpaceshipInfo *out) { memset(out, 0, sizeof(*out)); out->player_id = -1; out->turns_left = -1; }
+int get_spaceship_players(int *out_ids, int max) { return 0; }
+void freeciv_request_spaceship_launch(void) {}
+void render_spaceship_top(const SpaceshipInfo *ship, int idx, int count) {}
+void render_spaceship_panel(const SpaceshipInfo *ship, int idx, int count, bool asking) {}
 
 // --- Helpers -----------------------------------------------------------------
 static void frame(u32 kDown, u32 kHeld)

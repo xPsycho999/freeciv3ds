@@ -1,4 +1,5 @@
 #include "render.h"
+#include "render_spaceship.h"
 #include "game_loop.h"
 #include "fc3ds_server.h"
 #include "minimap_frame.h"
@@ -2211,6 +2212,9 @@ void render_scores_panel(const GameResult *res)
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
     draw_text(8, 5, 0.6f, white, "Scores");
+    C2D_DrawRectSolid(SCORES_SHIP_BTN_X, 3, 0.0f, SCORES_SHIP_BTN_W, PANEL_HEADER_H - 6,
+                      C2D_Color32(0x1C, 0x36, 0x5C, 0xFF));
+    draw_text_fit(SCORES_SHIP_BTN_X + 14, 6, 0.44f, SCORES_SHIP_BTN_W - 22, white, "Spaceship");
 
     draw_text(12, 33, 0.36f, dim, "Player / Nation");
     draw_text(210, 33, 0.36f, dim, "Score");

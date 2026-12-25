@@ -11,7 +11,7 @@
 // server is parked. Drawing uses what the last refresh saved.
 
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
-               UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES } UiMode;
+               UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES, UI_SPACESHIP } UiMode;
 
 // What the map and the panels share. Everything else is private to its file.
 typedef struct {
