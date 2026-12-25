@@ -19,20 +19,22 @@ game from the setup screen, and the way back to the main menu: loading a save af
 that, HOME in it, and quitting right after leaving.
 
 The animations passed a hardware test the same day: the start menu, turns, sliding panels, and HOME while the other
-players move. Turns did not feel slower with them.
+players move. Turns did not feel slower with them. The button labels at the right edge, the turn banner on the bottom
+screen, and `perf.log` were confirmed after that.
 
 ## Open issues
 
 - **Starting a new game is slow.** v0.3.0 no longer loads Freeciv's default ruleset first
   (`srvarg.ruleset` in `fc3ds_server.c`), which cut it from 17 s to 10 s in Azahar. It felt faster on
   hardware but was not timed. Map size hardly matters.
-- **Turn processing is a bit slow** with five AI civs around turn 30 on a New 3DS XL. Not measured.
+- **Turn processing is a bit slow.** Measured on a New 3DS XL with five AI civs, turns 16 to 31: 3.2 s growing to about
+  5 s, 4.3 s on average. The autosave takes 1.25 to 1.3 s of every turn, about 30 %. Drawing is not the limit: 60 frames
+  a second all the time, with 5 ms of CPU and 7 ms of GPU time per frame. Loading the save took 11.4 s.
 - **Thin strip of map right after world generation.** Rare, cause unknown; SELECT or a restart clears
   it. The `POV DIAG` log line in `ui_map.c` exists to catch this and can go once it is understood.
 
 Not verified on hardware:
 
-- The wider buttons at the right edge with their measured labels, the turn banner on the bottom screen, and `perf.log`.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never
