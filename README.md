@@ -41,6 +41,9 @@ This page describes the current source. The latest release is v0.3.0. What is ne
   D-Pad moves it (8 directions, corner = diagonal) and wakes it if it is fortified or working, moving into an enemy attacks/conquers. **Multi-turn
   goto**: arm a unit, tap **GOTO**, tap a destination — the engine's own pathfinder routes it and
   continues across turns until it arrives.
+- **Unit menu** — **X** lists what the selected unit can do: found a city, build, clean, work or explore
+  automatically, trade, help a wonder, set up an embassy, spy, upgrade. **X** again does the first row. Whatever
+  is hostile or costs the unit asks first.
 - **Ships** — a unit boards by moving onto a ship next to the coast, or with **X** when both are in the
   same city. Move the ship, tap it again to select a passenger, and move the passenger ashore.
 - **City & civilization management** — tap a city for its production / buy / worklist / garrison
@@ -57,9 +60,8 @@ This page describes the current source. The latest release is v0.3.0. What is ne
 
 These parts of Freeciv have no controls in this client yet:
 
-- **Units:** the special actions of Caravans, Diplomats and Spies, upgrades, automatic workers and
-  explorers, and airlifts. X picks the first job a Worker can do on a tile: road, then irrigation, then
-  mine.
+- **Units:** airlifts, paradrops, and the actions of Spies that need a second choice, such as which
+  building to sabotage or which technology to steal.
 - **Cities:** selling buildings, and choosing which tiles the citizens work.
 - **Diplomacy:** treaties about technologies, maps or alliances.
 - **Game:** the spaceship, a screen for victory or defeat, choosing your nation, the map size or the
@@ -143,7 +145,7 @@ thread to a spare core; on older hardware both are skipped.
 | Touch | Select a tile / your unit; tap a city to open it; drive all menus |
 | D-Pad / Circle Pad | Move the armed unit / pan the camera. Up is north on the map; Options can make it straight up on the screen |
 | A | End Turn |
-| B / X / Y | Fortify-Sentry / context action (found city, build road, board a ship…) / disband |
+| B / X / Y | Fortify-Sentry / unit menu (found city, build road, board a ship…) / disband, after a question |
 | L / R | Research / tax-rate panels |
 | SELECT | Re-center on your units |
 | Action bar (touch) | Research, Rates, Government, Diplomacy, Messages, Save, Options, Goto |

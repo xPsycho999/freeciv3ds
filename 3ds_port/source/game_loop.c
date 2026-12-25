@@ -497,6 +497,15 @@ static bool try_stack_actions(struct player *pov, struct unit *punit, struct til
 // by freeciv_take_action_notice() only while the server is parked.
 static char s_action_notice[40];
 
+// An order from the player ends automatic work or exploring, or the engine would
+// replace it on the next turn. By itself it only ends exploring.
+static void end_automatic_mode(struct player *pov, struct unit *punit)
+{
+    if (punit->ssa_controller != SSA_NONE) {
+        handle_unit_server_side_agent_set(pov, punit->id, SSA_NONE);
+    }
+}
+
 // Menu request left by move_or_fight() when a D-Pad step targets a tile with
 // menu actions (such as a foreign city for a Diplomat or Caravan). Written on
 // the server thread, read while parked.
@@ -660,7 +669,6 @@ static const MenuActionSpec s_menu_actions[] = {
     { { ACTION_HELP_WONDER, ACTION_NONE }, "Help Wonder", MENU_CF_NONE, MENU_PRICE_NONE },
     { { ACTION_MARKETPLACE, ACTION_NONE }, "Enter Marketplace", MENU_CF_NONE, MENU_PRICE_NONE },
     { { ACTION_TRADE_ROUTE, ACTION_NONE }, "Establish Trade Route", MENU_CF_NONE, MENU_PRICE_NONE },
-    { { ACTION_DISBAND_UNIT_RECOVER, ACTION_NONE }, "Disband for Shields", MENU_CF_YES, MENU_PRICE_NONE },
     { { ACTION_ESTABLISH_EMBASSY, ACTION_ESTABLISH_EMBASSY_STAY }, "Establish Embassy", MENU_CF_CONSUMED, MENU_PRICE_NONE },
     { { ACTION_SPY_SABOTAGE_CITY, ACTION_SPY_SABOTAGE_CITY_ESC }, "Sabotage City", MENU_CF_YES, MENU_PRICE_NONE },
     { { ACTION_SPY_SABOTAGE_CITY_PRODUCTION, ACTION_SPY_SABOTAGE_CITY_PRODUCTION_ESC }, "Sabotage Production", MENU_CF_YES, MENU_PRICE_NONE },
@@ -679,6 +687,11 @@ static const MenuActionSpec s_menu_actions[] = {
 static const MenuActionSpec s_menu_late_actions[] = {
     { { ACTION_UPGRADE_UNIT, ACTION_NONE }, "Upgrade Unit", MENU_CF_NONE, MENU_PRICE_UPGRADE },
     { { ACTION_HOME_CITY, ACTION_NONE }, "Set Home City", MENU_CF_NONE, MENU_PRICE_NONE },
+};
+
+// Last, because X twice does the first row: this one costs the unit.
+static const MenuActionSpec s_menu_last_actions[] = {
+    { { ACTION_DISBAND_UNIT_RECOVER, ACTION_NONE }, "Disband for Shields", MENU_CF_YES, MENU_PRICE_NONE },
 };
 
 static const struct {
@@ -1234,9 +1247,13 @@ static void do_unit_menu(struct player *pov, int unit_id, int command,
         name = city_name_suggestion(pov, ttile);
     }
 
-    // Wake fortified/sentried/working units only after all checks passed.
-    if (punit->activity != ACTIVITY_IDLE) {
-        unit_activity_handling(punit, ACTIVITY_IDLE, ACTION_NONE);
+    // Only after all checks passed: the unit stops what it is doing, and the engine
+    // no longer picks its jobs. An upgrade or a new home city changes neither.
+    if (paction->result != ACTRES_UPGRADE_UNIT && paction->result != ACTRES_HOME_CITY) {
+        end_automatic_mode(pov, punit);
+        if (punit->activity != ACTIVITY_IDLE) {
+            unit_activity_handling(punit, ACTIVITY_IDLE, ACTION_NONE);
+        }
     }
 
     int sub_id = (sub_target >= 0) ? sub_target : 0;
@@ -1307,11 +1324,7 @@ static void move_or_fight(struct player *pov, struct unit *punit, struct tile *d
         fc_strlcpy(s_action_notice, "No moves left this turn", sizeof(s_action_notice));
         return;
     }
-    // A manual D-Pad step ends automatic work or exploring; the engine only
-    // clears SSA_AUTOEXPLORE when activity changes to IDLE.
-    if (punit->ssa_controller != SSA_NONE) {
-        handle_unit_server_side_agent_set(pov, punit->id, SSA_NONE);
-    }
+    end_automatic_mode(pov, punit);
     // The engine only moves idle units, and refuses the others without a message.
     // So wake a fortified, sentried or working one first, as handle_unit_orders()
     // does for a goto.
@@ -1333,15 +1346,16 @@ static void move_or_fight(struct player *pov, struct unit *punit, struct tile *d
 
 // UNIT_ACTION_FORTIFY_SENTRY: Fortify if not already fortified/fortifying,
 // else Sentry. unit_activity_handling() silently no-ops if the activity
-// isn't valid for this unit. Ships and passengers at sea can't fortify, so
-// they go on sentry at once.
-static void do_fortify_sentry(struct unit *punit)
+// isn't valid for this unit. Ships, passengers at sea and Workers can't
+// fortify, so they go on sentry at once.
+static void do_fortify_sentry(struct player *pov, struct unit *punit)
 {
+    end_automatic_mode(pov, punit);
     if (punit->activity == ACTIVITY_FORTIFIED || punit->activity == ACTIVITY_FORTIFYING) {
         unit_activity_handling(punit, ACTIVITY_SENTRY, ACTION_NONE);
     } else {
         unit_activity_handling(punit, ACTIVITY_FORTIFYING, activity_default_action(ACTIVITY_FORTIFYING));
-        if (punit->activity == ACTIVITY_IDLE) {
+        if (punit->activity != ACTIVITY_FORTIFYING) {
             unit_activity_handling(punit, ACTIVITY_SENTRY, ACTION_NONE);
         }
     }
@@ -1515,7 +1529,6 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
         static const action_id mine_ids[2] = { ACTION_MINE, ACTION_MINE2 };
         static const action_id base_ids[2] = { ACTION_BASE, ACTION_BASE2 };
         static const action_id clean_ids[2] = { ACTION_CLEAN, ACTION_CLEAN2 };
-        static const action_id pillage_ids[2] = { ACTION_PILLAGE, ACTION_PILLAGE2 };
 
         menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, road_ids,
                                EC_ROAD, ERM_NONE, false, "Build", false, out, &n, limit);
@@ -1544,9 +1557,6 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
                 }
             }
         }
-
-        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, pillage_ids,
-                               EC_NONE, ERM_NONE, true, "Pillage", true, out, &n, limit);
     }
 
     menu_add_action_specs(pov, punit, tcity, tunit, ptile, x, y,
@@ -1569,6 +1579,14 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
                           "Explore automatically", "", false);
             }
         }
+        static const action_id pillage_ids[2] = { ACTION_PILLAGE, ACTION_PILLAGE2 };
+        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, pillage_ids,
+                               EC_NONE, ERM_NONE, true, "Pillage", true, out, &n, limit);
+    }
+    menu_add_action_specs(pov, punit, tcity, tunit, ptile, x, y,
+                          s_menu_last_actions, ARRAY_SIZE(s_menu_last_actions),
+                          out, &n, limit);
+    if (same_tile) {
         menu_push(out, &n, max, MENU_CMD_DISBAND, unit_id, -1, x, y,
                   "Disband", "", true);
     }
@@ -1690,9 +1708,7 @@ void freeciv3ds_process_pending_actions(void)
                     pkt.length = len;
                     pkt.dest_tile = tile_index(old_tile);
 
-                    if (punit->ssa_controller != SSA_NONE) {
-                        handle_unit_server_side_agent_set(pov, punit->id, SSA_NONE);
-                    }
+                    end_automatic_mode(pov, punit);
                     handle_unit_orders(pov, &pkt);
                     // Refused at the first step: the orders are gone again.
                     punit = game_unit_by_number(unit_id);
@@ -1714,7 +1730,7 @@ void freeciv3ds_process_pending_actions(void)
             if (punit && unit_owner(punit) == pov) {
                 switch ((UnitActionKind)cmd.b) {
                 case UNIT_ACTION_FORTIFY_SENTRY:
-                    do_fortify_sentry(punit);
+                    do_fortify_sentry(pov, punit);
                     break;
                 case UNIT_ACTION_CONTEXT:
                     do_context_action(pov, punit);

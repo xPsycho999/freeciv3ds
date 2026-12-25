@@ -7,6 +7,7 @@
 // function (renamed when game_loop.c is compiled) to apply its requests.
 #include "fc_config.h"
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -1444,12 +1445,17 @@ static void test_menu_upgrade_and_home(struct player *pov)
     UnitMenuItem items[MAX_UNIT_MENU];
     char notice[64];
 
+    set_unit_activity(u, ACTIVITY_FORTIFIED, activity_default_action(ACTIVITY_FORTIFIED));
     int n = menu_for(u, tb, items, "upgrade+home");
+    // What costs the unit or its tile something comes after everything else.
+    int shields = menu_find(items, n, "Disband for Shields");
+    CHECK(shields < 0 || shields == n - 2, "Disband for Shields is row %d of %d", shields, n);
     int hidx = menu_find(items, n, "Set Home City");
     CHECK(hidx >= 0 && !items[hidx].confirm, "Set Home City missing");
     if (hidx >= 0) {
         menu_pick(u->id, &items[hidx], notice, sizeof(notice));
         CHECK(u->homecity == c2->id, "Home city did not change (notice \"%s\")", notice);
+        CHECK(u->activity == ACTIVITY_FORTIFIED, "a new home city wakes a fortified unit");
     }
     int nh = menu_for(u, tb, items, "already home");
     CHECK(menu_find(items, nh, "Set Home City") < 0, "Set Home City offered when already home");
@@ -1466,8 +1472,18 @@ static void test_menu_upgrade_and_home(struct player *pov)
             CHECK(unit_type_get(u) == to && pov->economic.gold == gold_before - price,
                   "Upgrade Unit failed: type=%s gold=%d want=%d notice=\"%s\"",
                   unit_rule_name(u), pov->economic.gold, gold_before - price, notice);
+            CHECK(u->activity == ACTIVITY_FORTIFIED, "an upgrade wakes a fortified unit");
         }
     }
+
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (int i = 0; i < 1000; i++) {
+        menu_for(u, tb, items, "timing");
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    printf("  unit menu: %.0f us for one list\n",
+           ((t1.tv_sec - t0.tv_sec) * 1e9 + t1.tv_nsec - t0.tv_nsec) / 1e6);
 
     pov->economic.gold = saved_gold;
     wipe_unit(u, ULR_DISBANDED, NULL);
@@ -1501,6 +1517,33 @@ static void test_menu_ship(struct player *pov)
         CHECK(at(w, s_land, NULL), "Leave Trireme failed (notice \"%s\")", notice);
     }
     unpaint_coast();
+}
+
+// A job or a sleep that the player gives by hand ends the automatic mode, or the
+// engine would replace it on the next turn.
+static void test_menu_keeps_choice(struct player *pov)
+{
+    struct tile *ptile = workable_tile();
+    CHECK(ptile != NULL, "no tile for the menu choice test");
+    if (!ptile) {
+        return;
+    }
+    map_show_tile(pov, ptile);
+    struct unit *w = create_unit(pov, ptile, unit_type_by_rule_name("Workers"), 0, 0, -1);
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+    handle_unit_server_side_agent_set(pov, w->id, SSA_AUTOWORKER);
+    int n = menu_for(w, ptile, items, "auto worker, own choice");
+    menu_pick(w->id, &items[0], notice, sizeof(notice));
+    CHECK(w->activity != ACTIVITY_IDLE && w->ssa_controller == SSA_NONE,
+          "\"%s\" leaves the automatic work on", items[0].text);
+
+    handle_unit_server_side_agent_set(pov, w->id, SSA_AUTOWORKER);
+    freeciv_request_unit_action(w->id, UNIT_ACTION_FORTIFY_SENTRY);
+    client_process_pending_actions();
+    CHECK(w->activity == ACTIVITY_SENTRY && w->ssa_controller == SSA_NONE,
+          "B leaves the automatic work on");
+    wipe_unit(w, ULR_DISBANDED, NULL);
 }
 
 static void test_menu_auto_modes(struct player *pov)
@@ -1754,6 +1797,7 @@ static void test_unit_menu(struct player *pov)
     test_menu_upgrade_and_home(pov);
     test_menu_ship(pov);
     test_menu_auto_modes(pov);
+    test_menu_keeps_choice(pov);
     struct player *ai = first_ai(pov);
     if (ai) {
         test_menu_caravan(pov, ai);
