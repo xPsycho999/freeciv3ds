@@ -469,6 +469,38 @@ void tile_info_show_unit(TileInfo *info, int x, int y, int unit_id);
 // Returns false if there is none. Call only while !fc3ds_server_is_busy().
 bool freeciv_take_action_notice(char *buf, size_t bufsz);
 
+// --- The unit menu: everything a unit can do on a tile, chosen from a list ---
+
+// One row. The first four fields say what to do, and the UI passes them back
+// unchanged. Only text, note and confirm are for the UI.
+typedef struct {
+    int  command;    // game_loop.c's own number
+    int  target;     // id of a unit, a city or a tile, by command
+    int  sub_target; // id of an extra, or -1
+    int  x, y;       // the tile the action is aimed at
+    char text[40];   // "Build Road", "Establish Embassy"
+    char note[24];   // "120 gold", or empty
+    bool confirm;    // ask before doing it: it can't be undone, or it starts a war
+} UnitMenuItem;
+
+#define MAX_UNIT_MENU 24
+
+// Fill out[0..return) with what the unit can do at tile (x, y): its own tile,
+// or one next to it, such as a foreign city for a Diplomat. The most useful
+// action for this unit comes first. The last row on its own tile is Disband.
+// Fortify, sentry, moves and Goto have their own buttons and are not listed.
+// !busy only.
+int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max);
+
+// Queue a row of get_unit_menu(). The engine checks again whether it is still
+// possible. Leaves a message for freeciv_take_action_notice().
+void freeciv_request_unit_menu(int unit_id, const UnitMenuItem *item);
+
+// A D-Pad step onto a tile where the unit can act but not move, such as a
+// Diplomat into a foreign city, asks the UI to open the menu for that tile.
+// Copies out and clears that request. False if there is none. !busy only.
+bool freeciv_take_menu_request(int *unit_id, int *x, int *y);
+
 // Read the given unit's pending goto destination, if any.
 // Returns false (leaving *x/*y untouched) if the unit doesn't exist or has
 // no goto_tile set (no pending route). Same !is_busy()-gated snapshot

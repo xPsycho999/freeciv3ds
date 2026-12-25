@@ -777,6 +777,20 @@ static void do_diplomacy_cancel_pact(struct player *pov, int counterpart)
     }
 }
 
+int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
+{
+    return 0;
+}
+
+void freeciv_request_unit_menu(int unit_id, const UnitMenuItem *item)
+{
+}
+
+bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
+{
+    return false;
+}
+
 void freeciv3ds_process_pending_actions(void)
 {
     if (map_is_empty()) {
