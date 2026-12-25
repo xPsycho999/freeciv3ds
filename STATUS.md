@@ -11,6 +11,10 @@ The v0.3.0 hardware test on 2026-12-25 covered the X button and stacks (#1), ter
 (#2), the top screen, message history, named saves, sound, HOME suspend/resume, and a game
 with five AI civs to turn 31.
 
+The isometric view passed a hardware test on 2026-12-25 on a New 3DS XL: scrolling in a turn 78 save,
+switching the view in a game, moving units, tapping cities, ending turns, and HOME suspend and resume.
+The frame rate was judged by eye, not measured.
+
 ## Open issues
 
 - **Starting a new game is slow.** v0.3.0 no longer loads Freeciv's default ruleset first
@@ -22,8 +26,6 @@ with five AI civs to turn 31.
 
 Not verified on hardware:
 
-- The isometric view: frame rate, texture memory, and the colours. It draws up to about 430 sprites on a
-  screen, about twice the overhead view. It works in Azahar.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never
