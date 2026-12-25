@@ -35,6 +35,11 @@ suspend timed out waiting for park".
   cities 0.3 s. The rest of the save is on a thread of its own (`save_job.c`). HOME and START right after a turn left
   all saves whole. Drawing is not the limit: 60 frames a second all the time.
 - **Fights are not tested on hardware.** Gliding units are. In Azahar a won and a lost fight looked right in both views.
+- **Not in a release yet: treaties and unit targets.** Checked by `scripts/check.sh` and in Azahar: a ceasefire for maps and
+  gold, a technology for gold, an airlift, a paradrop, sabotage of a chosen building. The texts of the new screens need
+  one look on hardware, because the font of the console is wider.
+- **An AI at war gives no answer** to a treaty without a ceasefire or peace, except for gifts. That is Freeciv
+  (`dai_treaty_evaluate()`). The top screen says so.
 - **Thin strip of map right after world generation.** Rare, cause unknown; SELECT or a restart clears
   it. The `POV DIAG` log line in `ui_map.c` exists to catch this and can go once it is understood.
 

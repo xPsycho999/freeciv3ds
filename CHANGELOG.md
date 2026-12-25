@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+New:
+
+- **Treaties in both directions**: "You give..." and "They give..." open a list of technologies, maps, shared vision,
+  embassies and gold. An alliance is a button next to ceasefire and peace. The amount of gold is free, it was always 50.
+  You need an embassy to see the technologies and the gold of the others.
+- **The top screen of a treaty** shows how an AI player feels about you and its last answer.
 - **Spies choose their target**: "Sabotage Building..." and "Steal Chosen Tech..." in the menu of a Spy open a list. The list
   of technologies needs an embassy. A chosen technology is harder to steal than any one.
 - **Airlifts**: a unit in a city with an airport can fly to another city, once per turn and airport.

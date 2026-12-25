@@ -49,7 +49,8 @@ The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
   same city. Move the ship, tap it again to select a passenger, and move the passenger ashore.
 - **City & civilization management** — tap a city for its production / buy / worklist / garrison
   screen; a touch action bar opens Research (with a tech-tree view), tax rates, Government (with
-  revolutions), and Diplomacy (treaties with the AI, and declaring war).
+  revolutions), and Diplomacy (treaties about technologies, maps,
+  gold, embassies and alliances with the AI, and declaring war).
 - **Save / Load** on demand to the SD card under a name you choose, plus an autosave every turn (the last 20 are
   kept, or all: see Options), with a newest-first load picker.
 - **Audio** — background music plus sound effects for movement, combat, and your own civ's events.
@@ -59,10 +60,9 @@ The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 
 ## What is missing
 
-These parts of Freeciv have no controls in this client yet:
+This part of Freeciv is not in this client yet:
 
-- **Diplomacy:** treaties about technologies, maps or alliances.
-- **Game:** multiplayer.
+- Multiplayer.
 
 ## How it works
 
