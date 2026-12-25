@@ -258,6 +258,6 @@ void iso_draw_terrain(const IsoTile *tiles, int n)
     fill_grid(tiles, n);
     draw_ocean(n);
     draw_land(tiles, n);
-    draw_rivers(tiles, n);
     draw_relief(tiles, n);
+    draw_rivers(tiles, n); // over the hills, as in Freeciv, or they would vanish
 }
