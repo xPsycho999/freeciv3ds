@@ -38,6 +38,18 @@ void menu_draw_top(AudioStatus audio);
 void menu_draw_bottom(void);
 void menu_reset(void); // back to its first screen, after a game
 
+// Shared nation picker state and input (used by ui_menu.c and ui_lobby.c).
+typedef struct {
+    int sel;
+    int scroll;
+} NationPicker;
+void nation_picker_open(NationPicker *p, int current);
+// Returns 1 if *out_nation was picked, -1 if cancelled (Back/B), 0 otherwise.
+int  nation_picker_touch(NationPicker *p, int py, bool (*is_taken)(int nation, void *ctx),
+                         void *ctx, int *out_nation);
+int  nation_picker_keys(NationPicker *p, u32 kDown, bool (*is_taken)(int nation, void *ctx),
+                        void *ctx, int *out_nation);
+
 // --- ui_map.c: the map and unit control (UI_MAP) ---
 void map_shortcuts(u32 kDown); // buttons that end the turn or open a panel
 void map_keys(u32 kDown, u32 kHeld);

@@ -31,8 +31,72 @@ static NewGameConfig s_newgame;
 static bool s_newgame_inited = false;
 static int s_setup_row = NEWGAME_ROW_START;
 static int s_nation_who = 0; // the person that chooses, from 0
-static int s_nation_sel = 0;
-static int s_nation_scroll = 0;
+static NationPicker s_nation_picker = { 0, 0 };
+
+static bool newgame_nation_taken_cb(int nation, void *ctx)
+{
+    (void)ctx;
+    return newgame_nation_taken_by(&s_newgame, s_nation_who, nation) >= 0;
+}
+
+static void nation_picker_keep_visible(NationPicker *p, int total)
+{
+    if (p->sel < 0) p->sel = 0;
+    if (p->sel >= total) p->sel = total - 1;
+    if (p->sel < p->scroll) {
+        p->scroll = p->sel;
+    } else if (p->sel >= p->scroll + PANEL_ROWS_VISIBLE) {
+        p->scroll = p->sel - PANEL_ROWS_VISIBLE + 1;
+    }
+    p->scroll = clamp_scroll(p->scroll, total, PANEL_ROWS_VISIBLE);
+}
+
+void nation_picker_open(NationPicker *p, int current)
+{
+    int total = newgame_nation_count() + 1;
+    p->sel = (current >= 0 && current < total) ? current : 0;
+    nation_picker_keep_visible(p, total);
+}
+
+int nation_picker_touch(NationPicker *p, int py, bool (*is_taken)(int nation, void *ctx),
+                        void *ctx, int *out_nation)
+{
+    if (py >= PANEL_FOOTER_Y) {
+        return -1;
+    }
+    int total = newgame_nation_count() + 1;
+    int row = hit_test_scroll_list(py, p->scroll, total);
+    if (row < 0) {
+        return 0;
+    }
+    if (is_taken && is_taken(row, ctx)) {
+        return 0;
+    }
+    *out_nation = row;
+    return 1;
+}
+
+int nation_picker_keys(NationPicker *p, u32 kDown, bool (*is_taken)(int nation, void *ctx),
+                       void *ctx, int *out_nation)
+{
+    int total = newgame_nation_count() + 1;
+    if (kDown & KEY_DUP)   p->sel--;
+    if (kDown & KEY_DDOWN) p->sel++;
+    if (kDown & KEY_L) p->sel -= PANEL_ROWS_VISIBLE;
+    if (kDown & KEY_R) p->sel += PANEL_ROWS_VISIBLE;
+    nation_picker_keep_visible(p, total);
+    if (kDown & (KEY_A | KEY_X)) {
+        if (is_taken && is_taken(p->sel, ctx)) {
+            return 0;
+        }
+        *out_nation = p->sel;
+        return 1;
+    }
+    if (kDown & KEY_B) {
+        return -1;
+    }
+    return 0;
+}
 
 static void set_screen(MenuScreen next)
 {
@@ -50,7 +114,8 @@ static int start_button_at(int px, int py)
     }
     if (py >= STARTMENU_NEW_Y && py < STARTMENU_NEW_Y + STARTMENU_BTN_H) return 0;
     if (py >= STARTMENU_LOAD_Y && py < STARTMENU_LOAD_Y + STARTMENU_BTN_H) return 1;
-    if (py >= STARTMENU_OPT_Y && py < STARTMENU_OPT_Y + STARTMENU_BTN_H) return 2;
+    if (py >= STARTMENU_MP_Y && py < STARTMENU_MP_Y + STARTMENU_BTN_H) return 2;
+    if (py >= STARTMENU_OPT_Y && py < STARTMENU_OPT_Y + STARTMENU_BTN_H) return 3;
     return -1;
 }
 
@@ -77,18 +142,8 @@ static void ensure_newgame_init(void)
 
 static void open_nation_picker(int who)
 {
-    int total = newgame_nation_count() + 1;
     s_nation_who = who;
-    s_nation_sel = s_newgame.nation[who];
-    if (s_nation_sel < 0 || s_nation_sel >= total) {
-        s_nation_sel = 0;
-    }
-    if (s_nation_sel < s_nation_scroll) {
-        s_nation_scroll = s_nation_sel;
-    } else if (s_nation_sel >= s_nation_scroll + PANEL_ROWS_VISIBLE) {
-        s_nation_scroll = s_nation_sel - PANEL_ROWS_VISIBLE + 1;
-    }
-    s_nation_scroll = clamp_scroll(s_nation_scroll, total, PANEL_ROWS_VISIBLE);
+    nation_picker_open(&s_nation_picker, s_newgame.nation[who]);
     set_screen(MENU_NATIONS);
 }
 
@@ -112,7 +167,7 @@ static bool menu_touch(int px, int py, bool dev)
         s_scroll = 0;
         set_screen(MENU_LOAD);
     }
-    if (btn == 2) {
+    if (btn == 3) {
         panel_open_options(false);
     }
     return false;
@@ -160,12 +215,8 @@ static bool newgame_touch(int px, int py)
     return false;
 }
 
-// One after the other chooses, then back to the setup.
-static void choose_nation(int nation)
+static void finish_nation_pick(int nation)
 {
-    if (newgame_nation_taken_by(&s_newgame, s_nation_who, nation) >= 0) {
-        return;
-    }
     s_newgame.nation[s_nation_who] = nation;
     if (s_nation_who + 1 < s_newgame.humans) {
         open_nation_picker(s_nation_who + 1);
@@ -176,14 +227,12 @@ static void choose_nation(int nation)
 
 static void nations_touch(int py)
 {
-    if (py >= PANEL_FOOTER_Y) {
+    int nation = 0;
+    int res = nation_picker_touch(&s_nation_picker, py, newgame_nation_taken_cb, NULL, &nation);
+    if (res == 1) {
+        finish_nation_pick(nation);
+    } else if (res < 0) {
         set_screen(MENU_NEWGAME);
-        return;
-    }
-    int total = newgame_nation_count() + 1;
-    int row = hit_test_scroll_list(py, s_nation_scroll, total);
-    if (row >= 0) {
-        choose_nation(row);
     }
 }
 
@@ -259,22 +308,11 @@ bool menu_input(u32 kDown, u32 kHeld)
             set_screen(MENU_START);
         }
     } else if (s_screen == MENU_NATIONS) {
-        int total = newgame_nation_count() + 1;
-        if (kDown & KEY_DUP)   s_nation_sel--;
-        if (kDown & KEY_DDOWN) s_nation_sel++;
-        if (kDown & KEY_L) s_nation_sel -= PANEL_ROWS_VISIBLE;
-        if (kDown & KEY_R) s_nation_sel += PANEL_ROWS_VISIBLE;
-        if (s_nation_sel < 0) s_nation_sel = 0;
-        if (s_nation_sel >= total) s_nation_sel = total - 1;
-        if (s_nation_sel < s_nation_scroll) {
-            s_nation_scroll = s_nation_sel;
-        } else if (s_nation_sel >= s_nation_scroll + PANEL_ROWS_VISIBLE) {
-            s_nation_scroll = s_nation_sel - PANEL_ROWS_VISIBLE + 1;
-        }
-        s_nation_scroll = clamp_scroll(s_nation_scroll, total, PANEL_ROWS_VISIBLE);
-        if (kDown & (KEY_A | KEY_X)) {
-            choose_nation(s_nation_sel);
-        } else if (kDown & KEY_B) {
+        int nation = 0;
+        int res = nation_picker_keys(&s_nation_picker, kDown, newgame_nation_taken_cb, NULL, &nation);
+        if (res == 1) {
+            finish_nation_pick(nation);
+        } else if (res < 0) {
             set_screen(MENU_NEWGAME);
         }
     }
@@ -298,7 +336,7 @@ void menu_draw_top(AudioStatus audio)
         ensure_newgame_init();
         if (s_screen == MENU_NATIONS) {
             NewGameConfig preview = s_newgame;
-            preview.nation[s_nation_who] = s_nation_sel;
+            preview.nation[s_nation_who] = s_nation_picker.sel;
             render_newgame_top(&preview, NEWGAME_ROW_NATION);
         } else {
             render_newgame_top(&s_newgame, s_setup_row);
@@ -334,7 +372,8 @@ void menu_draw_bottom(void)
         render_newgame_setup(&s_newgame, s_setup_row);
         break;
     case MENU_NATIONS:
-        render_nation_picker(&s_newgame, s_nation_who, s_nation_sel, s_nation_scroll, newgame_nation_count() + 1);
+        render_nation_picker(&s_newgame, s_nation_who, s_nation_picker.sel,
+                             s_nation_picker.scroll, newgame_nation_count() + 1);
         break;
     case MENU_START:
     default:
