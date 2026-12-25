@@ -309,6 +309,41 @@ bool map_wraps_y(void);
 // Current game turn (0 before the map/game exists).
 int get_game_turn(void);
 
+// Game-end state and scoreboard snapshot (filled by get_game_result()).
+typedef enum {
+    GAME_RUNNING,
+    GAME_WON,
+    GAME_LOST,
+    GAME_DEFEATED
+} GameEndState;
+
+#define GAME_RESULT_MAX_PLAYERS 6
+
+typedef struct {
+    int  player_id;   // for owner_color()
+    char name[48];
+    char nation[48];
+    int  score;       // -1 while hidden during a running game (no embassy)
+    bool score_known;
+    bool alive;
+    bool winner;
+    bool is_human;
+} ScoreLine;
+
+typedef struct {
+    GameEndState state;
+    char reason[48];  // short certain reason from engine, or empty
+    int  turn;
+    char year[24];
+    int  player_count;
+    ScoreLine players[GAME_RESULT_MAX_PLAYERS];
+} GameResult;
+
+// Fill *out with the game's end state, turn/year and up to 6 players sorted
+// by score. While the game runs, opponent scores require an embassy. After the
+// game ends, all scores are shown. !busy only.
+void get_game_result(GameResult *out);
+
 // Terrain mock logic for the initial UI
 TerrainType get_tile_type(int x, int y);
 

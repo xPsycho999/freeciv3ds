@@ -37,6 +37,8 @@
 #include "events.h"
 #include "featured_text.h"
 #include "pf_tools.h"
+#include "calendar.h"
+#include "nation.h"
 #include <string.h>
 #include <stdlib.h>
 #include <dirent.h>
@@ -209,12 +211,99 @@ TerrainType get_tile_type(int x, int y)
     return TERRAIN_OCEAN;
 }
 
+// Set once server_state() == S_S_OVER is observed, so main-thread requests
+// drop without calling server_state() outside parked reads.
+static volatile bool s_game_over = false;
+static char s_game_end_reason[48] = "";
+
 int get_game_turn(void)
 {
     if (map_is_empty()) {
         return 0;
     }
     return game.info.turn;
+}
+
+static int cmp_score_lines(const void *pa, const void *pb)
+{
+    const ScoreLine *a = (const ScoreLine *)pa;
+    const ScoreLine *b = (const ScoreLine *)pb;
+    if (a->score_known != b->score_known) {
+        return b->score_known - a->score_known;
+    }
+    if (a->score_known && a->score != b->score) {
+        return (b->score > a->score) - (b->score < a->score);
+    }
+    if (a->winner != b->winner) {
+        return b->winner - a->winner;
+    }
+    if (a->alive != b->alive) {
+        return b->alive - a->alive;
+    }
+    return strcmp(a->name, b->name);
+}
+
+void get_game_result(GameResult *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = GAME_RUNNING;
+    if (map_is_empty()) {
+        return;
+    }
+    struct player *pov = get_pov_player();
+    if (!pov) {
+        return;
+    }
+    bool over = (server_state() == S_S_OVER);
+    s_game_over = over;
+    if (over) {
+        out->state = pov->is_winner ? GAME_WON : GAME_LOST;
+    } else if (!pov->is_alive) {
+        out->state = GAME_DEFEATED;
+    } else {
+        out->state = GAME_RUNNING;
+    }
+    out->turn = game.info.turn;
+    const char *yr = textyear(game.info.year);
+    fc_strlcpy(out->year, yr ? yr : "", sizeof(out->year));
+    if (out->state == GAME_DEFEATED) {
+        fc_strlcpy(out->reason, "Defeated", sizeof(out->reason));
+    } else if (over) {
+        if (s_game_end_reason[0] != '\0') {
+            fc_strlcpy(out->reason, s_game_end_reason, sizeof(out->reason));
+        } else if (game.info.turn > game.server.end_turn) {
+            fc_strlcpy(out->reason, "Last turn", sizeof(out->reason));
+        }
+    }
+
+    ScoreLine all[MAX_NUM_PLAYER_SLOTS];
+    int total = 0;
+    players_iterate(pplayer) {
+        if (is_barbarian(pplayer) || total >= MAX_NUM_PLAYER_SLOTS) {
+            continue;
+        }
+        ScoreLine *s = &all[total++];
+        memset(s, 0, sizeof(*s));
+        s->player_id = player_number(pplayer);
+        const char *nm = player_name(pplayer);
+        fc_strlcpy(s->name, nm ? nm : "?", sizeof(s->name));
+        const char *nat = pplayer->nation ? nation_plural_for_player(pplayer) : NULL;
+        fc_strlcpy(s->nation, nat ? nat : "?", sizeof(s->nation));
+        s->alive = pplayer->is_alive;
+        s->winner = pplayer->is_winner;
+        s->is_human = (pplayer == pov);
+        // Mirror report.c's embassy rule during play (includes EFT_HAVE_EMBASSIES).
+        bool show_score = over || pplayer == pov || team_has_embassy(pov->team, pplayer);
+        s->score_known = show_score;
+        s->score = show_score ? pplayer->score.game : -1;
+    } players_iterate_end;
+
+    qsort(all, (size_t)total, sizeof(all[0]), cmp_score_lines);
+    int n = total < GAME_RESULT_MAX_PLAYERS ? total : GAME_RESULT_MAX_PLAYERS;
+    for (int i = 0; i < n; i++) {
+        out->players[i] = all[i];
+    }
+    out->player_count = n;
 }
 
 bool find_pov_unit_tile(int *x, int *y)
@@ -322,6 +411,9 @@ static volatile int s_cmd_tail = 0;
 
 static void enqueue_cmd(PendingCmdKind kind, int a, int b, int c, int d)
 {
+    if (s_game_over) {
+        return;
+    }
     int head = s_cmd_head;
     int next = (head + 1) % CMD_RING_SIZE;
     if (next == s_cmd_tail) {
@@ -358,7 +450,7 @@ void freeciv_request_unit_move(int unit_id, MoveDir dir)
 
 void freeciv_request_unit_goto(int unit_id, int tile_x, int tile_y)
 {
-    if (map_is_empty()) {
+    if (s_game_over || map_is_empty()) {
         return;
     }
     // tile_index() is stable map topology, not per-turn game state - safe to
@@ -448,6 +540,9 @@ static char s_save_name[SAVE_NAME_MAX + 1];
 
 void freeciv_request_save_game(const char *name)
 {
+    if (s_game_over) {
+        return;
+    }
     int n = 0;
     bool usable = false;
     for (const char *c = name; *c && n < SAVE_NAME_MAX; c++) {
@@ -1604,7 +1699,7 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
 
 void freeciv_request_unit_menu(int unit_id, const UnitMenuItem *item)
 {
-    if (!item || unit_id < 0) {
+    if (s_game_over || !item || unit_id < 0) {
         return;
     }
     enqueue_cmd(CMD_UNIT_MENU, unit_id, item->command, item->target, item->sub_target);
@@ -1631,6 +1726,10 @@ bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
 void freeciv3ds_process_pending_actions(void)
 {
     if (map_is_empty()) {
+        return;
+    }
+    if (server_state() == S_S_OVER) {
+        s_game_over = true;
         return;
     }
     struct player *pov = get_pov_player();
@@ -2070,6 +2169,10 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
     case E_TURN_BELL:
     case E_NEXT_YEAR:
     case E_GAME_START:
+        if (event == E_GAME_START) {
+            s_game_end_reason[0] = '\0';
+        }
+        return;
     case E_REPORT:
     case E_BROADCAST_REPORT:
     case E_SETTING:
@@ -2089,6 +2192,26 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
 
     char plain[256]; // city and unit names arrive as link markup
     featured_text_to_plain_text(message, plain, sizeof(plain), NULL, FALSE);
+    if (event == E_GAME_END) {
+        if (strstr(plain, "conquest victory")) {
+            fc_strlcpy(s_game_end_reason, "Conquest", sizeof(s_game_end_reason));
+        } else if (strstr(plain, "cultural domination victory")) {
+            fc_strlcpy(s_game_end_reason, "Culture", sizeof(s_game_end_reason));
+        } else if (strstr(plain, "Allied victory")) {
+            fc_strlcpy(s_game_end_reason, "Allied victory", sizeof(s_game_end_reason));
+        } else if (strstr(plain, "World Peace victory")) {
+            fc_strlcpy(s_game_end_reason, "World peace", sizeof(s_game_end_reason));
+        } else if (strstr(plain, "Scenario victory")) {
+            fc_strlcpy(s_game_end_reason, "Scenario victory", sizeof(s_game_end_reason));
+        } else if (strstr(plain, "Team victory")) {
+            fc_strlcpy(s_game_end_reason, "Team victory", sizeof(s_game_end_reason));
+        } else if (strstr(plain, "turn limit was exceeded")) {
+            fc_strlcpy(s_game_end_reason, "Last turn", sizeof(s_game_end_reason));
+        } else if (strstr(plain, "Game ended in victory for")) {
+            // In check_for_game_over() this message is only used for spacerace.
+            fc_strlcpy(s_game_end_reason, "Spaceship", sizeof(s_game_end_reason));
+        }
+    }
     const char *p = plain;
     while (*p) {
         int len = strlen(p);
