@@ -128,7 +128,7 @@ void render_treaty_top(const TreatyView *v)
     }
 
     snprintf(line, sizeof(line), "With: %s", v->counterpart_name ? v->counterpart_name : "?");
-    draw_text_fit(8, 40, 0.7f, 384.0f, white, line);
+    draw_text_fit(8, 38, 0.7f, 384.0f, white, line);
 
     const DiploState *st = v->state;
     if (st->turns_left > 0) {
@@ -137,7 +137,14 @@ void render_treaty_top(const TreatyView *v)
     } else {
         snprintf(line, sizeof(line), "State: %s", diplstate_name(st->state));
     }
-    draw_text_fit(8, 66, 0.58f, 384.0f, diplstate_color(st->state), line);
+    draw_text_fit(8, 62, 0.56f, 384.0f, diplstate_color(st->state), line);
+
+    float y = 82.0f;
+    if (st->attitude[0]) {
+        snprintf(line, sizeof(line), "Attitude: %s", st->attitude);
+        draw_text_fit(8, y, 0.5f, 384.0f, dim, line);
+        y += 18.0f;
+    }
 
     if (st->cancel_state != st->state) {
         if (st->cancel == CANCEL_ALLOWED) {
@@ -147,18 +154,43 @@ void render_treaty_top(const TreatyView *v)
         } else {
             snprintf(line, sizeof(line), "Ending this treaty is not possible");
         }
-        draw_text_fit(8, 88, 0.5f, 384.0f, dim, line);
+        draw_text_fit(8, y, 0.48f, 384.0f, dim, line);
+        y += 18.0f;
     }
 
     const DiploInfo *d = v->diplo;
-    snprintf(line, sizeof(line), "You: %s     Them: %s",
+    snprintf(line, sizeof(line), "You: %s   Them: %s   (%d clause%s)",
              d->accept_self ? "Accepted" : "Pending",
-             d->accept_other ? "Accepted" : "Pending");
-    draw_text_fit(8, 114, 0.55f, 384.0f, (d->accept_self && d->accept_other) ? green : white, line);
-
-    snprintf(line, sizeof(line), "%d clause%s in treaty",
+             d->accept_other ? "Accepted" : "Pending",
              d->clause_count, d->clause_count == 1 ? "" : "s");
-    draw_text_fit(8, 136, 0.5f, 384.0f, dim, line);
+    draw_text_fit(8, y + 2.0f, 0.5f, 384.0f,
+                  (d->accept_self && d->accept_other) ? green : white, line);
+
+    if (st->last_reply[0]) {
+        float box_y = 146.0f;
+        C2D_DrawRectSolid(8, box_y, 0.0f, 384, 62, C2D_Color32(0x18, 0x22, 0x30, 0xFF));
+        C2D_DrawRectSolid(8, box_y, 0.0f, 3, 62, C2D_Color32(0xFF, 0xE0, 0x60, 0xFF));
+        draw_text_fit(16, box_y + 4, 0.42f, 368.0f, label, "AI reply:");
+
+        // Wrap across up to 3 lines of ~48 chars so wide 3DS text stays readable.
+        const char *p = st->last_reply;
+        for (int row = 0; row < 3 && *p; row++) {
+            int len = (int)strlen(p);
+            if (len > 48 && row < 2) {
+                len = 48;
+                while (len > 20 && p[len] != ' ') len--;
+            } else if (len > 56) {
+                len = 56;
+            }
+            char seg[64];
+            if (len >= (int)sizeof(seg)) len = (int)sizeof(seg) - 1;
+            memcpy(seg, p, (size_t)len);
+            seg[len] = '\0';
+            draw_text_fit(16, box_y + 18 + row * 14, 0.45f, 368.0f, white, seg);
+            p += len;
+            while (*p == ' ') p++;
+        }
+    }
 
     const char *hint = "B: Close";
     if (v->stage == TREATY_STAGE_QUESTION) hint = "B: No";

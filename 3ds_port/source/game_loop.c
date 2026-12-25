@@ -2091,6 +2091,73 @@ bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
 
 static int s_message_total; // lines ever added; the newest is at (total - 1)
 
+// Last message each AI player sent through dai_diplo_notify() (E_DIPLOMACY).
+// Written on the server thread, read while parked in get_diplo_state().
+#define MAX_AI_REPLIES 16
+typedef struct {
+    char name[48];
+    char text[160];
+} AiReply;
+static AiReply s_ai_replies[MAX_AI_REPLIES];
+
+static void clear_ai_reply(const char *name)
+{
+    if (!name || !name[0]) {
+        return;
+    }
+    for (int i = 0; i < MAX_AI_REPLIES; i++) {
+        if (strcmp(s_ai_replies[i].name, name) == 0) {
+            s_ai_replies[i].name[0] = '\0';
+            s_ai_replies[i].text[0] = '\0';
+        }
+    }
+}
+
+static void set_ai_reply(const char *name, const char *text)
+{
+    if (!name || !name[0] || !text || !text[0]) {
+        return;
+    }
+    int slot = -1;
+    for (int i = 0; i < MAX_AI_REPLIES; i++) {
+        if (strcmp(s_ai_replies[i].name, name) == 0) {
+            slot = i;
+            break;
+        }
+        if (slot < 0 && s_ai_replies[i].name[0] == '\0') {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        slot = 0;
+    }
+    fc_strlcpy(s_ai_replies[slot].name, name, sizeof(s_ai_replies[slot].name));
+    fc_strlcpy(s_ai_replies[slot].text, text, sizeof(s_ai_replies[slot].text));
+}
+
+static void capture_diplo_message(const char *plain)
+{
+    if (strstr(plain, "was agreed upon.")) {
+        fc_strlcpy(s_action_notice, "Treaty agreed", sizeof(s_action_notice));
+    }
+    // dai_diplo_notify() formats AI speech as "*<Name> (AI)* <message>".
+    if (plain[0] != '*') {
+        return;
+    }
+    const char *tag = strstr(plain + 1, " (AI)* ");
+    if (!tag) {
+        return;
+    }
+    char name[48];
+    size_t nlen = (size_t)(tag - (plain + 1));
+    if (nlen == 0 || nlen >= sizeof(name)) {
+        return;
+    }
+    memcpy(name, plain + 1, nlen);
+    name[nlen] = '\0';
+    set_ai_reply(name, tag + 7);
+}
+
 void freeciv3ds_forget_game(void)
 {
     s_cmd_tail = s_cmd_head;
@@ -2099,6 +2166,7 @@ void freeciv3ds_forget_game(void)
     s_message_total = 0;
     s_game_end_reason[0] = '\0';
     s_game_over = false;
+    memset(s_ai_replies, 0, sizeof(s_ai_replies));
 }
 
 void freeciv3ds_process_pending_actions(void)
@@ -2360,9 +2428,14 @@ void freeciv3ds_process_pending_actions(void)
         // *is* the logic. Every handler
         // self-validates (null/self counterpart, no meeting open, illegal
         // clause, etc) and no-ops rather than crashing.
-        case CMD_DIPLOMACY_INIT:
+        case CMD_DIPLOMACY_INIT: {
+            struct player *other = player_by_number(cmd.a);
+            if (other) {
+                clear_ai_reply(player_name(other));
+            }
             handle_diplomacy_init_meeting_req(pov, cmd.a);
             break;
+        }
         case CMD_DIPLOMACY_CANCEL:
             handle_diplomacy_cancel_meeting_req(pov, cmd.a);
             break;
@@ -2741,6 +2814,9 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
 
     char plain[256]; // city and unit names arrive as link markup
     featured_text_to_plain_text(message, plain, sizeof(plain), NULL, FALSE);
+    if (event == E_DIPLOMACY) {
+        capture_diplo_message(plain);
+    }
     if (event == E_GAME_END) {
         if (strstr(plain, "conquest victory")) {
             fc_strlcpy(s_game_end_reason, "Conquest", sizeof(s_game_end_reason));
@@ -3572,6 +3648,18 @@ void get_diplo_state(int counterpart_id, DiploState *out)
         break;
     default:
         break;
+    }
+
+    if (is_ai(other)) {
+        const char *att = love_text(other->ai_common.love[player_index(pov)]);
+        fc_strlcpy(out->attitude, att ? att : "", sizeof(out->attitude));
+    }
+    const char *oname = player_name(other);
+    for (int i = 0; i < MAX_AI_REPLIES; i++) {
+        if (oname && strcmp(s_ai_replies[i].name, oname) == 0) {
+            fc_strlcpy(out->last_reply, s_ai_replies[i].text, sizeof(out->last_reply));
+            break;
+        }
     }
 }
 

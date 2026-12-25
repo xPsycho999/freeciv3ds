@@ -648,6 +648,8 @@ typedef struct {
     int         turns_left;
     int         cancel_state; // enum diplstate_type that one cancel leads to
     CancelCheck cancel;
+    char        attitude[32];    // love_text() for an AI counterpart, else empty
+    char        last_reply[160]; // last E_DIPLOMACY message from this AI, else empty
 } DiploState;
 
 // Fill *out with the pov/counterpart state. !busy only.

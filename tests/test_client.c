@@ -2013,6 +2013,13 @@ static void test_treaty_clauses(struct player *pov)
     CHECK(info.active, "treaty meeting did not open");
 
     // 1. Without embassy, other's gold and techs must be hidden with info rows.
+    DiploState dst;
+    get_diplo_state(ai_id, &dst);
+    CHECK(dst.attitude[0] != '\0', "AI attitude should not be empty");
+    CHECK(strcmp(dst.attitude, love_text(ai->ai_common.love[player_index(pov)])) == 0,
+          "attitude '%s' != love_text '%s'", dst.attitude,
+          love_text(ai->ai_common.love[player_index(pov)]));
+
     TreatyOption opts[MAX_TREATY_OPTIONS];
     int n = get_treaty_options(ai_id, CLAUSE_FROM_OTHER, opts, MAX_TREATY_OPTIONS);
     bool saw_gold_info = false, saw_tech_info = false;
@@ -2152,11 +2159,30 @@ static void test_treaty_clauses(struct player *pov)
         CHECK(info.clauses[i].type != DIPLO_CLAUSE_CEASEFIRE, "AI-proposed ceasefire not removed");
     }
 
+    // Ask for gold for free (with ceasefire so the AI evaluates instead of
+    // silently refusing at war) -> log whether AI accepts or complains.
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_CEASEFIRE, 0);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_GOLD, 30);
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    get_diplo_state(ai_id, &dst);
+    printf("  AI reply (ask 30 gold + ceasefire): accept_other=%d reply=\"%s\"\n",
+           info.accept_other, dst.last_reply);
+    freeciv_request_diplomacy_remove_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_GOLD, 30);
+    freeciv_request_diplomacy_remove_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_CEASEFIRE, 0);
+    client_process_pending_actions();
+
     // 6. Execute: tech for tech + gold both ways + embassy + ceasefire + maps + vision.
-    // First test AI reaction to tech-for-tech:
+    // First test AI reaction to tech-for-tech (with ceasefire so AI evaluates):
     if (have_techs) {
+        freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_CEASEFIRE, 0);
+        client_process_pending_actions();
         get_diplo_info(ai_id, &info);
-        printf("  AI reaction (tech-for-tech): accept_other=%d\n", info.accept_other);
+        get_diplo_state(ai_id, &dst);
+        printf("  AI reaction (tech-for-tech + ceasefire): accept_other=%d reply=\"%s\"\n",
+               info.accept_other, dst.last_reply);
+        freeciv_request_diplomacy_remove_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_CEASEFIRE, 0);
+        client_process_pending_actions();
     }
     // Drain halfway so we stay under CMD_RING_SIZE (7 usable slots).
     freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 50);
@@ -2178,7 +2204,13 @@ static void test_treaty_clauses(struct player *pov)
         if (is_ocean_tile(ptile) && tile_get_known(ptile, ai) != TILE_UNKNOWN) ai_sea_before++;
     } whole_map_iterate_end;
     int fee = game.server.diplgoldcost;
+    char notice[64];
+    freeciv_take_action_notice(notice, sizeof(notice)); // clear older notice
     accept_treaty_both(pov, ai);
+    notice[0] = '\0';
+    bool got_notice = freeciv_take_action_notice(notice, sizeof(notice));
+    CHECK(got_notice && strcmp(notice, "Treaty agreed") == 0,
+          "expected 'Treaty agreed' notice, got %d '%s'", got_notice, notice);
 
     get_diplo_info(ai_id, &info);
     CHECK(!info.active, "meeting should close after both accept");
@@ -2207,6 +2239,9 @@ static void test_treaty_clauses(struct player *pov)
     // Test AI reaction to gold gift and alliance, and apply Peace -> Alliance.
     freeciv_request_diplomacy_init(ai_id);
     client_process_pending_actions();
+    get_diplo_state(ai_id, &dst);
+    CHECK(dst.last_reply[0] == '\0', "new meeting should clear stale AI reply, got '%s'",
+          dst.last_reply);
     freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 50);
     client_process_pending_actions();
     get_diplo_info(ai_id, &info);
@@ -2223,7 +2258,11 @@ static void test_treaty_clauses(struct player *pov)
     freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_ALLIANCE, 0);
     client_process_pending_actions();
     get_diplo_info(ai_id, &info);
-    printf("  AI reaction (alliance at peace): accept_other=%d\n", info.accept_other);
+    get_diplo_state(ai_id, &dst);
+    printf("  AI reaction (alliance at peace): accept_other=%d reply=\"%s\"\n",
+           info.accept_other, dst.last_reply);
+    CHECK(info.accept_other || dst.last_reply[0] != '\0',
+          "AI refused alliance without capturing reply");
     accept_treaty_both(pov, ai);
     CHECK(player_diplstate_get(pov, ai)->type == DS_ALLIANCE, "alliance not applied");
 
