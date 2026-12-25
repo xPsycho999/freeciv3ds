@@ -27,16 +27,14 @@ suspend timed out waiting for park".
 
 ## Open issues
 
-- **Start of a game.** 9.7 to 11.4 s on a New 3DS XL. Half of it was the reading of 569 nations, of which a game only
-  uses 50. `scripts/trim_nations.py` leaves the rest out of the build. In Azahar a load went from 10.9 to 6.7 s. Not
-  measured on hardware yet.
-- **Turns.** New 3DS XL, five AI civs, turns 16 to 28 of a new game: 3.0 s on average, with the autosave on a thread of
-  its own (`save_job.c`) and without the self checks of the engine. Another game took 4.3 s before that, in turns 16 to
-  31. HOME and START right after a turn left all saves whole. The biggest parts of turn 28 (3.5 s): AI technologies
-  0.9 s, AI military 0.9 s, collecting the data of the save 0.7 s. The first one is halved since then
-  (`port-patches/`, `daitech.c`), not measured on hardware yet. Drawing is not the limit: 60 frames a second all the time.
-- **Gliding units and fights are not tested on hardware.** Azahar showed a unit that glides. Fights were only seen in
-  the pictures of `scripts/preview.sh --panel fight`.
+- **Start of a game.** A new game takes 4.9 s on a New 3DS XL. It was 9.7 s, and half of that was the reading of 569
+  nations, of which a game only uses 50. `scripts/trim_nations.py` leaves the rest out of the build. In Azahar a load
+  went from 10.9 to 6.7 s. The load is not measured on hardware.
+- **Turns.** New 3DS XL, five AI civs, new games: 1.7 s on average for turns 2 to 10 (v0.5.0: 3.7 s), and 2.4 s for turns
+  16 to 22. The biggest parts of turn 22 (2.4 s): collecting the data of the save 0.7 s, AI technologies 0.4 s, AI
+  cities 0.3 s. The rest of the save is on a thread of its own (`save_job.c`). HOME and START right after a turn left
+  all saves whole. Drawing is not the limit: 60 frames a second all the time.
+- **Fights are not tested on hardware.** Gliding units are. In Azahar a won and a lost fight looked right in both views.
 - **Thin strip of map right after world generation.** Rare, cause unknown; SELECT or a restart clears
   it. The `POV DIAG` log line in `ui_map.c` exists to catch this and can go once it is understood.
 
