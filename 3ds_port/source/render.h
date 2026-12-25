@@ -54,7 +54,8 @@ void render_bottom_cache_edit(const MapEdit *e);
 // same full overlay while it writes to the SD card - without this it would
 // silently reuse PROC_TURN's "Processing turn..." wording, which is
 // misleading for what's actually a save.
-typedef enum { PROC_LOADING, PROC_SAVING, PROC_TURN } ProcessingReason;
+// PROC_LOADING makes a new game, PROC_OPENING reads a saved one.
+typedef enum { PROC_LOADING, PROC_OPENING, PROC_SAVING, PROC_TURN } ProcessingReason;
 
 // Drawn on both screens instead of the normal map/HUD while the server
 // coroutine is busy (fc3ds_server_is_busy()) - touches no Freeciv game

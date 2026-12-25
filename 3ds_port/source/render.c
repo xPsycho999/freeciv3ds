@@ -68,6 +68,7 @@ static C2D_Text s_txt_y_tree_view;
 static C2D_Text s_txt_y_flat_list;
 static C2D_Text s_txt_tap_choose;
 static C2D_Text s_txt_strip_loading;
+static C2D_Text s_txt_strip_opening;
 static C2D_Text s_txt_strip_saving;
 static C2D_Text s_txt_strip_turn;
 static C2D_Text s_txt_bar[ACTIONBAR_COUNT];
@@ -228,6 +229,7 @@ void render_init(void)
     C2D_TextParse(&s_txt_y_flat_list, s_staticTextBuf, "Y: Flat List");
     C2D_TextParse(&s_txt_tap_choose, s_staticTextBuf, "Tap to choose");
     C2D_TextParse(&s_txt_strip_loading, s_staticTextBuf, "Generating world...");
+    C2D_TextParse(&s_txt_strip_opening, s_staticTextBuf, "Loading the game...");
     C2D_TextParse(&s_txt_strip_saving, s_staticTextBuf, "Saving...");
     C2D_TextParse(&s_txt_strip_turn, s_staticTextBuf, "Other players move...");
 
@@ -259,6 +261,7 @@ void render_init(void)
     C2D_TextOptimize(&s_txt_y_flat_list);
     C2D_TextOptimize(&s_txt_tap_choose);
     C2D_TextOptimize(&s_txt_strip_loading);
+    C2D_TextOptimize(&s_txt_strip_opening);
     C2D_TextOptimize(&s_txt_strip_saving);
     C2D_TextOptimize(&s_txt_strip_turn);
 
@@ -1705,7 +1708,7 @@ void render_busy_strip(int screen_w, int screen_h, ProcessingReason reason,
     if (elapsed < 0) elapsed = 0;
 
     // Short steps do not flash when animations are on.
-    const bool delay = (reason != PROC_LOADING) && animate;
+    const bool delay = reason != PROC_LOADING && reason != PROC_OPENING && animate;
     if (delay && elapsed < UI_ANIM_STRIP_DELAY) {
         return;
     }
@@ -1728,6 +1731,7 @@ void render_busy_strip(int screen_w, int screen_h, ProcessingReason reason,
     C2D_DrawRectSolid(0, y, Z, screen_w, 2, border);
 
     const C2D_Text *label = reason == PROC_LOADING ? &s_txt_strip_loading
+                          : reason == PROC_OPENING ? &s_txt_strip_opening
                           : reason == PROC_SAVING  ? &s_txt_strip_saving
                                                    : &s_txt_strip_turn;
     C2D_DrawText(label, C2D_WithColor, 12, y + 6, Z, 0.58f, 0.58f, white);

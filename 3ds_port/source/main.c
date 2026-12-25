@@ -109,18 +109,19 @@ static void draw_game(C3D_RenderTarget *top, C3D_RenderTarget *bottom, bool busy
     if (busy && ui.mode == UI_MAP) {
         // Keep the last map frame (or the menu landscape before the first turn)
         // on screen without reading game state, overlaid with a calm status strip.
-        ProcessingReason reason = !fc3ds_server_is_ready() ? PROC_LOADING
-                                  : ui.saving              ? PROC_SAVING
-                                                           : PROC_TURN;
+        bool starting = !fc3ds_server_is_ready();
+        ProcessingReason reason = starting ? (fc3ds_server_is_saved_game() ? PROC_OPENING : PROC_LOADING)
+                                  : ui.saving ? PROC_SAVING
+                                              : PROC_TURN;
         begin_screen(top, GSP_SCREEN_HEIGHT_TOP, top_bg);
-        if (reason == PROC_LOADING) {
+        if (starting) {
             menu_scene_draw_top(g_options.anim_on);
         } else {
             map_draw_top_cached();
         }
         render_busy_strip(SCREEN_WIDTH_TOP, SCREEN_HEIGHT_TOP, reason, s_busy_start, g_options.anim_on);
         begin_screen(bottom, GSP_SCREEN_HEIGHT_BOTTOM, bottom_bg);
-        if (reason == PROC_LOADING) {
+        if (starting) {
             menu_scene_draw_bottom(g_options.anim_on);
         } else {
             map_draw_bottom_cached();

@@ -231,6 +231,11 @@ void fc3ds_server_begin_load_game(const char *filename)
     LightEvent_Signal(&s_ev_start_chosen);
 }
 
+bool fc3ds_server_is_saved_game(void)
+{
+    return s_pending_has_load;
+}
+
 bool fc3ds_server_is_ready(void)
 {
     return s_ready;

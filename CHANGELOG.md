@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+New:
+
+- **Units move:** they glide from tile to tile, also the units of others that you can see. Before, they jumped.
+- **Fights:** the attacker strikes, the loser goes up in a small explosion, and a number shows the hit points that the
+  winner has left: green if it is yours, red if it is not. With "Animations" off, only the number shows.
+
+Faster:
+
+- **Turns:** the autosave is written while you play on. Old autosaves are deleted at the same time. The game waits
+  0.7 s for a save, and not 1.3 to 2.2 s.
+- **Turns of the AI:** it rates technologies in half the time, with the same result.
+- **New Game and Load Game:** the game does not read 519 nations any more that no game uses.
+- `perf.log` shows which part of a turn or a start takes how long.
+
+Fixed:
+
+- While a saved game loads, the text says so. It was "Generating world...".
+
 ## v0.5.0 (2026-12-25)
 
 New:
