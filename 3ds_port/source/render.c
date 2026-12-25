@@ -25,11 +25,7 @@ static C2D_Text s_txt_goto_destination_hint;
 static C2D_Text s_txt_goto_cancel_hint;
 static C2D_Text s_txt_controls_hint_1;
 static C2D_Text s_txt_controls_hint_2;
-static C2D_Text s_txt_tap_row_hint;
-static C2D_Text s_txt_now_queue_hint;
 static C2D_Text s_txt_close;
-static C2D_Text s_txt_buy;
-static C2D_Text s_txt_y_unit_out;
 static C2D_Text s_txt_research_title;
 static C2D_Text s_txt_tax_science_title;
 static C2D_Text s_txt_gov_title;
@@ -181,11 +177,7 @@ void render_init(void)
     C2D_TextParse(&s_txt_goto_cancel_hint, s_staticTextBuf, "B, or tap the unit again: cancel");
     C2D_TextParse(&s_txt_controls_hint_1, s_staticTextBuf, "Pan: D-Pad/Circle   SELECT: find units");
     C2D_TextParse(&s_txt_controls_hint_2, s_staticTextBuf, "A: End Turn  L: Research  R: Rates");
-    C2D_TextParse(&s_txt_tap_row_hint, s_staticTextBuf, "Tap a row below: change build");
-    C2D_TextParse(&s_txt_now_queue_hint, s_staticTextBuf, "NOW (tap left) builds immediately; QUEUE (right) appends.");
     C2D_TextParse(&s_txt_close, s_staticTextBuf, "Close");
-    C2D_TextParse(&s_txt_buy, s_staticTextBuf, "Buy");
-    C2D_TextParse(&s_txt_y_unit_out, s_staticTextBuf, "Y: unit out");
     C2D_TextParse(&s_txt_research_title, s_staticTextBuf, "Research");
     C2D_TextParse(&s_txt_tax_science_title, s_staticTextBuf, "Tax & Science");
     C2D_TextParse(&s_txt_gov_title, s_staticTextBuf, "Government");
@@ -212,11 +204,7 @@ void render_init(void)
     C2D_TextOptimize(&s_txt_goto_cancel_hint);
     C2D_TextOptimize(&s_txt_controls_hint_1);
     C2D_TextOptimize(&s_txt_controls_hint_2);
-    C2D_TextOptimize(&s_txt_tap_row_hint);
-    C2D_TextOptimize(&s_txt_now_queue_hint);
     C2D_TextOptimize(&s_txt_close);
-    C2D_TextOptimize(&s_txt_buy);
-    C2D_TextOptimize(&s_txt_y_unit_out);
     C2D_TextOptimize(&s_txt_research_title);
     C2D_TextOptimize(&s_txt_tax_science_title);
     C2D_TextOptimize(&s_txt_gov_title);
@@ -1147,74 +1135,54 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
 // back to a "+N more" tail - the panel isn't scrollable (it's a non-touch,
 // D-Pad-free readout; L/R already drive garrison_sel, see ui_panels.c), so a
 // selection past this window scrolls the *window*, not the list.
-#define CITY_GARRISON_VISIBLE 3
-
-void render_city_top(const CityInfo *info, int garrison_sel)
+void render_clear_text(void)
 {
     C2D_TextBufClear(g_textBuf);
+}
 
-    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
-    u32 dim   = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
-    u32 label = C2D_Color32(0x8C, 0xA0, 0xB4, 0xFF);
-    char line[160]; // wide enough for "In city (N): <garrison names>"
+void render_draw_text(float x, float y, float scale, u32 color, const char *str)
+{
+    draw_text(x, y, scale, color, str);
+}
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, owner_color(info->owner));
-    C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
-    draw_text(8, 5, 0.8f, white, info->name[0] ? info->name : "?");
-    snprintf(line, sizeof(line), "Size %d", info->size);
-    draw_text(320, 8, 0.6f, white, line);
+void render_draw_text_z(float x, float y, float z, float scale, u32 color, const char *str)
+{
+    draw_text_z(x, y, z, scale, color, str);
+}
 
-    // surplus[] index order is documented on CityInfo: food,shield,trade,gold,lux,sci.
-    snprintf(line, sizeof(line), "Food %+d  Shield %+d  Trade %+d",
-             info->surplus[0], info->surplus[1], info->surplus[2]);
-    draw_text(8, 44, 0.6f, dim, line);
-    snprintf(line, sizeof(line), "Gold %+d  Lux %+d  Sci %+d",
-             info->surplus[3], info->surplus[4], info->surplus[5]);
-    draw_text(8, 68, 0.6f, dim, line);
+void render_draw_text_fit(float x, float y, float scale, float max_w, u32 color, const char *str)
+{
+    draw_text_fit(x, y, scale, max_w, color, str);
+}
 
-    snprintf(line, sizeof(line), "Food: %d/%d", info->food_stock, info->food_needed);
-    draw_text(8, 96, 0.6f, dim, line);
-    if (info->grow_turns >= 0) {
-        snprintf(line, sizeof(line), "grow in %d", info->grow_turns);
-    } else {
-        snprintf(line, sizeof(line), "not growing");
+void render_draw_hollow_rect(float x, float y, float w, float h, float thickness, u32 color)
+{
+    draw_hollow_rect(x, y, w, h, thickness, color);
+}
+
+void render_draw_overhead_terrain(TerrainType t, int draw_x, int draw_y, float z,
+                                  const C2D_ImageTint *tint)
+{
+    if (!g_spriteSheet) {
+        return;
     }
-    draw_text(150, 96, 0.55f, label, line);
-
-    snprintf(line, sizeof(line), "Building: %s", info->producing[0] ? info->producing : "?");
-    draw_text(8, 122, 0.6f, white, line);
-    snprintf(line, sizeof(line), "%d/%d shields (%d turns)",
-             info->shield_stock, info->prod_cost, info->prod_turns);
-    draw_text(8, 146, 0.55f, dim, line);
-
-    // Garrison: pov units in the city, one per line, highlighting the
-    // L/R-cycled ui_garrison_sel entry so "Y: take a unit out" acts on a
-    // specific unit, not always the first.
-    if (info->garrison_count > 0) {
-        snprintf(line, sizeof(line), "In city (%d):", info->garrison_count);
-        draw_text(8, 168, 0.5f, label, line);
-
-        int window = (garrison_sel / CITY_GARRISON_VISIBLE) * CITY_GARRISON_VISIBLE;
-        int shown = info->garrison_count - window;
-        if (shown > CITY_GARRISON_VISIBLE) shown = CITY_GARRISON_VISIBLE;
-        for (int i = 0; i < shown; i++) {
-            int idx = window + i;
-            bool sel = (idx == garrison_sel);
-            snprintf(line, sizeof(line), "%s%s", sel ? "> " : "  ", info->garrison_names[idx]);
-            draw_text(70, 168 + i * 11, 0.5f,
-                      sel ? C2D_Color32(0xFF, 0xE0, 0x60, 0xFF) : dim, line);
-        }
-        if (window + shown < info->garrison_count) {
-            snprintf(line, sizeof(line), "+%d more", info->garrison_count - (window + shown));
-            draw_text(70, 168 + shown * 11, 0.45f, label, line);
-        }
-    } else {
-        draw_text(8, 168, 0.5f, label, "In city: (no units)");
+    if (t == TERRAIN_OCEAN) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_u000_idx),
+                        draw_x, draw_y, z, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_r000_idx),
+                        draw_x + 15, draw_y, z, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_l000_idx),
+                        draw_x, draw_y + 15, z, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_d000_idx),
+                        draw_x + 15, draw_y + 15, z, tint, 1.0f, 1.0f);
+    } else if (t == TERRAIN_GRASSLAND) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grassland_idx),
+                        draw_x, draw_y, z, tint, 1.0f, 1.0f);
+    } else if (t > TERRAIN_GRASSLAND && t <= TERRAIN_ARCTIC) {
+        int sprite_idx = terrain_match_sprites[t][0];
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprite_idx),
+                        draw_x, draw_y, z, tint, 1.0f, 1.0f);
     }
-
-    C2D_DrawText(&s_txt_tap_row_hint, C2D_WithColor, 8, 212, 0.0f, 0.5f, 0.5f, label);
-    draw_text(8, 228, 0.5f, label,
-              info->garrison_count > 0 ? "B: Close  L/R: pick  Y: take out" : "B: Close");
 }
 
 void draw_scroll_list(int x, const ScrollRow *rows, int count)
@@ -1223,73 +1191,6 @@ void draw_scroll_list(int x, const ScrollRow *rows, int count)
         float y = PANEL_LIST_Y + i * PANEL_ROW_H;
         draw_text(x, y + 2, 0.45f, rows[i].color, rows[i].text);
     }
-}
-
-void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int scroll,
-                       const WorklistEntry *worklist, int worklist_n, bool queue_mode)
-{
-    C2D_TextBufClear(g_textBuf);
-
-    u32 white = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
-    u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
-    u32 cur   = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
-    char line[96];
-
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, info->name[0] ? info->name : "?");
-
-    // NOW/QUEUE toggle - switches what tapping a buildable
-    // row below does. Sits in the header band, well clear of the list/footer
-    // rows ui_panels.c hit-tests separately.
-    C2D_DrawRectSolid(CITY_TOGGLE_X, CITY_TOGGLE_Y, 0.0f, CITY_TOGGLE_W, CITY_TOGGLE_H,
-                      queue_mode ? C2D_Color32(0x80, 0x60, 0x20, 0xFF) : C2D_Color32(0x20, 0x60, 0x30, 0xFF));
-    draw_text(CITY_TOGGLE_X + 8, CITY_TOGGLE_Y + 4, 0.45f, white, queue_mode ? "QUEUE" : "NOW");
-
-    snprintf(line, sizeof(line), "Now: %s (%d/%d, %d turns)",
-             info->producing[0] ? info->producing : "?",
-             info->shield_stock, info->prod_cost, info->prod_turns);
-    draw_text(8, PANEL_HEADER_H + 4, 0.45f, white, line);
-    draw_text(8, PANEL_HEADER_H + 24, 0.45f, dim,
-              queue_mode ? "Tap: add to queue ->" : "Tap: build now ->");
-
-    // Buildable list (left column) - names truncated so they never run into
-    // the worklist column starting at CITY_WORKLIST_COL_X.
-    ScrollRow rows[PANEL_ROWS_VISIBLE];
-    int visible = 0;
-    for (int i = 0; i < PANEL_ROWS_VISIBLE; i++) {
-        int idx = scroll + i;
-        if (idx >= n) break;
-        const BuildOption *opt = &opts[idx];
-        snprintf(rows[visible].text, sizeof(rows[visible].text), "%s%.13s(%d)",
-                 opt->is_current ? "> " : "  ", opt->name, opt->cost);
-        rows[visible].color = opt->is_current ? cur : white;
-        visible++;
-    }
-    draw_scroll_list(8, rows, visible);
-
-    // Worklist column (right, "beside" the buildables list) - not
-    // independently scrollable, so only the first PANEL_ROWS_VISIBLE
-    // queued items show; "x" hints that tapping a row removes it.
-    C2D_DrawRectSolid(CITY_WORKLIST_COL_X - 4, PANEL_LIST_Y, 0.0f, 2,
-                      PANEL_ROW_H * PANEL_ROWS_VISIBLE, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
-    ScrollRow wrows[PANEL_ROWS_VISIBLE];
-    int wvisible = 0;
-    for (int i = 0; i < PANEL_ROWS_VISIBLE && i < worklist_n; i++) {
-        snprintf(wrows[wvisible].text, sizeof(wrows[wvisible].text), "x %.10s", worklist[i].name);
-        wrows[wvisible].color = dim;
-        wvisible++;
-    }
-    draw_scroll_list(CITY_WORKLIST_COL_X + 4, wrows, wvisible);
-
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    if (info->can_buy) {
-        snprintf(line, sizeof(line), "Buy (%d g)", info->buy_cost);
-        draw_text(12, PANEL_FOOTER_Y + 6, 0.55f, C2D_Color32(0x60, 0xE0, 0x60, 0xFF), line);
-    } else {
-        C2D_DrawText(&s_txt_buy, C2D_WithColor, 12, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, dim);
-    }
-    C2D_DrawText(&s_txt_y_unit_out, C2D_WithColor, 110, PANEL_FOOTER_Y + 8, 0.0f, 0.42f, 0.42f, dim);
-    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
 
 void render_civ_top(const CivInfo *civ, const char *title)

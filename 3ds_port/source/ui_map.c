@@ -168,6 +168,11 @@ void map_toast(const char *text)
     s_toast_frames = TOAST_FRAMES;
 }
 
+void map_draw_toast(void)
+{
+    if (s_toast_frames > 0) render_toast(s_toast_text);
+}
+
 void map_tick(bool busy)
 {
     if (s_toast_frames > 0) s_toast_frames--;
@@ -378,6 +383,7 @@ void map_reset(void)
     s_goto_x = s_goto_y = -1;
     s_shown_result = GAME_RUNNING;
     s_result.state = GAME_RUNNING;
+    city_panel_reset();
 }
 
 void map_refresh(void)

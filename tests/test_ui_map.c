@@ -54,6 +54,7 @@ bool is_pov_unit_owner(int owner) { return false; }
 int select_founder_on_tile(int x, int y) { return -1; }
 void tile_info_show_unit(TileInfo *info, int x, int y, int unit_id) {}
 void open_city(int city_id) {}
+void city_panel_reset(void) {}
 void open_panel(UiMode mode) {}
 void open_unit_menu(int unit_id, int x, int y, bool from_request) {}
 void open_unit_disband(int unit_id, int x, int y) {}

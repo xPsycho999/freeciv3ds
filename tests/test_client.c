@@ -23,6 +23,11 @@
 #include "city.h"
 #include "citytools.h"
 #include "cityturn.h"
+#include "improvement.h"
+#include "sanitycheck.h"
+#include "specialist.h"
+#include "citytools.h"
+#include "cityturn.h"
 #include "diplhand.h"
 #include "effects.h"
 #include "extras.h"
@@ -1845,6 +1850,301 @@ static void test_declare_war(struct player *pov)
     test_attack_after_declaration(pov, ai);
 }
 
+static int find_building(const CityBuilding *list, int n, int id)
+{
+    for (int i = 0; i < n; i++) {
+        if (list[i].id == id) return i;
+    }
+    return -1;
+}
+
+static int find_city_tile(const CityTilesInfo *info, int tile_id)
+{
+    for (int i = 0; i < info->count; i++) {
+        if (info->tiles[i].tile_id == tile_id) return i;
+    }
+    return -1;
+}
+
+static void drain_notice(char *out, size_t n)
+{
+    out[0] = '\0';
+    client_process_pending_actions();
+    freeciv_take_action_notice(out, n);
+}
+
+static void test_city_pages(struct player *pov)
+{
+    if (city_list_size(pov->cities) == 0) {
+        printf("  skipped: no city for city pages test\n");
+        return;
+    }
+    struct city *pcity = city_list_get(pov->cities, 0);
+    int orig_gold = pov->economic.gold;
+    int orig_size = city_size_get(pcity);
+    bool orig_did_sell = pcity->did_sell;
+
+    // Grow one step at a time so Freeciv updates nationality after each step.
+    for (int s = orig_size + 1; s <= 4; s++) {
+        city_change_size(pcity, s, pov, DEFAULT_SPECIALIST, "test");
+    }
+    auto_arrange_workers(pcity);
+    city_refresh(pcity);
+
+    // Happiness fields match the engine's feelings.
+    CityInfo cinfo;
+    get_city_info(pcity->id, &cinfo);
+    CHECK(cinfo.valid, "city info invalid");
+    CHECK(cinfo.happy == pcity->feel[CITIZEN_HAPPY][FEELING_FINAL]
+          && cinfo.content == pcity->feel[CITIZEN_CONTENT][FEELING_FINAL]
+          && cinfo.unhappy == pcity->feel[CITIZEN_UNHAPPY][FEELING_FINAL]
+          && cinfo.angry == pcity->feel[CITIZEN_ANGRY][FEELING_FINAL],
+          "CityInfo feelings don't match engine");
+    CHECK(cinfo.is_happy == city_happy(pcity)
+          && cinfo.is_unhappy == city_unhappy(pcity)
+          && cinfo.celebrating == city_celebrating(pcity)
+          && cinfo.in_disorder == (pcity->anarchy != 0),
+          "CityInfo happiness flags don't match engine");
+
+    // --- Buildings: sell, refuse second sale, refuse wonder ---
+    struct impr_type *temple = improvement_by_rule_name("Temple");
+    struct impr_type *granary = improvement_by_rule_name("Granary");
+    struct impr_type *pyramids = improvement_by_rule_name("Pyramids");
+    CHECK(temple && granary && pyramids, "classic improvements missing");
+    if (temple && granary && pyramids) {
+        bool had_temple = city_has_building(pcity, temple);
+        bool had_granary = city_has_building(pcity, granary);
+        bool had_pyramids = city_has_building(pcity, pyramids);
+        if (!had_temple) city_add_improvement(pcity, temple);
+        if (!had_granary) city_add_improvement(pcity, granary);
+        if (!had_pyramids) city_add_improvement(pcity, pyramids);
+        pcity->did_sell = FALSE;
+        city_refresh(pcity);
+
+        static CityBuilding blist[CITY_MAX_BUILDINGS];
+        int bn = get_city_buildings(pcity->id, blist, CITY_MAX_BUILDINGS);
+        int ti = find_building(blist, bn, improvement_number(temple));
+        int pi = find_building(blist, bn, improvement_number(pyramids));
+        CHECK(ti >= 0 && blist[ti].can_sell && blist[ti].sell_gold == impr_sell_gold(temple),
+              "Temple not listed as sellable with engine price (ti=%d)", ti);
+        CHECK(pi >= 0 && !blist[pi].can_sell && blist[pi].is_wonder && blist[pi].reason[0] != '\0',
+              "Pyramids wonder should be unsellable with reason (pi=%d)", pi);
+
+        char notice[40];
+        // Wonder refused.
+        freeciv_request_city_sell(pcity->id, improvement_number(pyramids));
+        drain_notice(notice, sizeof(notice));
+        CHECK(city_has_building(pcity, pyramids), "wonder was sold!");
+        CHECK(notice[0] != '\0', "refused wonder sale gave no notice");
+
+        // Normal sale: gold rises by exact price, building gone.
+        int gold_before = pov->economic.gold;
+        int price = impr_sell_gold(temple);
+        freeciv_request_city_sell(pcity->id, improvement_number(temple));
+        drain_notice(notice, sizeof(notice));
+        CHECK(!city_has_building(pcity, temple), "Temple still in city after selling");
+        CHECK(pov->economic.gold == gold_before + price,
+              "gold after sell: got %d, want %d (+%d)",
+              pov->economic.gold, gold_before + price, price);
+
+        // Second sale in same turn refused with notice.
+        bn = get_city_buildings(pcity->id, blist, CITY_MAX_BUILDINGS);
+        int gi = find_building(blist, bn, improvement_number(granary));
+        CHECK(gi >= 0 && !blist[gi].can_sell && blist[gi].reason[0] != '\0',
+              "Granary should be unsellable after first sale");
+        freeciv_request_city_sell(pcity->id, improvement_number(granary));
+        drain_notice(notice, sizeof(notice));
+        CHECK(city_has_building(pcity, granary), "second sale in same turn succeeded!");
+        CHECK(notice[0] != '\0', "refused second sale gave no notice");
+
+        if (!had_temple && city_has_building(pcity, temple)) city_remove_improvement(pcity, temple);
+        if (!had_granary && city_has_building(pcity, granary)) city_remove_improvement(pcity, granary);
+        if (!had_pyramids && city_has_building(pcity, pyramids)) city_remove_improvement(pcity, pyramids);
+    }
+
+    // --- Citizens: worked -> specialist -> worked, yield sum, auto-arrange ---
+    static CityTilesInfo tinfo;
+    get_city_tiles(pcity->id, &tinfo);
+    CHECK(tinfo.valid && tinfo.count == 21, "expected 21 tiles in classic radius, got %d", tinfo.count);
+
+    // Check tile yield sums agree with citizen_base (and surplus = prod - usage).
+    int sum_f = 0, sum_s = 0, sum_t = 0;
+    int worked_id = -1, center_id = -1;
+    for (int i = 0; i < tinfo.count; i++) {
+        if (tinfo.tiles[i].status == CITY_TILE_CENTER) {
+            center_id = tinfo.tiles[i].tile_id;
+            sum_f += tinfo.tiles[i].food;
+            sum_s += tinfo.tiles[i].shields;
+            sum_t += tinfo.tiles[i].trade;
+        } else if (tinfo.tiles[i].status == CITY_TILE_WORKED) {
+            if (worked_id < 0) worked_id = tinfo.tiles[i].tile_id;
+            sum_f += tinfo.tiles[i].food;
+            sum_s += tinfo.tiles[i].shields;
+            sum_t += tinfo.tiles[i].trade;
+        }
+    }
+    CHECK(sum_f == pcity->citizen_base[O_FOOD]
+          && sum_s == pcity->citizen_base[O_SHIELD]
+          && sum_t == pcity->citizen_base[O_TRADE],
+          "tile yields (%d,%d,%d) != citizen_base (%d,%d,%d)",
+          sum_f, sum_s, sum_t,
+          pcity->citizen_base[O_FOOD], pcity->citizen_base[O_SHIELD], pcity->citizen_base[O_TRADE]);
+
+    char notice[40];
+    if (worked_id >= 0) {
+        int specs_before = city_specialists(pcity);
+        freeciv_request_city_toggle_tile(pcity->id, worked_id);
+        drain_notice(notice, sizeof(notice));
+        get_city_tiles(pcity->id, &tinfo);
+        int wi = find_city_tile(&tinfo, worked_id);
+        CHECK(wi >= 0 && tinfo.tiles[wi].status == CITY_TILE_FREE,
+              "worked tile did not become free");
+        CHECK(city_specialists(pcity) == specs_before + 1,
+              "specialist count did not rise after freeing tile (%d -> %d)",
+              specs_before, city_specialists(pcity));
+
+        // Specialists: cycle to next allowed kind and refuse invalid id.
+        static CitySpecialist splist[CITY_MAX_SPECIALISTS];
+        int spn = get_city_specialists(pcity->id, splist, CITY_MAX_SPECIALISTS);
+        CHECK(spn >= 2, "expected at least 2 specialist kinds, got %d", spn);
+        int from_sp = -1, to_sp = -1;
+        for (int i = 0; i < spn; i++) {
+            if (splist[i].count > 0 && from_sp < 0) from_sp = splist[i].id;
+            else if (splist[i].allowed && to_sp < 0) to_sp = splist[i].id;
+        }
+        CHECK(from_sp >= 0 && to_sp >= 0, "no specialist pair to test");
+        if (from_sp >= 0 && to_sp >= 0) {
+            int fc_before = pcity->specialists[from_sp];
+            int tc_before = pcity->specialists[to_sp];
+            freeciv_request_city_change_specialist(pcity->id, from_sp, to_sp);
+            drain_notice(notice, sizeof(notice));
+            CHECK(pcity->specialists[from_sp] == fc_before - 1
+                  && pcity->specialists[to_sp] == tc_before + 1,
+                  "specialist did not change from %d to %d", from_sp, to_sp);
+
+            // Disallowed/invalid target refused with notice.
+            freeciv_request_city_change_specialist(pcity->id, to_sp, 99);
+            drain_notice(notice, sizeof(notice));
+            CHECK(notice[0] != '\0', "invalid specialist target gave no notice");
+            CHECK(pcity->specialists[to_sp] == tc_before + 1, "invalid specialist mutated city");
+        }
+
+        // Put the worker back on the same tile.
+        freeciv_request_city_toggle_tile(pcity->id, worked_id);
+        drain_notice(notice, sizeof(notice));
+        get_city_tiles(pcity->id, &tinfo);
+        wi = find_city_tile(&tinfo, worked_id);
+        CHECK(wi >= 0 && tinfo.tiles[wi].status == CITY_TILE_WORKED,
+              "free tile did not become worked again");
+        CHECK(city_specialists(pcity) == specs_before,
+              "specialist count did not drop back (%d != %d)",
+              city_specialists(pcity), specs_before);
+    } else {
+        CHECK(false, "size-4 city has no worked tile to toggle");
+    }
+
+    // Tile of another city cannot be taken.
+    struct tile *ctile = city_tile(pcity);
+    struct tile *other_tile = NULL;
+    for (int i = 0; i < tinfo.count && !other_tile; i++) {
+        if (tinfo.tiles[i].status == CITY_TILE_CENTER) continue;
+        struct tile *t = index_to_tile(&(wld.map), tinfo.tiles[i].tile_id);
+        if (t && !is_ocean_tile(t) && !tile_city(t)) {
+            other_tile = t;
+        }
+    }
+    if (other_tile) {
+        create_city(pov, other_tile, "TestOther", pov);
+        struct city *other = tile_city(other_tile);
+        if (other) {
+            struct tile *shared = NULL;
+            city_map_iterate(city_map_radius_sq_get(pcity), cidx, cx, cy) {
+                if (is_free_worked_index(cidx)) continue;
+                struct tile *t = city_map_to_tile(&(wld.map), ctile,
+                                                  city_map_radius_sq_get(pcity), cx, cy);
+                if (t && t != other_tile && city_map_includes_tile(other, t)
+                    && tile_worked(t) == other) {
+                    shared = t;
+                    break;
+                }
+            } city_map_iterate_end;
+            if (!shared) {
+                // Force one free overlapping tile to be worked by `other`.
+                city_map_iterate(city_map_radius_sq_get(pcity), cidx, cx, cy) {
+                    if (is_free_worked_index(cidx)) continue;
+                    struct tile *t = city_map_to_tile(&(wld.map), ctile,
+                                                      city_map_radius_sq_get(pcity), cx, cy);
+                    if (t && t != other_tile && city_map_includes_tile(other, t)
+                        && city_can_work_tile(other, t) && tile_worked(t) == NULL) {
+                        if (city_specialists(other) == 0) {
+                            city_change_size(other, city_size_get(other) + 1, pov,
+                                             DEFAULT_SPECIALIST, "test");
+                        }
+                        city_map_update_worker(other, t);
+                        normal_specialist_type_iterate(sp) {
+                            if (other->specialists[sp] > 0) {
+                                other->specialists[sp]--;
+                                break;
+                            }
+                        } normal_specialist_type_iterate_end;
+                        city_refresh(other);
+                        shared = t;
+                        break;
+                    }
+                } city_map_iterate_end;
+            }
+            if (shared) {
+                // Give pcity a specialist so the only blocker is `other`.
+                if (worked_id >= 0) {
+                    struct tile *wt = index_to_tile(&(wld.map), worked_id);
+                    if (wt && tile_worked(wt) == pcity && wt != shared) {
+                        city_map_update_empty(pcity, wt);
+                        pcity->specialists[DEFAULT_SPECIALIST]++;
+                        city_refresh(pcity);
+                    }
+                }
+                get_city_tiles(pcity->id, &tinfo);
+                int si = find_city_tile(&tinfo, tile_index(shared));
+                CHECK(si >= 0 && tinfo.tiles[si].status == CITY_TILE_OTHER_CITY,
+                      "shared tile worked by other city not marked OTHER_CITY");
+                freeciv_request_city_toggle_tile(pcity->id, tile_index(shared));
+                drain_notice(notice, sizeof(notice));
+                CHECK(tile_worked(shared) == other, "took tile from another city!");
+                CHECK(notice[0] != '\0', "taking other city's tile gave no notice");
+            }
+            remove_city(other);
+        }
+    }
+
+    // Center tile runs auto_arrange_workers() and leaves a valid city.
+    if (center_id >= 0) {
+        freeciv_request_city_toggle_tile(pcity->id, center_id);
+        drain_notice(notice, sizeof(notice));
+        city_refresh(pcity);
+        sanity_check_city(pcity);
+        int worked = 0;
+        city_map_iterate(city_map_radius_sq_get(pcity), cidx, cx, cy) {
+            if (is_free_worked_index(cidx)) continue;
+            struct tile *t = city_map_to_tile(&(wld.map), ctile,
+                                              city_map_radius_sq_get(pcity), cx, cy);
+            if (t && tile_worked(t) == pcity) worked++;
+        } city_map_iterate_end;
+        CHECK(worked + city_specialists(pcity) == city_size_get(pcity),
+              "after auto-arrange: %d worked + %d spec != size %d",
+              worked, city_specialists(pcity), city_size_get(pcity));
+    }
+
+    // Restore original city state.
+    pov->economic.gold = orig_gold;
+    pcity->did_sell = orig_did_sell;
+    if (city_size_get(pcity) != orig_size) {
+        city_change_size(pcity, orig_size, pov, DEFAULT_SPECIALIST, "test");
+    }
+    auto_arrange_workers(pcity);
+    city_refresh(pcity);
+    sanity_check_city(pcity);
+}
+
 // get_tile_water(): land has none, Ocean is shallow and Deep Ocean is deep.
 static void test_water(void)
 {
@@ -2479,6 +2779,7 @@ void freeciv3ds_process_pending_actions(void)
         test_move_busy_units(pov);
         test_ships(pov);
         test_declare_war(pov);
+        test_city_pages(pov);
         test_unit_menu(pov);
         test_water();
         test_save_names();
