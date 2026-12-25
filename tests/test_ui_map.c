@@ -61,8 +61,15 @@ void panel_open_options(bool in_game) {}
 void render_action_bar(void) {}
 void render_bottom_screen(int cx, int cy, int sx, int sy, int u, int tx, int ty, int gx, int gy) {}
 void render_iso_map(int cx, int cy, int sx, int sy, int u, int gx, int gy) {}
+void render_iso_draw_cached(void) {}
+bool render_iso_has_cache(void) { return false; }
 bool render_iso_ready(void) { return true; }
+void render_bottom_screen_cached(void) {}
+bool render_bottom_has_cache(void) { return false; }
+void render_top_screen_cached(void) {}
+void render_turn_banner(const char *text, uint32_t start, bool animate) {}
 void render_toast(const char *text) {}
+void render_toast_at(const char *text, float y_offset) { render_toast(text); }
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sx, int sy, int u,
                        int tx, int ty, bool armed, int cx, int cy) {}
 

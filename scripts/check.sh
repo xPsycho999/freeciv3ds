@@ -26,13 +26,19 @@ $CC -Werror=frame-larger-than=8192 -Dfreeciv3ds_process_pending_actions=client_p
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
 $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \
-    3ds_port/source/ui_map.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
+    3ds_port/source/ui_map.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_unit_menu.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
+    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_newgame.c \
-    3ds_port/source/ui_menu.c 3ds_port/source/newgame.c -o "$OUT/test_newgame"
+    3ds_port/source/ui_menu.c 3ds_port/source/ui_anim.c 3ds_port/source/newgame.c -o "$OUT/test_newgame"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_scores.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/view.c -o "$OUT/test_scores"
+    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_scores"
+python3 tests/preview/gen.py 3ds_port/gfx "$FC/data/themes/gui-sdl2/human/DejaVuSans.ttf" "$OUT"
+gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I"$OUT" -I3ds_port/source tests/test_anim.c \
+    3ds_port/source/ui_anim.c 3ds_port/source/menu_scene.c 3ds_port/source/ui_menu.c \
+    3ds_port/source/newgame.c 3ds_port/source/options.c 3ds_port/source/view.c \
+    3ds_port/source/render.c 3ds_port/source/render_iso.c 3ds_port/source/render_iso_terrain.c \
+    3ds_port/source/render_iso_objects.c -lm -o "$OUT/test_anim"
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c 3ds_port/source/newgame.c -o "$OUT/newgame.o"
@@ -57,6 +63,8 @@ echo "== new game: $("$OUT/test_newgame" | tail -3 | tr '\n' ' ')"
 "$OUT/test_newgame" > /dev/null || status=1
 echo "== scores: $("$OUT/test_scores" | tail -3 | tr '\n' ' ')"
 "$OUT/test_scores" > /dev/null || status=1
+echo "== anim: $("$OUT/test_anim" | tail -3 | tr '\n' ' ')"
+"$OUT/test_anim" > /dev/null || status=1
 run() { # <name> <serv file> <turns> [mode]
   # The 3DS build only has gzip. rulesetdir resets this, so set it afterwards.
   sed 's/^start$/set compresstype LIBZ\nstart/' "3ds_port/romfs/$2" > "$OUT/$1.serv"
