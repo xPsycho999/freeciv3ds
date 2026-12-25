@@ -290,25 +290,25 @@ typedef struct {
 
 // A move or a fight that the player can see, for the animations on the map.
 // Positions are map tiles as in get_tile_info().
-typedef enum { MAP_EVENT_MOVE, MAP_EVENT_COMBAT } MapEventType;
+typedef enum { UNIT_EVENT_MOVE, UNIT_EVENT_COMBAT } UnitEventType;
 typedef struct {
     int  id;
     int  owner;    // player index
     int  x, y;     // before the move, or where it fights
     int  hp;       // after the fight: 0 for the one that lost
     char name[48]; // as in TileInfo.unit_name
-} MapEventUnit;
+} EventUnit;
 typedef struct {
-    MapEventType type;
-    MapEventUnit unit;     // the one that moved, or the attacker
-    MapEventUnit defender; // MAP_EVENT_COMBAT only
-    int to_x, to_y;        // MAP_EVENT_MOVE only. Can be far away, after a teleport
-} MapEvent;
+    UnitEventType type;
+    EventUnit unit;     // the one that moved, or the attacker
+    EventUnit defender; // UNIT_EVENT_COMBAT only
+    int to_x, to_y;        // UNIT_EVENT_MOVE only. Can be far away, after a teleport
+} UnitEvent;
 
 // Takes the oldest event. Main thread only, but at any time, also while the
 // server is busy: the engine puts each one here the moment it happens. When
 // nobody takes them, new ones are lost.
-bool freeciv_take_map_event(MapEvent *out);
+bool freeciv_take_unit_event(UnitEvent *out);
 
 // Enumerate sdmc:/3ds/freeciv/saves for *.sav.gz files, newest-first by
 // mtime. Returns the count written, capped at max. Plain filesystem read -
