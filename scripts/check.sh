@@ -63,7 +63,11 @@ $CC -c "$FC/server/srv_main.c" -o "$OUT/srv_main.o"
 (cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -o "$OUT/test_client" "$OUT"/*.o \
    ./libfreeciv-srv.la ../common/libfreeciv.la ../dependencies/cvercmp/libcvercmp.la -lm)
 
-export FREECIV_DATA_PATH=$FC/data HOME=$OUT
+# The same data as on the console, with the core nations only.
+mkdir "$OUT/data"
+(cd "$FC/data" && cp -r classic default nation override *.serv "$OUT/data/")
+python3 scripts/trim_nations.py "$OUT/data"
+export FREECIV_DATA_PATH=$OUT/data HOME=$OUT
 status=0
 echo "== view: $("$OUT/test_view" | tail -3 | tr '\n' ' ')"
 "$OUT/test_view" > /dev/null || status=1

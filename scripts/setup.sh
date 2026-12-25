@@ -75,6 +75,7 @@ if [ ! -d ../3ds_port/romfs/data ]; then
   cp data/*.serv data/*.modpack ../3ds_port/romfs/data/
   find ../3ds_port/romfs/data \( -name 'Makefile*' -o -name .gitignore -o -name '*.png' \) -delete
 fi
+python3 ../scripts/trim_nations.py ../3ds_port/romfs/data
 
 # The music is converted last, so if it is there, so is everything else.
 if [ ! -f ../3ds_port/romfs/data/stdsounds/CullamBruce-Lockhart--Dawning_Fanfare.wav ]; then
