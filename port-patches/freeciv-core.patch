@@ -284,7 +284,7 @@ index a8530f8..91a28b4 100644
  
    fc_sockaddr_list_destroy(list);
 diff --git a/server/srv_main.c b/server/srv_main.c
-index 6eae94b..fc69b41 100644
+index 6eae94b..0eddcdb 100644
 --- a/server/srv_main.c
 +++ b/server/srv_main.c
 @@ -3607,6 +3607,12 @@ void server_game_free(void)
@@ -313,30 +313,25 @@ index 6eae94b..fc69b41 100644
      }
  
      /* Remain in S_S_OVER until players log out */
-@@ -3664,8 +3676,23 @@ void fc__noreturn srv_main(void)
+@@ -3664,6 +3676,18 @@ void fc__noreturn srv_main(void)
      server_game_init(FALSE);
      mapimg_reset();
      sz_strlcpy(game.server.orig_game_version, freeciv_datafile_version());
 +#if defined(__3DS__) || defined(FC3DS_TEST)
-+    /* 3DS: as in srv_prepare(). Loading the default ruleset first is slow. */
-+    if (srvarg.ruleset != nullptr) {
-+      sz_strlcpy(game.server.rulesetdir, srvarg.ruleset);
++    /* 3DS: the player is in the start menu. This returns when the next game is
++     * chosen, with its script, ruleset and saved game in srvarg. The rest is as
++     * in srv_prepare(). */
++    freeciv3ds_next_game();
++    set_server_state(S_S_INITIAL); /* else it refuses to load */
++    sz_strlcpy(game.server.rulesetdir, srvarg.ruleset);
++    if (srvarg.load_filename[0] != '\0'
++        && load_command(nullptr, srvarg.load_filename, FALSE, TRUE)) {
++      continue;
 +    }
 +#endif
      load_rulesets(nullptr, nullptr, FALSE, nullptr, TRUE, FALSE, TRUE);
      game.info.is_new_game = TRUE;
-+#if defined(__3DS__) || defined(FC3DS_TEST)
-+    /* 3DS: the player is in the start menu. This returns when the next game is
-+     * chosen, with its script and saved game in srvarg. */
-+    freeciv3ds_next_game();
-+    if (srvarg.load_filename[0] != '\0') {
-+      set_server_state(S_S_INITIAL); /* else it refuses to load */
-+      (void) load_command(nullptr, srvarg.load_filename, FALSE, TRUE);
-+    }
-+#endif
    } while (TRUE);
- 
-   /* Technically, we won't ever get here. We exit via server_quit(). */
 diff --git a/server/unithand.c b/server/unithand.c
 index 015749b..6594bbe 100644
 --- a/server/unithand.c

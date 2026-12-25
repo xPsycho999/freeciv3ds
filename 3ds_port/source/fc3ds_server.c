@@ -252,7 +252,9 @@ void fc3ds_server_shutdown(void)
     // If it waits for the start menu, or gets there: quit instead of a game.
     LightEvent_Signal(&s_ev_start_chosen);
 
-    threadJoin(s_srv_thread, 5ULL * 1000 * 1000 * 1000);
+    // Freeing a game or an AI turn can take some seconds. Tearing down romfs and the
+    // SD card under a running server would crash.
+    threadJoin(s_srv_thread, 20ULL * 1000 * 1000 * 1000);
     s_quitting = false;
 }
 
