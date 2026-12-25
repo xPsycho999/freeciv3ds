@@ -55,8 +55,10 @@ Not verified on hardware:
 - **Multiplayer**, in this order:
   1. Hotseat is done: 2 to 4 people on one console (`ui_hotseat.c`). A saved game does not know whose turn it was, so
      the first person starts after loading. Not tested on hardware yet: HOME on the screen between two people.
-  2. 3DS to 3DS, over local wireless or Wi-Fi. One console runs the game. The others only show it and send commands, with
-     a small protocol of our own and not the one of Freeciv.
+  2. Several consoles work in Azahar (`multiplayer.c`, `host.c`, `guest.c`). The host runs the engine. A guest has none:
+     the linker sends the calls of `remote_calls.h` to `guest.c`, which asks the host. `tests/test_remote.c` compares
+     each answer with the engine. Not known until it runs on hardware: the search for hosts over Wi-Fi (Azahar drops
+     broadcasts), local wireless while the socket service is open, HOME and sleep during a game, and the speed.
   3. Experimental: a small DS program as a viewer for a 3DS without custom firmware. It is not known yet if such a console
      can start it.
 

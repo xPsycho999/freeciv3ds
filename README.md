@@ -62,7 +62,8 @@ The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 
 This part of Freeciv is not in this client yet:
 
-- Multiplayer over a network. Up to four people can take turns at one console.
+- A tested multiplayer. A game over Wi-Fi or local wireless for up to four consoles is there, but it is
+  experimental: nobody has played it on two real consoles yet. Up to four people can also take turns at one console.
 
 ## How it works
 

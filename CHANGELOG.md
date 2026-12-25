@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased: multiplayer (experimental)
+
+New:
+
+- **Several consoles in one game:** "Multiplayer" in the start menu. One console is the host, up to three join. All need the
+  same version of the game. It was tested with two emulators, not yet with two real consoles.
+- **Two kinds of connection:** Wi-Fi through a router, or local wireless from console to console. Local wireless is
+  **experimental and not tested on real hardware**.
+- **Rules for the turns:** all together (as in Freeciv) or one after the other, a time limit, and a rest for units, so
+  that nobody moves the same unit at the end of one turn and at once at the start of the next.
+- Who loses the connection can join again and goes on with the same nation. The others do not wait for them.
+- Only the host saves. The host can start a saved game in the lobby.
+
 ## Unreleased: hotseat
 
 New:
