@@ -1651,6 +1651,8 @@ void render_toast(const char *text)
 // enum diplstate_type's 0..5 values (see PlayerOption's comment in
 // game_loop.h) as short display labels - render.c doesn't include
 // freeciv's player.h, same reasoning as TechNode.state staying a plain int.
+#define DIPLO_STATE_WAR 1 // enum diplstate_type's DS_WAR, as diplstate_name() numbers it
+
 static const char *diplstate_name(int ds)
 {
     switch (ds) {
@@ -1664,7 +1666,37 @@ static const char *diplstate_name(int ds)
     }
 }
 
-void render_diplomacy_top(int stage, const char *counterpart_name, const DiploInfo *diplo)
+// The state with the turns left, and what ending it would do, on the top screen.
+static void draw_diplo_state(const DiploState *state, u32 white, u32 dim)
+{
+    char line[96];
+    if (state->turns_left > 0) {
+        snprintf(line, sizeof(line), "%s, %d turn%s left", diplstate_name(state->state),
+                 state->turns_left, state->turns_left == 1 ? "" : "s");
+    } else {
+        snprintf(line, sizeof(line), "%s", diplstate_name(state->state));
+    }
+    draw_text(8, 122, 0.65f, white, line);
+
+    if (state->cancel_state == state->state) {
+        return; // at war, no contact or a team: nothing to end
+    }
+    switch (state->cancel) {
+    case CANCEL_ALLOWED:
+        snprintf(line, sizeof(line), "Ending it: %s", diplstate_name(state->cancel_state));
+        break;
+    case CANCEL_SENATE:
+        snprintf(line, sizeof(line), "The senate blocks ending it");
+        break;
+    default:
+        snprintf(line, sizeof(line), "Ending it is not possible");
+        break;
+    }
+    draw_text(8, 146, 0.55f, dim, line);
+}
+
+void render_diplomacy_top(int stage, const char *counterpart_name, const DiploInfo *diplo,
+                          const DiploState *state)
 {
     C2D_TextBufClear(g_textBuf);
 
@@ -1689,20 +1721,51 @@ void render_diplomacy_top(int stage, const char *counterpart_name, const DiploIn
         snprintf(line, sizeof(line), "%d clause%s proposed", diplo->clause_count,
                  diplo->clause_count == 1 ? "" : "s");
         draw_text(8, 96, 0.55f, dim, line);
+        draw_diplo_state(state, white, dim);
     }
 
-    draw_text(8, 218, 0.5f, label, "B: Close");
+    draw_text(8, 218, 0.5f, label, stage == 3 ? "B: No" : "B: Close");
+}
+
+// The question of stage 3. It names the step, the result is one line, and
+// Yes and No are the two big buttons.
+static void draw_diplo_question(const char *counterpart_name, const DiploState *state)
+{
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
+    u32 red    = C2D_Color32(0xA8, 0x28, 0x28, 0xFF);
+    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+    char line[96];
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    if (state->cancel_state == DIPLO_STATE_WAR) {
+        snprintf(line, sizeof(line), "Declare war on %s?", counterpart_name);
+    } else {
+        snprintf(line, sizeof(line), "End alliance with %s?", counterpart_name);
+    }
+    draw_text_fit(8, 5, 0.6f, 304.0f, white, line);
+
+    snprintf(line, sizeof(line), "Result: %s", diplstate_name(state->cancel_state));
+    draw_text(8, 60, 0.6f, dim, line);
+
+    C2D_DrawRectSolid(DIPLO_YES_X, DIPLO_YESNO_Y, 0.0f, DIPLO_YESNO_W, DIPLO_YESNO_H, red);
+    draw_text(DIPLO_YES_X + 50, DIPLO_YESNO_Y + 22, 0.9f, white, "Yes");
+    C2D_DrawRectSolid(DIPLO_NO_X, DIPLO_YESNO_Y, 0.0f, DIPLO_YESNO_W, DIPLO_YESNO_H, steel);
+    draw_text(DIPLO_NO_X + 52, DIPLO_YESNO_Y + 22, 0.9f, white, "No");
+
+    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
 }
 
 void render_diplomacy_panel(int stage, const char *counterpart_name,
                             const PlayerOption *players, int player_count, int scroll,
-                            const DiploInfo *diplo)
+                            const DiploInfo *diplo, const DiploState *state)
 {
     C2D_TextBufClear(g_textBuf);
 
     u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
     u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
     u32 accent = C2D_Color32(0x60, 0xE0, 0x60, 0xFF);
+    u32 red    = C2D_Color32(0xA8, 0x28, 0x28, 0xFF);
     char line[64];
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
@@ -1727,8 +1790,25 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
         return;
     }
 
+    if (stage == 3) {
+        draw_diplo_question(counterpart_name, state);
+        draw_text(8, PANEL_FOOTER_Y + 6, 0.5f, dim, "B: No");
+        return;
+    }
+
+    // The name is shrunk, not cut, so that it never runs under the button.
     snprintf(line, sizeof(line), "%.24s", counterpart_name);
-    draw_text(8, 5, 0.6f, white, line);
+    draw_text_fit(8, 5, 0.6f, DIPLO_CANCEL_BTN_X - 16.0f, white, line);
+
+    // The red button ends the state by one step. Grey: the engine says no
+    // right now, and the top screen says why.
+    if (state->cancel_state != state->state) {
+        bool ok = state->cancel == CANCEL_ALLOWED;
+        C2D_DrawRectSolid(DIPLO_CANCEL_BTN_X, DIPLO_CANCEL_BTN_Y, 0.0f, DIPLO_CANCEL_BTN_W,
+                          DIPLO_CANCEL_BTN_H, ok ? red : C2D_Color32(0x50, 0x50, 0x50, 0xFF));
+        draw_text(DIPLO_CANCEL_BTN_X + 6, DIPLO_CANCEL_BTN_Y + 5, 0.5f, ok ? white : dim,
+                  state->cancel_state == DIPLO_STATE_WAR ? "Declare war" : "End alliance");
+    }
 
     // Fixed add-clause menu (no sub-picker beyond
     // "which type" - Gold is GOLD_OFFER in ui_panels.c).
