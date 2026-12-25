@@ -298,12 +298,14 @@ void render_handoff_panel(const HumanInfo *next, bool enabled);
 // fc3ds_server_begin_new_game()/_begin_load_game(), fc3ds_server.h) - drawn
 // on the bottom screen only, same as every other touch-driven panel here.
 #define STARTMENU_BTN_W   200
-#define STARTMENU_BTN_H   40
+#define STARTMENU_BTN_H   34
 #define STARTMENU_BTN_X   ((320 - STARTMENU_BTN_W) / 2)
-// Three buttons: the last one ends at y=216, above the "Tap to choose" hint.
-#define STARTMENU_NEW_Y   64
-#define STARTMENU_LOAD_Y  (STARTMENU_NEW_Y + STARTMENU_BTN_H + 16)
-#define STARTMENU_OPT_Y   (STARTMENU_LOAD_Y + STARTMENU_BTN_H + 16)
+// Four buttons fill y=44..210 between the header (36) and the bottom hint (218).
+#define STARTMENU_GAP     10
+#define STARTMENU_NEW_Y   44
+#define STARTMENU_LOAD_Y  (STARTMENU_NEW_Y + STARTMENU_BTN_H + STARTMENU_GAP)
+#define STARTMENU_MP_Y    (STARTMENU_LOAD_Y + STARTMENU_BTN_H + STARTMENU_GAP)
+#define STARTMENU_OPT_Y   (STARTMENU_MP_Y + STARTMENU_BTN_H + STARTMENU_GAP)
 
 void render_start_menu(void);
 void render_start_menu_anim(uint32_t start_frame, bool animate, int pressed_btn);
@@ -327,6 +329,9 @@ void render_newgame_top(const NewGameConfig *cfg, int row);
 void render_newgame_setup(const NewGameConfig *cfg, int selected_row);
 // who: the person that chooses, from 0. A nation that an earlier one has is grey.
 void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int scroll, int total);
+// Shared nation picker list. is_taken returns true for nations that cannot be chosen.
+void render_nation_picker_ex(const char *title, bool (*is_taken)(int nation, void *ctx),
+                             void *ctx, int selected, int scroll, int total);
 
 // ---- Options panel (ui_panels.c builds the rows) ----
 // Each option has two choices side by side, so that both can be seen.

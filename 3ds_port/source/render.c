@@ -1970,9 +1970,13 @@ void render_start_menu_anim(uint32_t start_frame, bool animate, int pressed_btn)
     C2D_DrawRectSolid(0, 34, Z, 320, 2, border);
     C2D_DrawText(&s_txt_title, C2D_WithColor, 12, 6, Z, 0.72f, 0.72f, white);
 
-    static const int BTN_Y[3] = { STARTMENU_NEW_Y, STARTMENU_LOAD_Y, STARTMENU_OPT_Y };
-    static const char *const BTN_LABELS[3] = { "New Game", "Load Game", "Options" };
-    for (int i = 0; i < 3; i++) {
+    static const int BTN_Y[4] = {
+        STARTMENU_NEW_Y, STARTMENU_LOAD_Y, STARTMENU_MP_Y, STARTMENU_OPT_Y
+    };
+    static const char *const BTN_LABELS[4] = {
+        "New Game", "Load Game", "Multiplayer", "Options"
+    };
+    for (int i = 0; i < 4; i++) {
         uint32_t btn_start = start_frame + (uint32_t)(i * UI_ANIM_MENU_STAGGER);
         float dx = ui_anim_slide_offset(btn_start, UI_ANIM_MENU_BTN_FRAMES,
                                         UI_ANIM_MENU_SLIDE_PX, animate);
@@ -1993,12 +1997,13 @@ void render_start_menu_anim(uint32_t start_frame, bool animate, int pressed_btn)
                           pressed ? gold : C2D_Color32(0x14, 0x1C, 0x28, 0xFF));
 
         C2D_Text lbl;
-        float lw = 0.0f;
+        float lw = 0.0f, lh = 0.0f;
         C2D_TextParse(&lbl, g_textBuf, BTN_LABELS[i]);
         C2D_TextOptimize(&lbl);
-        C2D_TextGetDimensions(&lbl, 0.65f, 0.65f, &lw, NULL);
+        C2D_TextGetDimensions(&lbl, 0.60f, 0.60f, &lw, &lh);
         C2D_DrawText(&lbl, C2D_WithColor,
-                     bx + (STARTMENU_BTN_W - lw) * 0.5f, by + 10, Z, 0.65f, 0.65f,
+                     bx + (STARTMENU_BTN_W - lw) * 0.5f,
+                     by + (STARTMENU_BTN_H - lh) * 0.5f, Z, 0.60f, 0.60f,
                      pressed ? gold : white);
     }
 
@@ -2230,7 +2235,19 @@ void render_handoff_panel(const HumanInfo *next, bool enabled)
     p_text_fit(8, PANEL_FOOTER_Y + 6, 0.5f, 304.0f, dim, "A or tap: show my map");
 }
 
-void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int scroll, int total)
+typedef struct {
+    const NewGameConfig *cfg;
+    int who;
+} NewGameTakenCtx;
+
+static bool newgame_is_nation_taken(int nation, void *ctx)
+{
+    const NewGameTakenCtx *t = ctx;
+    return newgame_nation_taken_by(t->cfg, t->who, nation) >= 0;
+}
+
+void render_nation_picker_ex(const char *title, bool (*is_taken)(int nation, void *ctx),
+                             void *ctx, int selected, int scroll, int total)
 {
     C2D_TextBufClear(g_textBuf);
 
@@ -2243,11 +2260,7 @@ void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int s
         p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
     }
     p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
-    char title[40] = "Choose Nation";
-    if (cfg->humans > 1) {
-        snprintf(title, sizeof(title), "Nation of Player %d", who + 1);
-    }
-    p_text(8, 5, 0.6f, white, title);
+    p_text_fit(8, 5, 0.6f, 304.0f, white, title && title[0] ? title : "Choose Nation");
     p_text(8, 42, 0.45f, dim, "Tap a nation, or D-Pad + A. L/R: page");
 
     if (total > PANEL_ROWS_VISIBLE) {
@@ -2269,7 +2282,7 @@ void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int s
             p_rect(4, y, 0.0f, row_w, PANEL_ROW_H - 2, steel);
             p_rect(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
         }
-        bool taken = newgame_nation_taken_by(cfg, who, idx) >= 0;
+        bool taken = is_taken && is_taken(idx, ctx);
         p_text_fit(12, y + 2, 0.48f, row_w - 16.0f, taken ? dim : is_sel ? accent : white,
                    newgame_nation_name(idx));
     }
@@ -2287,6 +2300,16 @@ void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int s
     p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     p_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Back");
     p_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
+}
+
+void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int scroll, int total)
+{
+    char title[40] = "Choose Nation";
+    if (cfg->humans > 1) {
+        snprintf(title, sizeof(title), "Nation of Player %d", who + 1);
+    }
+    NewGameTakenCtx ctx = { .cfg = cfg, .who = who };
+    render_nation_picker_ex(title, newgame_is_nation_taken, &ctx, selected, scroll, total);
 }
 
 // A text of up to two lines.
