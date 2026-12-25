@@ -14,8 +14,9 @@ with five AI civs to turn 31.
 The isometric view passed a hardware test on 2026-12-25 on a New 3DS XL: scrolling in a turn 78 save,
 switching the view in a game, moving units, tapping cities, ending turns, and HOME suspend and resume.
 The frame rate was judged by eye, not measured. Moving fortified and working units with the D-Pad was
-confirmed the same day. So were the end of a game with the scores, HOME on the end screen, and 25 turns of a
-new game from the setup screen.
+confirmed the same day. So were the end of a game with the scores, HOME on the end screen, 25 turns of a new
+game from the setup screen, and the way back to the main menu: loading a save after a game, a new game after
+that, HOME in it, and quitting right after leaving.
 
 ## Open issues
 
@@ -28,9 +29,6 @@ new game from the setup screen.
 
 Not verified on hardware:
 
-- Several games in one run: the server frees a game and waits in `freeciv3ds_next_game()` for the next one.
-  In Azahar four games in a row work, and on a PC a game leaves about 2 KB behind.
-- A Large map with five opponents: memory, turn time, and drawing.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never
