@@ -138,7 +138,13 @@ static void frame(void)
     usleep(1000);
 }
 
-#define WAIT_FOR(cond, ms) ({ uint32_t end = now() + (ms); while (!(cond) && (int32_t)(end - now()) > 0) frame(); (cond); })
+// The condition can take something away, so it must not be asked again after a yes.
+#define WAIT_FOR(cond, ms) ({ \
+    uint32_t end_ms = now() + (ms); \
+    bool yes; \
+    while (!(yes = (cond)) && (int32_t)(end_ms - now()) > 0) frame(); \
+    yes; \
+})
 
 static void truth(const RemoteQuery *q, Truth *t)
 {

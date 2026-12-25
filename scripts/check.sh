@@ -75,7 +75,7 @@ $CC -c 3ds_port/source/turns.c -o "$OUT/turns.o"
 $CC -c 3ds_port/source/newgame.c -o "$OUT/newgame.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
 $CC -c tests/test_remote.c -o "$OUT/test_remote.o"
-for f in remote host guest multiplayer net_link turns; do
+for f in remote host guest multiplayer net_link net_dgram turns; do
   $CC -Werror=frame-larger-than=8192 -c "3ds_port/source/$f.c" -o "$OUT/$f.o"
 done
 GUEST_WRAPPED=$(sed -n 's/^REMOTE_CALL(\(.*\))$/-Wl,--wrap=\1/p' 3ds_port/source/remote_calls.h)
