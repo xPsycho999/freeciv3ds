@@ -8,6 +8,7 @@
 #include "options.h"
 #include "render.h"
 #include "render_iso.h"
+#include "ui_anim.h"
 #include "view.h"
 
 #define TOAST_FRAMES 90 // 1.5s
@@ -33,6 +34,10 @@ static HudInfo      s_hud;
 static int          s_goto_x = -1, s_goto_y = -1; // unit_id's destination, -1 if none
 static GameResult   s_result;
 static GameEndState s_shown_result = GAME_RUNNING;
+static int          s_last_turn = 0;
+static uint32_t     s_banner_start = 0;
+static bool         s_banner_active = false;
+static char         s_turn_banner[64] = "";
 
 static bool game_ended(void)
 {
@@ -180,6 +185,17 @@ void map_tick(bool busy)
     int req_unit, req_x, req_y;
     bool have_req = freeciv_take_menu_request(&req_unit, &req_x, &req_y);
     get_game_result(&s_result);
+    if (s_result.turn > 0 && s_result.turn != s_last_turn) {
+        s_last_turn = s_result.turn;
+        if (s_result.year[0]) {
+            snprintf(s_turn_banner, sizeof(s_turn_banner), "Turn %d - %s",
+                     s_result.turn, s_result.year);
+        } else {
+            snprintf(s_turn_banner, sizeof(s_turn_banner), "Turn %d", s_result.turn);
+        }
+        s_banner_start = ui_anim_frame();
+        s_banner_active = true;
+    }
     if (s_result.state == GAME_RUNNING) {
         s_shown_result = GAME_RUNNING;
     } else if (s_result.state != s_shown_result) {
@@ -378,6 +394,9 @@ void map_reset(void)
     s_goto_x = s_goto_y = -1;
     s_shown_result = GAME_RUNNING;
     s_result.state = GAME_RUNNING;
+    s_last_turn = 0;
+    s_banner_active = false;
+    s_turn_banner[0] = '\0';
 }
 
 void map_refresh(void)
@@ -411,10 +430,38 @@ void map_refresh(void)
     }
 }
 
+static float toast_y_offset(void)
+{
+    if (!g_options.anim_on) {
+        return 0.0f;
+    }
+    int elapsed = TOAST_FRAMES - s_toast_frames;
+    if (elapsed < UI_ANIM_TOAST_IN) {
+        float t = ui_anim_ease_out((float)elapsed / (float)UI_ANIM_TOAST_IN);
+        return -34.0f * (1.0f - t);
+    }
+    if (s_toast_frames < UI_ANIM_TOAST_OUT) {
+        float t = ui_anim_ease_in((float)(UI_ANIM_TOAST_OUT - s_toast_frames)
+                                  / (float)UI_ANIM_TOAST_OUT);
+        return -34.0f * t;
+    }
+    return 0.0f;
+}
+
+static void draw_toast_if_active(void)
+{
+    if (s_toast_frames > 0) {
+        render_toast_at(s_toast_text, toast_y_offset());
+    }
+}
+
 void map_draw_top(void)
 {
     render_top_screen(s_have_sel ? &s_sel_info : NULL, &s_hud, ui.sel_x, ui.sel_y, ui.unit_id,
                       s_touch_px, s_touch_py, ui.goto_armed, ui.cam_x, ui.cam_y);
+    if (s_banner_active) {
+        render_turn_banner(s_turn_banner, s_banner_start, g_options.anim_on);
+    }
 }
 
 void map_draw_bottom(void)
@@ -426,5 +473,24 @@ void map_draw_bottom(void)
                              s_touch_px, s_touch_py, s_goto_x, s_goto_y);
     }
     render_action_bar();
-    if (s_toast_frames > 0) render_toast(s_toast_text);
+    draw_toast_if_active();
+}
+
+void map_draw_top_cached(void)
+{
+    render_top_screen_cached();
+    if (s_banner_active) {
+        render_turn_banner(s_turn_banner, s_banner_start, g_options.anim_on);
+    }
+}
+
+void map_draw_bottom_cached(void)
+{
+    if (g_view == VIEW_ISO && render_iso_ready() && render_iso_has_cache()) {
+        render_iso_draw_cached();
+    } else if (render_bottom_has_cache()) {
+        render_bottom_screen_cached();
+    }
+    render_action_bar();
+    draw_toast_if_active();
 }

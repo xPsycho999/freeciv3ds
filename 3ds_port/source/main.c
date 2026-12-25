@@ -7,9 +7,11 @@
 
 #include "game_loop.h"
 #include "fc3ds_server.h"
+#include "menu_scene.h"
 #include "options.h"
 #include "render.h"
 #include "render_iso.h"
+#include "ui_anim.h"
 #include "view.h"
 #include "audio.h"
 #include "ui.h"
@@ -68,6 +70,8 @@ void __wrap_abort(void) {
 #define UI_START { .mode = UI_MAP, .sel_x = -1, .sel_y = -1, .unit_id = -1 }
 UiState ui = UI_START;
 static bool s_fanfare_played = false;
+static bool s_was_busy = false;
+static uint32_t s_busy_start = 0;
 
 // C2D_SceneSize() wants the framebuffer's own portrait size (240 wide) plus
 // tilt=true. The landscape size gives a wrongly scaled picture on hardware.
@@ -92,17 +96,26 @@ static void draw_game(C3D_RenderTarget *top, C3D_RenderTarget *bottom, bool busy
 {
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     if (busy && ui.mode == UI_MAP) {
-        // Generating the map or running a turn takes a while, and the map
-        // can't be read meanwhile. Panels stay up instead, with an indicator,
-        // so that tapping Buy doesn't make them flash.
+        // Keep the last map frame (or the menu landscape before the first turn)
+        // on screen without reading game state, overlaid with a calm status strip.
         ProcessingReason reason = !fc3ds_server_is_ready() ? PROC_LOADING
                                   : ui.saving              ? PROC_SAVING
                                                            : PROC_TURN;
         u32 bg = C2D_Color32(0x14, 0x1C, 0x28, 0xFF);
         begin_screen(top, GSP_SCREEN_HEIGHT_TOP, bg);
-        render_processing_overlay(SCREEN_WIDTH_TOP, SCREEN_HEIGHT_TOP, reason);
+        if (reason == PROC_LOADING) {
+            menu_scene_draw_top(g_options.anim_on);
+        } else {
+            map_draw_top_cached();
+        }
+        render_busy_strip(SCREEN_WIDTH_TOP, SCREEN_HEIGHT_TOP, reason, s_busy_start, g_options.anim_on);
         begin_screen(bottom, GSP_SCREEN_HEIGHT_BOTTOM, bg);
-        render_processing_overlay(SCREEN_WIDTH_BOT, SCREEN_HEIGHT_BOT, reason);
+        if (reason == PROC_LOADING) {
+            menu_scene_draw_bottom(g_options.anim_on);
+        } else {
+            map_draw_bottom_cached();
+        }
+        render_busy_strip(SCREEN_WIDTH_BOT, SCREEN_HEIGHT_BOT, reason, s_busy_start, g_options.anim_on);
     } else {
         bool map = ui.mode == UI_MAP;
         begin_screen(top, GSP_SCREEN_HEIGHT_TOP, C2D_Color32(0x18, 0x24, 0x38, 0xFF));
@@ -133,6 +146,10 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
     // Before the busy check, so that a step queued above counts as busy.
     fc3ds_server_pump();
     bool busy = fc3ds_server_is_busy();
+    if (busy && !s_was_busy) {
+        s_busy_start = ui_anim_frame();
+    }
+    s_was_busy = busy;
     if (!busy) {
         ui.saving = false;
         audio_pump();
@@ -166,6 +183,7 @@ static void leave_game(void)
     render_forget_map();
     menu_reset();
     s_fanfare_played = false;
+    s_was_busy = false;
 }
 
 int main(int argc, char* argv[])
@@ -237,6 +255,7 @@ int main(int argc, char* argv[])
 
     bool in_game = false;
     while (aptMainLoop()) {
+        ui_anim_tick();
         hidScanInput();
         u32 kDown = hidKeysDown();
         u32 kHeld = hidKeysHeld();

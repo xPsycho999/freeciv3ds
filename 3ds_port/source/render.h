@@ -27,6 +27,8 @@ void render_forget_map(void);
 // a goto destination - swaps the control hint accordingly.
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
                        int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y);
+// Redraws the last frame rendered by render_top_screen() without reading game state.
+void render_top_screen_cached(void);
 
 // sel_x/sel_y is the selected tile, or -1 for none.
 // touch_px/touch_py draws a crosshair at the last raw touch point (-1 = none).
@@ -37,6 +39,9 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int s
 // unit of its stack.
 void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_id,
                           int touch_px, int touch_py, int goto_x, int goto_y);
+// Redraws the last overhead map frame without reading game state.
+void render_bottom_screen_cached(void);
+bool render_bottom_has_cache(void);
 
 // Which headline render_processing_overlay() shows - the server-thread step
 // that's making the app "busy" this frame. PROC_SAVING exists because an
@@ -50,6 +55,14 @@ typedef enum { PROC_LOADING, PROC_SAVING, PROC_TURN } ProcessingReason;
 // coroutine is busy (fc3ds_server_is_busy()) - touches no Freeciv game
 // state, since that's unsafe to read mid-step.
 void render_processing_overlay(int screen_w, int screen_h, ProcessingReason reason);
+// Narrow status strip drawn over the cached map/scene while the server is busy.
+// Delays UI_ANIM_STRIP_DELAY frames on turn/save when animate is true so short steps do not flash.
+void render_busy_strip(int screen_w, int screen_h, ProcessingReason reason,
+                       uint32_t busy_start, bool animate);
+// Slides a non-blocking turn banner (e.g. "Turn 27 - 2700 BC") over the top screen.
+void render_turn_banner(const char *text, uint32_t start_frame, bool animate);
+// Sets horizontal slide offset and base z for the next panel draw call.
+void render_set_slide(float dx, float z_base);
 
 // Small corner "..." badge drawn over an already-rendered modal panel while
 // the server is busy - unlike render_processing_overlay(),
@@ -88,6 +101,7 @@ void render_action_bar(void);
 // map/action-bar. Purely cosmetic - ui_map.c owns the
 // on/off countdown and only calls this while it wants the banner visible.
 void render_toast(const char *text);
+void render_toast_at(const char *text, float y_offset);
 
 // ---- City / research / rates modal panels (bottom-screen 320x240 logical
 // space; touch space == render space, see UiMode in ui.h) ----
@@ -261,6 +275,7 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
 #define STARTMENU_OPT_Y   (STARTMENU_LOAD_Y + STARTMENU_BTN_H + 16)
 
 void render_start_menu(void);
+void render_start_menu_anim(uint32_t start_frame, bool animate, int pressed_btn);
 // Top screen of the start menu and load picker: says why there is no sound, if so.
 void render_start_top(AudioStatus audio);
 

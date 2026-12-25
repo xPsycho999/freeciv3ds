@@ -44,6 +44,8 @@ void map_ignore_touch(void); // until the stylus goes down again
 void map_refresh(void);
 void map_draw_top(void);
 void map_draw_bottom(void);
+void map_draw_top_cached(void);
+void map_draw_bottom_cached(void);
 void map_reset(void); // forget the last game
 
 // --- ui_panels.c: every other mode ---

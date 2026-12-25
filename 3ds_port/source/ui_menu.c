@@ -2,8 +2,11 @@
 
 #include "fc3ds_server.h"
 #include "game_loop.h"
+#include "menu_scene.h"
 #include "newgame.h"
+#include "options.h"
 #include "render.h"
+#include "ui_anim.h"
 
 // The server thread waits for one of the fc3ds_server_begin_*() calls below
 // before it touches any Freeciv state, so nothing here may read game state or
@@ -17,6 +20,8 @@ typedef enum {
 } MenuScreen;
 
 static MenuScreen s_screen = MENU_START;
+static uint32_t s_screen_start = 0;
+static int s_pressed_btn = -1;
 static SaveFile s_files[MAX_SAVE_FILES];
 static int s_file_count = 0;
 static int s_scroll = 0;
@@ -26,6 +31,26 @@ static bool s_newgame_inited = false;
 static int s_setup_row = NEWGAME_ROW_START;
 static int s_nation_sel = 0;
 static int s_nation_scroll = 0;
+
+static void set_screen(MenuScreen next)
+{
+    if (s_screen != next) {
+        s_screen = next;
+        s_screen_start = ui_anim_frame();
+        s_pressed_btn = -1;
+    }
+}
+
+static int start_button_at(int px, int py)
+{
+    if (px < STARTMENU_BTN_X || px >= STARTMENU_BTN_X + STARTMENU_BTN_W) {
+        return -1;
+    }
+    if (py >= STARTMENU_NEW_Y && py < STARTMENU_NEW_Y + STARTMENU_BTN_H) return 0;
+    if (py >= STARTMENU_LOAD_Y && py < STARTMENU_LOAD_Y + STARTMENU_BTN_H) return 1;
+    if (py >= STARTMENU_OPT_Y && py < STARTMENU_OPT_Y + STARTMENU_BTN_H) return 2;
+    return -1;
+}
 
 static void ensure_newgame_init(void)
 {
@@ -48,30 +73,28 @@ static void open_nation_picker(void)
         s_nation_scroll = s_nation_sel - PANEL_ROWS_VISIBLE + 1;
     }
     s_nation_scroll = clamp_scroll(s_nation_scroll, total, PANEL_ROWS_VISIBLE);
-    s_screen = MENU_NATIONS;
+    set_screen(MENU_NATIONS);
 }
 
 static bool menu_touch(int px, int py, bool dev)
 {
-    if (px < STARTMENU_BTN_X || px >= STARTMENU_BTN_X + STARTMENU_BTN_W) {
-        return false;
-    }
-    if (py >= STARTMENU_NEW_Y && py < STARTMENU_NEW_Y + STARTMENU_BTN_H) {
+    int btn = start_button_at(px, py);
+    if (btn == 0) {
         if (dev) {
             fc3ds_server_begin_new_game(true, NULL);
             return true;
         }
         ensure_newgame_init();
         s_setup_row = NEWGAME_ROW_START;
-        s_screen = MENU_NEWGAME;
+        set_screen(MENU_NEWGAME);
         return false;
     }
-    if (py >= STARTMENU_LOAD_Y && py < STARTMENU_LOAD_Y + STARTMENU_BTN_H) {
+    if (btn == 1) {
         s_file_count = get_save_files(s_files, MAX_SAVE_FILES);
         s_scroll = 0;
-        s_screen = MENU_LOAD;
+        set_screen(MENU_LOAD);
     }
-    if (py >= STARTMENU_OPT_Y && py < STARTMENU_OPT_Y + STARTMENU_BTN_H) {
+    if (btn == 2) {
         panel_open_options(false);
     }
     return false;
@@ -80,7 +103,7 @@ static bool menu_touch(int px, int py, bool dev)
 static bool load_list_touch(int py)
 {
     if (py >= PANEL_FOOTER_Y) {
-        s_screen = MENU_START;
+        set_screen(MENU_START);
         return false;
     }
     int row = hit_test_scroll_list(py, s_scroll, s_file_count);
@@ -94,7 +117,7 @@ static bool load_list_touch(int py)
 static bool newgame_touch(int px, int py)
 {
     if (py >= PANEL_FOOTER_Y) {
-        s_screen = MENU_START;
+        set_screen(MENU_START);
         return false;
     }
     if (px >= NEWGAME_START_X && px < NEWGAME_START_X + NEWGAME_START_W
@@ -122,14 +145,14 @@ static bool newgame_touch(int px, int py)
 static void nations_touch(int py)
 {
     if (py >= PANEL_FOOTER_Y) {
-        s_screen = MENU_NEWGAME;
+        set_screen(MENU_NEWGAME);
         return;
     }
     int total = newgame_nation_count() + 1;
     int row = hit_test_scroll_list(py, s_nation_scroll, total);
     if (row >= 0) {
         s_newgame.nation = row;
-        s_screen = MENU_NEWGAME;
+        set_screen(MENU_NEWGAME);
     }
 }
 
@@ -141,6 +164,13 @@ bool menu_input(u32 kDown, u32 kHeld)
         if (kDown & KEY_TOUCH) panel_touch();
         if (ui.mode == UI_OPTIONS) panel_keys(kDown);
         return false;
+    }
+    if (kHeld & KEY_TOUCH) {
+        touchPosition touch;
+        hidTouchRead(&touch);
+        s_pressed_btn = (s_screen == MENU_START) ? start_button_at(touch.px, touch.py) : -1;
+    } else {
+        s_pressed_btn = -1;
     }
     if (kDown & KEY_TOUCH) {
         touchPosition touch;
@@ -167,7 +197,7 @@ bool menu_input(u32 kDown, u32 kHeld)
         if (kDown & KEY_DUP)   s_scroll--;
         if (kDown & KEY_DDOWN) s_scroll++;
         s_scroll = clamp_scroll(s_scroll, s_file_count, PANEL_ROWS_VISIBLE);
-        if (kDown & KEY_B) s_screen = MENU_START;
+        if (kDown & KEY_B) set_screen(MENU_START);
     } else if (s_screen == MENU_NEWGAME) {
         if (kDown & KEY_DUP) {
             s_setup_row = (s_setup_row + NEWGAME_ROW_COUNT - 1) % NEWGAME_ROW_COUNT;
@@ -187,7 +217,7 @@ bool menu_input(u32 kDown, u32 kHeld)
             return true;
         }
         if (kDown & KEY_B) {
-            s_screen = MENU_START;
+            set_screen(MENU_START);
         }
     } else if (s_screen == MENU_NATIONS) {
         int total = newgame_nation_count() + 1;
@@ -205,9 +235,9 @@ bool menu_input(u32 kDown, u32 kHeld)
         s_nation_scroll = clamp_scroll(s_nation_scroll, total, PANEL_ROWS_VISIBLE);
         if (kDown & (KEY_A | KEY_X)) {
             s_newgame.nation = s_nation_sel;
-            s_screen = MENU_NEWGAME;
+            set_screen(MENU_NEWGAME);
         } else if (kDown & KEY_B) {
-            s_screen = MENU_NEWGAME;
+            set_screen(MENU_NEWGAME);
         }
     }
     return false;
@@ -216,6 +246,8 @@ bool menu_input(u32 kDown, u32 kHeld)
 void menu_reset(void)
 {
     s_screen = MENU_START;
+    s_screen_start = ui_anim_frame();
+    s_pressed_btn = -1;
 }
 
 void menu_draw_top(AudioStatus audio)
@@ -241,9 +273,20 @@ void menu_draw_top(AudioStatus audio)
 void menu_draw_bottom(void)
 {
     if (ui.mode == UI_OPTIONS) {
+        menu_scene_draw_bottom(g_options.anim_on);
         panel_draw_bottom();
         return;
     }
+    if (s_screen == MENU_START) {
+        render_start_menu_anim(s_screen_start, g_options.anim_on, s_pressed_btn);
+        return;
+    }
+
+    // Sub-screens share the quiet landscape background and slide in from the right.
+    menu_scene_draw_bottom(g_options.anim_on);
+    float dx = ui_anim_slide_offset(s_screen_start, UI_ANIM_PANEL_FRAMES,
+                                    UI_ANIM_PANEL_SLIDE_PX, g_options.anim_on);
+    render_set_slide(dx, 0.7f);
     switch (s_screen) {
     case MENU_LOAD:
         render_load_picker(s_files, s_file_count, s_scroll);
@@ -257,7 +300,7 @@ void menu_draw_bottom(void)
         break;
     case MENU_START:
     default:
-        render_start_menu();
         break;
     }
+    render_set_slide(0.0f, 0.0f);
 }
