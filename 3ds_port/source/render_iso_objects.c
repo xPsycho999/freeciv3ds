@@ -367,9 +367,9 @@ static void draw_city(const IsoTile *t)
     if (info->visibility == 2 && info->city_occupied) {
         // The sprite is a small gray wall in the top left corner of its box:
         // move it over the roofs, on a light plate.
-        C2D_DrawRectSolid(t->sx + 17, t->sy - 16, ISO_Z, 32, 8,
+        C2D_DrawRectSolid(t->sx + 17, t->sy - 7, ISO_Z, 32, 8,
                           C2D_Color32(0xFF, 0xF0, 0x30, 0xFF));
-        draw(g_isoObjects, ISO_OCCUPIED, t->sx + 17, t->sy - 15, NULL);
+        draw(g_isoObjects, ISO_OCCUPIED, t->sx + 17, t->sy - 6, NULL);
     }
 }
 
