@@ -8,6 +8,7 @@
 #include "render.h"
 #include "save_list.h"
 #include "ui_anim.h"
+#include "ui_lobby.h"
 
 // The server thread waits for one of the fc3ds_server_begin_*() calls below
 // before it touches any Freeciv state, so nothing here may read game state or
@@ -17,7 +18,8 @@ typedef enum {
     MENU_START,
     MENU_LOAD,
     MENU_NEWGAME,
-    MENU_NATIONS
+    MENU_NATIONS,
+    MENU_LOBBY
 } MenuScreen;
 
 static MenuScreen s_screen = MENU_START;
@@ -167,6 +169,11 @@ static bool menu_touch(int px, int py, bool dev)
         s_scroll = 0;
         set_screen(MENU_LOAD);
     }
+    if (btn == 2) {
+        lobby_open();
+        set_screen(MENU_LOBBY);
+        return false;
+    }
     if (btn == 3) {
         panel_open_options(false);
     }
@@ -245,6 +252,12 @@ bool menu_input(u32 kDown, u32 kHeld)
         if (ui.mode == UI_OPTIONS) panel_keys(kDown);
         return false;
     }
+    if (s_screen == MENU_LOBBY) {
+        int res = lobby_input(kDown, kHeld);
+        if (res > 0) return true;
+        if (res < 0) set_screen(MENU_START);
+        return false;
+    }
     if (s_screen == MENU_LOAD && !s_files) {
         s_files = save_list_get(&s_file_count);
     }
@@ -271,6 +284,8 @@ bool menu_input(u32 kDown, u32 kHeld)
             break;
         case MENU_NATIONS:
             nations_touch(touch.py);
+            break;
+        case MENU_LOBBY:
             break;
         }
         return false;
@@ -324,12 +339,17 @@ void menu_reset(void)
     s_screen = MENU_START;
     s_screen_start = ui_anim_frame();
     s_pressed_btn = -1;
+    lobby_reset();
 }
 
 void menu_draw_top(AudioStatus audio)
 {
     if (ui.mode == UI_OPTIONS) {
         panel_draw_top();
+        return;
+    }
+    if (s_screen == MENU_LOBBY) {
+        lobby_draw_top();
         return;
     }
     if (s_screen == MENU_NEWGAME || s_screen == MENU_NATIONS) {
@@ -374,6 +394,9 @@ void menu_draw_bottom(void)
     case MENU_NATIONS:
         render_nation_picker(&s_newgame, s_nation_who, s_nation_picker.sel,
                              s_nation_picker.scroll, newgame_nation_count() + 1);
+        break;
+    case MENU_LOBBY:
+        lobby_draw_bottom();
         break;
     case MENU_START:
     default:
