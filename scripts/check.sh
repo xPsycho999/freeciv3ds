@@ -57,13 +57,14 @@ gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test
 python3 tests/preview/gen.py 3ds_port/gfx "$FC/data/themes/gui-sdl2/human/DejaVuSans.ttf" "$OUT"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I"$OUT" -I3ds_port/source tests/test_anim.c \
     3ds_port/source/ui_anim.c 3ds_port/source/menu_scene.c 3ds_port/source/ui_menu.c \
-    3ds_port/source/newgame.c 3ds_port/source/options.c 3ds_port/source/view.c \
+    3ds_port/source/newgame.c 3ds_port/source/options.c 3ds_port/source/turns.c 3ds_port/source/view.c \
     3ds_port/source/render.c 3ds_port/source/render_city.c 3ds_port/source/render_spaceship.c \
     3ds_port/source/render_treaty.c \
     3ds_port/source/render_iso.c 3ds_port/source/render_iso_terrain.c \
     3ds_port/source/render_iso_objects.c 3ds_port/source/render_anim.c 3ds_port/source/map_anim.c -lm -o "$OUT/test_anim"
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
+$CC -c 3ds_port/source/turns.c -o "$OUT/turns.o"
 $CC -c 3ds_port/source/newgame.c -o "$OUT/newgame.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
 # These replace the library's copies, which were built without the hooks.
