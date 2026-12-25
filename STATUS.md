@@ -21,7 +21,7 @@ that, HOME in it, and quitting right after leaving.
 The animations passed a hardware test the same day: the start menu, turns, sliding panels, and HOME while the other
 players move. Turns did not feel slower with them. The button labels at the right edge, the turn banner on the bottom
 screen, and `perf.log` were confirmed after that. So was the load list on a thread of its own (`save_list.c`): 0.46 s for about 195
-saves instead of 8.6 s, with the menu at 60 frames a second, and HOME while it reads.
+saves instead of 8.6 s, with the menu at 60 frames a second.
 
 ## Open issues
 
@@ -38,6 +38,7 @@ Not verified on hardware:
 
 - Deleting old autosaves (`saves_after_autosave()`): how much longer a turn takes on the console. `freeciv_out.log` has
   "Deleted ... old autosaves in ... ms", and `perf.log` counts it as part of the save.
+- HOME in the half second in which the load list is read. The test hit the loading of the save instead.
 - HOME while a save is loading: it works, but `freeciv_out.log` said "APT suspend timed out waiting for park" once,
   because the engine can't stop during loading. The FS call that this is meant to prevent could still hang.
 - The X button fix on a New 2DS, the console in #1.
