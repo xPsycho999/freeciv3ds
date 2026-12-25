@@ -461,16 +461,16 @@ void render_lobby_join(MpNetwork network, const NetHost *hosts, int count,
                 b_rect(6, y, 3, LOBBY_JOIN_ROW_H - 2, h->same_build ? accent : gray);
             }
             float name_max = h->same_build ? (row_w - 20.0f) : (row_w - 108.0f);
-            b_text(13, y + 2, 0.46f, name_max,
+            b_text(13, y + 1, 0.46f, name_max,
                    !h->same_build ? gray : (sel ? accent : white),
                    h->name[0] ? h->name : "Host");
             if (!h->same_build) {
-                b_text_right(6 + row_w - 6, y + 3, 0.39f, 92.0f, gray, "other version");
+                b_text_right(6 + row_w - 6, y + 2, 0.39f, 92.0f, gray, "other version");
             }
             if (h->ip[0]) {
-                b_text(13, y + 14, 0.36f, row_w - 20.0f, h->same_build ? dim : gray, h->ip);
+                b_text(13, y + 13, 0.36f, row_w - 20.0f, h->same_build ? dim : gray, h->ip);
             } else {
-                b_text(13, y + 14, 0.36f, row_w - 20.0f, h->same_build ? dim : gray, "Local wireless");
+                b_text(13, y + 13, 0.36f, row_w - 20.0f, h->same_build ? dim : gray, "Local wireless");
             }
         }
         draw_scrollbar(count, LOBBY_JOIN_ROWS, scroll, LOBBY_JOIN_LIST_Y,
@@ -633,11 +633,35 @@ static void draw_host_row(float y, float h, bool sel, bool disabled,
     if (sel) {
         b_rect(6, y, 3, h - 2, disabled ? gray : accent);
     }
-    float ty = y + (h - 2 - 14.0f) * 0.5f;
     u32 lcol = disabled ? gray : (sel ? accent : white);
     u32 vcol = disabled ? gray : (sel ? accent : dim);
-    b_text(14, ty, 0.46f, 118.0f, lcol, label);
-    b_text_right(306, ty, 0.46f, 174.0f, vcol, value);
+    float inner_h = h - 2.0f;
+    C2D_Text ltxt;
+    float lw = 0.0f, lh = 0.0f, lscale = 0.46f;
+    C2D_TextParse(&ltxt, s_textBuf, label);
+    C2D_TextOptimize(&ltxt);
+    C2D_TextGetDimensions(&ltxt, lscale, lscale, &lw, &lh);
+    if (lw > 118.0f) {
+        float k = 118.0f / lw;
+        lscale *= k;
+        lh *= k;
+    }
+    C2D_DrawText(&ltxt, C2D_WithColor, 14.0f + slide_x(), y + (inner_h - lh) * 0.5f,
+                 0.7f, lscale, lscale, lcol);
+
+    C2D_Text vtxt;
+    float vw = 0.0f, vh = 0.0f, vscale = 0.46f;
+    C2D_TextParse(&vtxt, s_textBuf, value);
+    C2D_TextOptimize(&vtxt);
+    C2D_TextGetDimensions(&vtxt, vscale, vscale, &vw, &vh);
+    if (vw > 174.0f) {
+        float k = 174.0f / vw;
+        vscale *= k;
+        vw = 174.0f;
+        vh *= k;
+    }
+    C2D_DrawText(&vtxt, C2D_WithColor, 306.0f - vw + slide_x(), y + (inner_h - vh) * 0.5f,
+                 0.7f, vscale, vscale, vcol);
 }
 
 void render_lobby_host(const MpLobby *lobby, int tab, int selected, bool can_start)

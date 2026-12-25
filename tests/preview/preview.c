@@ -31,9 +31,11 @@
 #include "government.h"
 #include "map_anim.h"
 #include "menu_scene.h"
+#include "multiplayer.h"
 #include "options.h"
 #include "render.h"
 #include "render_iso.h"
+#include "render_lobby.h"
 #include "render_spaceship.h"
 #include "render_treaty.h"
 #include "spacerace.h"
@@ -77,6 +79,52 @@ void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg) {}
 void fc3ds_server_begin_load_game(const char *filename) {}
 static bool s_preview_busy = false;
 bool fc3ds_server_is_busy(void) { return s_preview_busy; }
+
+// --- Stand-in for multiplayer.h (used by --panel lobby) ----------------------
+static MpState s_mp_state = MP_OFF;
+static char s_mp_error[128] = "";
+static MpLobby s_mp_lobby;
+static NetHost s_mp_hosts[LOBBY_MAX_HOSTS];
+static int s_mp_host_count = 0;
+
+MpState mp_state(void) { return s_mp_state; }
+const char *mp_error(void) { return s_mp_error; }
+const MpLobby *mp_lobby(void) { return &s_mp_lobby; }
+bool mp_host(MpNetwork network) { s_mp_lobby.network = network; return true; }
+bool mp_search(MpNetwork network) { s_mp_lobby.network = network; return true; }
+int mp_hosts(NetHost *out, int max)
+{
+    int n = s_mp_host_count < max ? s_mp_host_count : max;
+    for (int i = 0; i < n; i++) out[i] = s_mp_hosts[i];
+    return n;
+}
+bool mp_join(const NetHost *host) { (void)host; return true; }
+bool mp_join_address(const char *ip) { (void)ip; return true; }
+void mp_leave(void) { s_mp_state = MP_OFF; }
+void mp_set_nation(int nation) { (void)nation; }
+void mp_set_ready(bool ready) { (void)ready; }
+void mp_set_game(const NewGameConfig *game, const TurnRules *rules)
+{
+    if (game) s_mp_lobby.game = *game;
+    if (rules) s_mp_lobby.rules = *rules;
+}
+void mp_set_save(const char *filename)
+{
+    snprintf(s_mp_lobby.save, sizeof(s_mp_lobby.save), "%s", filename ? filename : "");
+}
+bool mp_can_start(void)
+{
+    int guests = 0;
+    for (int i = 1; i < MP_MAX_SEATS; i++) {
+        if (s_mp_lobby.seats[i].taken) {
+            guests++;
+            if (!s_mp_lobby.seats[i].ready) return false;
+        }
+    }
+    return s_mp_lobby.host && guests > 0;
+}
+bool mp_start(void) { return true; }
+void mp_poll(uint32_t now_ms) { (void)now_ms; }
 
 // --- Drawing ----------------------------------------------------------------
 
@@ -787,6 +835,185 @@ static bool anim_picture(const char *panel, bool is_fight, bool pov_loses)
     return true;
 }
 
+static bool s_lobby_nation_taken(int nation, void *ctx)
+{
+    (void)ctx;
+    if (nation <= 0) return false;
+    for (int i = 0; i < MP_MAX_SEATS; i++) {
+        if (s_mp_lobby.seats[i].taken && !s_mp_lobby.seats[i].me
+            && s_mp_lobby.seats[i].nation == nation) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static SaveFile s_lobby_saves[4] = {
+    { .filename = "freeciv-europe-turn142-2026.sav.gz" },
+    { .filename = "3ds-T45.sav.gz" },
+    { .filename = "3ds-T12.sav.gz" },
+    { .filename = "autosave-10.sav.gz" },
+};
+static int s_lobby_tab_p, s_lobby_sel_p;
+static void lobby_draw_choose_top_p(void) { render_lobby_choose_top(s_mp_lobby.network, s_lobby_sel_p, ""); }
+static void lobby_draw_choose_bot_p(void) { render_lobby_choose(s_mp_lobby.network, s_lobby_sel_p, ""); }
+static void lobby_draw_join_top_p(void)
+{
+    render_lobby_join_top(s_mp_lobby.network, s_mp_hosts, s_mp_host_count, s_lobby_sel_p, false, "");
+}
+static void lobby_draw_join_bot_p(void)
+{
+    render_lobby_join(s_mp_lobby.network, s_mp_hosts, s_mp_host_count, s_lobby_sel_p, 0, false, "");
+}
+static void lobby_draw_top_p(void) { render_lobby_top(&s_mp_lobby, mp_can_start()); }
+static void lobby_draw_host_bot_p(void)
+{
+    render_lobby_host(&s_mp_lobby, s_lobby_tab_p, s_lobby_sel_p, mp_can_start());
+}
+static void lobby_draw_guest_bot_p(void) { render_lobby_guest(&s_mp_lobby, s_lobby_sel_p); }
+static void lobby_draw_nations_bot_p(void)
+{
+    render_set_slide(0.0f, 0.7f);
+    render_nation_picker_ex("Choose Nation", s_lobby_nation_taken, NULL, 9, 6, newgame_nation_count() + 1);
+    render_set_slide(0.0f, 0.0f);
+}
+static void lobby_draw_saves_bot_p(void)
+{
+    render_lobby_saves(s_lobby_saves, 4, 0, s_mp_lobby.save);
+}
+static void lobby_draw_confirm_bot_p(void) { render_lobby_confirm_leave(3); }
+static void lobby_draw_start_top_p(void) { render_lobby_starting_top(&s_mp_lobby); }
+static void lobby_draw_start_bot_p(void) { render_lobby_starting(); }
+static void lobby_draw_err_top_p(void) { render_lobby_failed_top(s_mp_error); }
+static void lobby_draw_err_bot_p(void) { render_lobby_failed(s_mp_error); }
+
+static void lobby_pictures(void)
+{
+    ui_anim_set_frame(0);
+    menu_reset();
+    ui_anim_set_frame(60);
+    picture("lobby-startmenu", start_top, menu_draw_bottom);
+
+    // Choose screens
+    memset(&s_mp_lobby, 0, sizeof(s_mp_lobby));
+    newgame_defaults(&s_mp_lobby.game);
+    s_mp_lobby.network = NET_WLAN;
+    s_lobby_sel_p = 0;
+    picture("lobby-choose-wifi", lobby_draw_choose_top_p, lobby_draw_choose_bot_p);
+
+    s_mp_lobby.network = NET_LOCAL;
+    s_lobby_sel_p = 2;
+    picture("lobby-choose-local", lobby_draw_choose_top_p, lobby_draw_choose_bot_p);
+
+    // Join screens: empty, 8 hosts (longest 23-char names + other version), local wireless
+    s_mp_lobby.network = NET_WLAN;
+    s_mp_host_count = 0;
+    s_lobby_sel_p = 0;
+    picture("lobby-join-empty", lobby_draw_join_top_p, lobby_draw_join_bot_p);
+
+    static const char *const HOST_NAMES[8] = {
+        "AlexanderTheGreatOn3DS!",
+        "KonstantinopelStrategie",
+        "Player Two From Berlin!",
+        "OtherVersionConsoleTest",
+        "Fifth Host In The List!",
+        "Sixth Host On Same Wifi",
+        "Seventh Host 1234567890",
+        "Eighth Host VeryLongNm!",
+    };
+    s_mp_host_count = 8;
+    for (int i = 0; i < 8; i++) {
+        snprintf(s_mp_hosts[i].ip, sizeof(s_mp_hosts[i].ip), "192.168.100.%d", 10 + i);
+        snprintf(s_mp_hosts[i].name, sizeof(s_mp_hosts[i].name), "%s", HOST_NAMES[i]);
+        s_mp_hosts[i].port = NET_PORT;
+        s_mp_hosts[i].same_build = (i != 1 && i != 3);
+    }
+    s_lobby_sel_p = 0;
+    picture("lobby-join-hosts", lobby_draw_join_top_p, lobby_draw_join_bot_p);
+
+    s_mp_lobby.network = NET_LOCAL;
+    s_mp_host_count = 2;
+    s_mp_hosts[0].ip[0] = '\0';
+    s_mp_hosts[1].ip[0] = '\0';
+    s_mp_hosts[1].same_build = false;
+    picture("lobby-join-local", lobby_draw_join_top_p, lobby_draw_join_bot_p);
+
+    // Full 4-seat lobby with 23-char names and longest nation names
+    memset(&s_mp_lobby, 0, sizeof(s_mp_lobby));
+    newgame_defaults(&s_mp_lobby.game);
+    s_mp_lobby.host = true;
+    s_mp_lobby.network = NET_WLAN;
+    strcpy(s_mp_lobby.address, "192.168.100.142");
+    s_mp_lobby.game.opponents = 2;
+    s_mp_lobby.game.difficulty = NEWGAME_DIFF_NORMAL;
+    s_mp_lobby.game.map_size = NEWGAME_SIZE_LARGE;
+    s_mp_lobby.game.land = NEWGAME_LAND_CONTINENTS;
+    s_mp_lobby.rules = (TurnRules){ .alternate = false, .limit_s = 120, .wait_s = 20 };
+    s_mp_lobby.seats[0] = (MpSeat){
+        .taken = true, .ready = true, .me = true,
+        .nation = newgame_find_nation("Carthaginian"),
+        .name = "MaximilianHostPlayer23!",
+    };
+    s_mp_lobby.seats[1] = (MpSeat){
+        .taken = true, .ready = true, .me = false,
+        .nation = newgame_find_nation("Babylonian"),
+        .name = "ConstantinGuestOneName!",
+    };
+    s_mp_lobby.seats[2] = (MpSeat){
+        .taken = true, .ready = false, .me = false,
+        .nation = newgame_find_nation("Indonesian"),
+        .name = "BartholomewGuestTwoNm23",
+    };
+    s_mp_lobby.seats[3] = (MpSeat){
+        .taken = true, .ready = true, .me = false,
+        .nation = newgame_find_nation("Polynesian"),
+        .name = "AlexandriaGuestThree23!",
+    };
+    s_lobby_tab_p = LOBBY_TAB_GAME;
+    s_lobby_sel_p = LOBBY_GAME_NATION;
+    picture("lobby-host-game", lobby_draw_top_p, lobby_draw_host_bot_p);
+
+    // Everyone ready, Turns & Save tab
+    s_mp_lobby.seats[2].ready = true;
+    s_lobby_tab_p = LOBBY_TAB_RULES;
+    s_lobby_sel_p = LOBBY_RULE_COUNT; // Start selected
+    picture("lobby-host-rules", lobby_draw_top_p, lobby_draw_host_bot_p);
+
+    // Saved game selected -> new-game rows gray
+    strcpy(s_mp_lobby.save, "freeciv-europe-turn142-2026.sav.gz");
+    s_lobby_tab_p = LOBBY_TAB_GAME;
+    s_lobby_sel_p = LOBBY_GAME_OPPONENTS;
+    picture("lobby-host-saved", lobby_draw_top_p, lobby_draw_host_bot_p);
+
+    // Nation picker with 3 taken nations grayed out
+    picture("lobby-nations", lobby_draw_top_p, lobby_draw_nations_bot_p);
+
+    // Saved game picker
+    picture("lobby-saves", lobby_draw_top_p, lobby_draw_saves_bot_p);
+
+    // Confirm leave
+    picture("lobby-confirm-leave", lobby_draw_top_p, lobby_draw_confirm_bot_p);
+
+    // Guest screens (not ready, then ready)
+    s_mp_lobby.save[0] = '\0';
+    s_mp_lobby.host = false;
+    s_mp_lobby.seats[0].me = false;
+    s_mp_lobby.seats[2].me = true;
+    s_mp_lobby.seats[2].ready = false;
+    s_lobby_sel_p = 1;
+    picture("lobby-guest", lobby_draw_top_p, lobby_draw_guest_bot_p);
+
+    s_mp_lobby.seats[2].ready = true;
+    picture("lobby-guest-ready", lobby_draw_top_p, lobby_draw_guest_bot_p);
+
+    // Starting and error screens
+    strcpy(s_mp_lobby.save, "freeciv-europe-turn142-2026.sav.gz");
+    picture("lobby-starting", lobby_draw_start_top_p, lobby_draw_start_bot_p);
+
+    strcpy(s_mp_error, "Lost connection to the host. Check your Wi-Fi signal and try to join again.");
+    picture("lobby-error", lobby_draw_err_top_p, lobby_draw_err_bot_p);
+}
+
 static bool panel_picture(const char *panel)
 {
     if (!strcmp(panel, "victory")) {
@@ -828,6 +1055,10 @@ static bool panel_picture(const char *panel)
     }
     if (!strcmp(panel, "treaty-ui")) {
         treaty_showcase_pictures();
+        return true;
+    }
+    if (!strcmp(panel, "lobby")) {
+        lobby_pictures();
         return true;
     }
     if (!strcmp(panel, "treaty") || !strcmp(panel, "war") || !strcmp(panel, "treaty-senate")) {
@@ -1117,7 +1348,7 @@ static void usage(void)
          "  --panel NAME     also draw city, citizens, buildings, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
          "                   unitmenu, unitask, victory, defeat, scores, spaceship, menu, load,\n"
-         "                   newgame, nations, hotseat, advice, menu-nosound, menu-fallback, loading, turn-busy,\n"
+         "                   newgame, nations, hotseat, advice, lobby, menu-nosound, menu-fallback, loading, turn-busy,\n"
          "                   turn-saving, turn-banner, toast, move, fight or fight-loss; can be repeated.\n"
          "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"
