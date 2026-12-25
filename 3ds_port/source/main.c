@@ -18,6 +18,7 @@
 #include "save_job.h"
 #include "save_list.h"
 #include "ui_anim.h"
+#include "ui_hotseat.h"
 #include "view.h"
 #include "audio.h"
 #include "ui.h"
@@ -204,6 +205,7 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
 
     // From here on, only while the server is parked: these read game state.
     if (!busy) {
+        hotseat_tick();
         if (ui.mode == UI_MAP && (kHeld & KEY_TOUCH)) map_touch(kDown);
         if (mode_at_start != UI_MAP && ui.mode == mode_at_start && (kDown & KEY_TOUCH)) {
             panel_touch();
@@ -222,6 +224,7 @@ static void leave_game(void)
     fc3ds_server_return_to_menu();
     ui = (UiState)UI_START;
     map_reset();
+    hotseat_reset();
     render_forget_map();
     menu_reset();
     s_fanfare_played = false;

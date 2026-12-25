@@ -656,7 +656,11 @@ static void render_top_screen_impl(const TileInfo *sel, const HudInfo *hud, int 
     // --- Title bar ---
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
     C2D_DrawRectSolid(0, 30, 0.0f, 400, 2,  C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
-    C2D_DrawText(&s_txt_title, C2D_WithColor, 8, 5, 0.0f, 0.85f, 0.85f, white);
+    if (hud && hud->person[0]) {
+        draw_text_fit(8, 5, 0.8f, 290.0f, white, hud->person);
+    } else {
+        C2D_DrawText(&s_txt_title, C2D_WithColor, 8, 5, 0.0f, 0.85f, 0.85f, white);
+    }
     if (turn > 0) {
         snprintf(line, sizeof(line), "Turn %d", turn);
         draw_text(310, 8, 0.6f, white, line);
@@ -2172,14 +2176,61 @@ void render_newgame_setup(const NewGameConfig *cfg, int selected_row)
     C2D_TextOptimize(&stxt);
     C2D_TextGetDimensions(&stxt, 0.65f, 0.65f, &sw, NULL);
     p_c2d_text(&stxt, NEWGAME_START_X + (NEWGAME_START_W - sw) * 0.5f,
-               NEWGAME_START_Y + 10, 0.65f, start_sel ? accent : white);
+               NEWGAME_START_Y + 7, 0.65f, start_sel ? accent : white);
 
     p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     p_text(10, PANEL_FOOTER_Y + 8, 0.40f, dim, "D-Pad/tap, A: Start, B: Back");
     p_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
 }
 
-void render_nation_picker(int selected, int scroll, int total)
+void render_handoff_top(const HumanInfo *next, int turn, const char *fallen)
+{
+    C2D_TextBufClear(g_textBuf);
+    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 dim   = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
+    u32 gold  = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    char line[96];
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+    snprintf(line, sizeof(line), "Turn %d", turn);
+    draw_text(8, 5, 0.85f, white, line);
+
+    draw_text_fit(20, 62, 0.6f, 360.0f, dim, "Pass the console to");
+    draw_text_fit(20, 84, 1.1f, 360.0f, gold, next->name);
+    draw_text_fit(20, 122, 0.7f, 360.0f, white, next->nation);
+    if (next->offer) {
+        draw_text_fit(20, 158, 0.55f, 360.0f, white, "A treaty offer waits for you, see DIP.");
+    }
+    if (fallen && fallen[0]) {
+        snprintf(line, sizeof(line), "Out of the game: %s", fallen);
+        draw_text_fit(20, 206, 0.5f, 360.0f, dim, line);
+    }
+}
+
+void render_handoff_panel(const HumanInfo *next, bool enabled)
+{
+    C2D_TextBufClear(g_textBuf);
+    u32 white = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim   = C2D_Color32(0xA0, 0xA8, 0xB4, 0xFF);
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    char line[80];
+    snprintf(line, sizeof(line), "%s, are you ready?", next->name);
+    p_text_fit(8, 5, 0.6f, 304.0f, white, line);
+
+    p_rect(HANDOFF_BTN_X, HANDOFF_BTN_Y, 0.0f, HANDOFF_BTN_W, HANDOFF_BTN_H,
+           enabled ? C2D_Color32(0x28, 0x70, 0x38, 0xFF) : C2D_Color32(0x38, 0x40, 0x48, 0xFF));
+    C2D_Text txt;
+    float w = 0.0f, h = 0.0f;
+    C2D_TextParse(&txt, g_textBuf, "Ready");
+    C2D_TextOptimize(&txt);
+    C2D_TextGetDimensions(&txt, 1.0f, 1.0f, &w, &h);
+    p_c2d_text(&txt, HANDOFF_BTN_X + (HANDOFF_BTN_W - w) * 0.5f,
+               HANDOFF_BTN_Y + (HANDOFF_BTN_H - h) * 0.5f, 1.0f, enabled ? white : dim);
+    p_text_fit(8, PANEL_FOOTER_Y + 6, 0.5f, 304.0f, dim, "A or tap: show my map");
+}
+
+void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int scroll, int total)
 {
     C2D_TextBufClear(g_textBuf);
 
@@ -2192,7 +2243,11 @@ void render_nation_picker(int selected, int scroll, int total)
         p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
     }
     p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
-    p_text(8, 5, 0.6f, white, "Choose Nation");
+    char title[40] = "Choose Nation";
+    if (cfg->humans > 1) {
+        snprintf(title, sizeof(title), "Nation of Player %d", who + 1);
+    }
+    p_text(8, 5, 0.6f, white, title);
     p_text(8, 42, 0.45f, dim, "Tap a nation, or D-Pad + A. L/R: page");
 
     if (total > PANEL_ROWS_VISIBLE) {
@@ -2214,7 +2269,8 @@ void render_nation_picker(int selected, int scroll, int total)
             p_rect(4, y, 0.0f, row_w, PANEL_ROW_H - 2, steel);
             p_rect(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
         }
-        p_text_fit(12, y + 2, 0.48f, row_w - 16.0f, is_sel ? accent : white,
+        bool taken = newgame_nation_taken_by(cfg, who, idx) >= 0;
+        p_text_fit(12, y + 2, 0.48f, row_w - 16.0f, taken ? dim : is_sel ? accent : white,
                    newgame_nation_name(idx));
     }
 

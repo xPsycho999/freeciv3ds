@@ -177,7 +177,7 @@ index 9814bb5..dddff02 100644
  dnl This needs to be before C++ compiler check FC_WORKING_CXX, and
  dnl that in turn needs to be before FC_DEBUG that will depend on compiler
 diff --git a/server/notify.c b/server/notify.c
-index f1bcf7d..1cd1a6b 100644
+index f1bcf7d..1509593 100644
 --- a/server/notify.c
 +++ b/server/notify.c
 @@ -298,6 +298,20 @@ void notify_player(const struct player *pplayer,
@@ -208,8 +208,8 @@ index f1bcf7d..1cd1a6b 100644
 +#if defined(__3DS__) || defined(FC3DS_TEST)
 +/* 3DS: implemented in 3ds_port/source/game_loop.c. These three functions are
 + * where every message with a known recipient passes, connected or not. */
-+extern struct player *get_pov_player(void);
-+extern void freeciv3ds_on_message(enum event_type event, const char *message);
++extern void freeciv3ds_on_message(const struct player *pplayer, enum event_type event,
++                                  const char *message); /* NULL: for everyone */
 +#endif
 +
  /**********************************************************************//**
@@ -218,34 +218,34 @@ index f1bcf7d..1cd1a6b 100644
  void event_cache_add_for_all(const struct packet_chat_msg *packet)
  {
 +#if defined(__3DS__) || defined(FC3DS_TEST)
-+  freeciv3ds_on_message(packet->event, packet->message);
++  freeciv3ds_on_message(NULL, packet->event, packet->message);
 +#endif
 +
    if (0 < game.server.event_cache.turns) {
      (void) event_cache_data_new(packet, time(NULL),
                                  server_state(), ECT_ALL, NULL);
-@@ -650,6 +675,12 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
+@@ -650,6 +675,10 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
      return;
    }
  
 +#if defined(__3DS__) || defined(FC3DS_TEST)
-+  if (pplayer == get_pov_player()) {
-+    freeciv3ds_on_message(packet->event, packet->message);
-+  }
++  freeciv3ds_on_message(pplayer, packet->event, packet->message);
 +#endif
 +
    if (0 < game.server.event_cache.turns
        && (server_state() > S_S_INITIAL || !game.info.is_new_game)) {
      struct event_cache_data *pdata;
-@@ -671,6 +702,14 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
+@@ -671,6 +700,16 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
  void event_cache_add_for_players(const struct packet_chat_msg *packet,
                                   struct event_cache_players *players)
  {
 +#if defined(__3DS__) || defined(FC3DS_TEST)
-+  struct player *pov = get_pov_player();
-+
-+  if (pov && players && BV_ISSET(players->vector, player_index(pov))) {
-+    freeciv3ds_on_message(packet->event, packet->message);
++  if (players) {
++    players_iterate(pplayer) {
++      if (BV_ISSET(players->vector, player_index(pplayer))) {
++        freeciv3ds_on_message(pplayer, packet->event, packet->message);
++      }
++    } players_iterate_end;
 +  }
 +#endif
 +

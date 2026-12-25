@@ -252,6 +252,19 @@ static int cmp_score_lines(const void *pa, const void *pb)
     return strcmp(a->name, b->name);
 }
 
+// The person whom freeciv_set_human() gave the console. -1: the first one.
+static int s_human_id = -1;
+
+static bool another_human_lives(const struct player *pov)
+{
+    players_iterate_alive(pplayer) {
+        if (pplayer != pov && !is_ai(pplayer) && !is_barbarian(pplayer)) {
+            return true;
+        }
+    } players_iterate_alive_end;
+    return false;
+}
+
 void get_game_result(GameResult *out)
 {
     memset(out, 0, sizeof(*out));
@@ -265,9 +278,18 @@ void get_game_result(GameResult *out)
     }
     bool over = (server_state() == S_S_OVER);
     s_game_over = over;
+    if (over && !pov->is_winner) {
+        // The people at this console see the end together, so one winner is enough.
+        players_iterate(pplayer) {
+            if (!is_ai(pplayer) && pplayer->is_winner) {
+                pov = pplayer;
+            }
+        } players_iterate_end;
+        s_human_id = player_number(pov);
+    }
     if (over) {
         out->state = pov->is_winner ? GAME_WON : GAME_LOST;
-    } else if (!pov->is_alive) {
+    } else if (!pov->is_alive && !another_human_lives(pov)) {
         out->state = GAME_DEFEATED;
     } else {
         out->state = GAME_RUNNING;
@@ -333,13 +355,9 @@ static SpaceshipState map_spaceship_state(enum spaceship_state st)
 // Auto-places finished spaceship parts for the human player through the
 // engine's own handler, mirroring client/packhand.c's spaceship_autoplace().
 // Server thread only.
-void freeciv3ds_spaceship_autoplace(void)
+static void place_spaceship_parts(struct player *pov)
 {
-    if (map_is_empty() || server_state() == S_S_OVER) {
-        return;
-    }
-    struct player *pov = get_pov_player();
-    if (!pov || pov->spaceship.state != SSHIP_STARTED) {
+    if (pov->spaceship.state != SSHIP_STARTED) {
         return;
     }
     struct player_spaceship *ship = &pov->spaceship;
@@ -362,6 +380,18 @@ void freeciv3ds_spaceship_autoplace(void)
             break;
         }
     }
+}
+
+void freeciv3ds_spaceship_autoplace(void)
+{
+    if (map_is_empty() || server_state() == S_S_OVER) {
+        return;
+    }
+    players_iterate(pplayer) {
+        if (!is_ai(pplayer)) {
+            place_spaceship_parts(pplayer);
+        }
+    } players_iterate_end;
 }
 
 void get_spaceship(int player_id, SpaceshipInfo *out)
@@ -2388,38 +2418,41 @@ bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
     return true;
 }
 
-static int s_message_total; // lines ever added; the newest is at (total - 1)
+static int s_message_total[MAX_HUMANS]; // lines ever added; the newest is at (total - 1)
 
-// Last message each AI player sent through dai_diplo_notify() (E_DIPLOMACY).
+static int human_index(const struct player *who);
+
+// Last message each AI player sent each person through dai_diplo_notify() (E_DIPLOMACY).
 // Written on the server thread, read while parked in get_diplo_state().
-#define MAX_AI_REPLIES 16
+#define MAX_AI_REPLIES 24
 typedef struct {
+    int  to; // human_index()
     char name[48];
     char text[160];
 } AiReply;
 static AiReply s_ai_replies[MAX_AI_REPLIES];
 
-static void clear_ai_reply(const char *name)
+static void clear_ai_reply(const struct player *to, const char *name)
 {
     if (!name || !name[0]) {
         return;
     }
     for (int i = 0; i < MAX_AI_REPLIES; i++) {
-        if (strcmp(s_ai_replies[i].name, name) == 0) {
+        if (s_ai_replies[i].to == human_index(to) && strcmp(s_ai_replies[i].name, name) == 0) {
             s_ai_replies[i].name[0] = '\0';
             s_ai_replies[i].text[0] = '\0';
         }
     }
 }
 
-static void set_ai_reply(const char *name, const char *text)
+static void set_ai_reply(int to, const char *name, const char *text)
 {
     if (!name || !name[0] || !text || !text[0]) {
         return;
     }
     int slot = -1;
     for (int i = 0; i < MAX_AI_REPLIES; i++) {
-        if (strcmp(s_ai_replies[i].name, name) == 0) {
+        if (s_ai_replies[i].to == to && strcmp(s_ai_replies[i].name, name) == 0) {
             slot = i;
             break;
         }
@@ -2430,13 +2463,14 @@ static void set_ai_reply(const char *name, const char *text)
     if (slot < 0) {
         slot = 0;
     }
+    s_ai_replies[slot].to = to;
     fc_strlcpy(s_ai_replies[slot].name, name, sizeof(s_ai_replies[slot].name));
     fc_strlcpy(s_ai_replies[slot].text, text, sizeof(s_ai_replies[slot].text));
 }
 
-static void capture_diplo_message(const char *plain)
+static void capture_diplo_message(int to, const char *plain)
 {
-    if (strstr(plain, "was agreed upon.")) {
+    if (to == human_index(get_pov_player()) && strstr(plain, "was agreed upon.")) {
         fc_strlcpy(s_action_notice, "Treaty agreed", sizeof(s_action_notice));
     }
     // dai_diplo_notify() formats AI speech as "*<Name> (AI)* <message>".
@@ -2454,7 +2488,7 @@ static void capture_diplo_message(const char *plain)
     }
     memcpy(name, plain + 1, nlen);
     name[nlen] = '\0';
-    set_ai_reply(name, tag + 7);
+    set_ai_reply(to, name, tag + 7);
 }
 
 void freeciv3ds_forget_game(void)
@@ -2462,7 +2496,8 @@ void freeciv3ds_forget_game(void)
     s_cmd_tail = s_cmd_head;
     s_action_notice[0] = '\0';
     s_menu_req = false;
-    s_message_total = 0;
+    memset(s_message_total, 0, sizeof(s_message_total));
+    s_human_id = -1;
     s_game_end_reason[0] = '\0';
     s_game_over = false;
     memset(s_ai_replies, 0, sizeof(s_ai_replies));
@@ -2730,7 +2765,7 @@ void freeciv3ds_process_pending_actions(void)
         case CMD_DIPLOMACY_INIT: {
             struct player *other = player_by_number(cmd.a);
             if (other) {
-                clear_ai_reply(player_name(other));
+                clear_ai_reply(pov, player_name(other));
             }
             handle_diplomacy_init_meeting_req(pov, cmd.a);
             break;
@@ -2739,12 +2774,12 @@ void freeciv3ds_process_pending_actions(void)
             handle_diplomacy_cancel_meeting_req(pov, cmd.a);
             break;
         case CMD_DIPLOMACY_ADD_CLAUSE:
-            clear_ai_reply(player_name(player_by_number(cmd.a))); // it was about the old treaty
+            clear_ai_reply(pov, player_name(player_by_number(cmd.a))); // it was about the old treaty
             do_diplomacy_add_clause(pov, cmd.a, (ClauseGiver)cmd.d,
                                     (enum clause_type)cmd.b, cmd.c);
             break;
         case CMD_DIPLOMACY_REMOVE_CLAUSE:
-            clear_ai_reply(player_name(player_by_number(cmd.a)));
+            clear_ai_reply(pov, player_name(player_by_number(cmd.a)));
             do_diplomacy_remove_clause(pov, cmd.a, (ClauseGiver)cmd.d,
                                        (enum clause_type)cmd.b, cmd.c);
             break;
@@ -2802,6 +2837,13 @@ struct player *get_pov_player(void)
 {
     if (map_is_empty()) return NULL;
 
+    if (s_human_id >= 0) {
+        struct player *chosen = player_by_number(s_human_id);
+        if (chosen && !is_ai(chosen)) {
+            return chosen;
+        }
+    }
+
     // Try to find the first human player
     players_iterate(pplayer) {
         if (!is_ai(pplayer) && !is_barbarian(pplayer)) {
@@ -2817,6 +2859,101 @@ struct player *get_pov_player(void)
     } players_iterate_end;
 
     return player_by_number(0);
+}
+
+// 0 for the first person, 1 for the second... -1 for an AI player.
+static int human_index(const struct player *who)
+{
+    int n = 0;
+    if (is_barbarian(who)) {
+        return -1;
+    }
+    if (is_ai(who)) {
+        return who == get_pov_player() ? 0 : -1; // a game without people
+    }
+    players_iterate(pplayer) {
+        if (pplayer == who) {
+            return n;
+        }
+        if (!is_ai(pplayer) && !is_barbarian(pplayer)) {
+            n++;
+        }
+    } players_iterate_end;
+    return -1;
+}
+
+int get_human_count(void)
+{
+    int n = 0;
+    if (map_is_empty()) {
+        return 0;
+    }
+    players_iterate(pplayer) {
+        if (!is_ai(pplayer) && !is_barbarian(pplayer)) {
+            n++;
+        }
+    } players_iterate_end;
+    return n;
+}
+
+// Whether other has accepted a treaty that who has not answered yet.
+static bool offer_waits(const struct player *who, const struct player *other)
+{
+    if (is_ai(who) || is_ai(other)) {
+        return false;
+    }
+    const struct treaty *ptreaty = find_treaty((struct player *)who, (struct player *)other);
+    if (!ptreaty || clause_list_size(ptreaty->clauses) == 0) {
+        return false;
+    }
+    bool first = ptreaty->plr0 == who;
+    return first ? (ptreaty->accept1 && !ptreaty->accept0) : (ptreaty->accept0 && !ptreaty->accept1);
+}
+
+bool get_next_human(bool new_turn, HumanInfo *out)
+{
+    memset(out, 0, sizeof(*out));
+    struct player *pov = get_pov_player();
+    int after = (new_turn || !pov) ? -1 : human_index(pov);
+    players_iterate_alive(pplayer) {
+        int index = human_index(pplayer);
+        if (is_ai(pplayer) || index <= after) {
+            continue;
+        }
+        out->player_id = player_number(pplayer);
+        out->number = index + 1;
+        fc_strlcpy(out->name, player_name(pplayer), sizeof(out->name));
+        fc_strlcpy(out->nation, nation_plural_for_player(pplayer), sizeof(out->nation));
+        players_iterate_alive(other) {
+            if (other != pplayer && offer_waits(pplayer, other)) {
+                out->offer = true;
+            }
+        } players_iterate_alive_end;
+        return true;
+    } players_iterate_alive_end;
+    return false;
+}
+
+void get_person_title(char *buf, size_t n)
+{
+    struct player *pov = get_pov_player();
+    buf[0] = '\0';
+    if (pov && get_human_count() > 1) {
+        fc_snprintf(buf, n, "%s, %s", player_name(pov), nation_plural_for_player(pov));
+    }
+}
+
+void get_fallen_humans(char *buf, size_t n)
+{
+    buf[0] = '\0';
+    players_iterate(pplayer) {
+        if (!is_ai(pplayer) && !is_barbarian(pplayer) && !pplayer->is_alive) {
+            if (buf[0]) {
+                fc_strlcat(buf, ", ", n);
+            }
+            fc_strlcat(buf, player_name(pplayer), n);
+        }
+    } players_iterate_end;
 }
 
 bool is_pov_unit_owner(int unit_owner_index)
@@ -3033,6 +3170,14 @@ bool freeciv_take_unit_event(UnitEvent *out)
     return true;
 }
 
+void freeciv_set_human(int player_id)
+{
+    s_human_id = player_id;
+    s_action_notice[0] = '\0';
+    s_menu_req = false;
+    s_unit_event_tail = s_unit_event_head;
+}
+
 static void fill_event_unit(EventUnit *out, const struct unit *punit, const struct tile *ptile)
 {
     out->id = punit->id;
@@ -3074,19 +3219,35 @@ void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender)
 // --- Message log ------------------------------------------------------------
 // Written on the server thread by the hook below, read by get_message_lines()
 // only while the server is parked.
-static MessageLine s_messages[MESSAGE_LOG_LINES];
+static MessageLine s_messages[MAX_HUMANS][MESSAGE_LOG_LINES];
 
-static void add_message_line(const char *text, int len)
+static void add_message_line(int to, const char *text, int len)
 {
-    MessageLine *line = &s_messages[s_message_total++ % MESSAGE_LOG_LINES];
+    MessageLine *line = &s_messages[to][s_message_total[to]++ % MESSAGE_LOG_LINES];
     fc_strlcpy(line->text, text, MIN((size_t)len + 1, sizeof(line->text)));
     line->turn = game.info.turn;
 }
 
-// Called from server/notify.c (see port-patches/) for every message Freeciv
-// addresses to the pov player.
-void freeciv3ds_on_message(enum event_type event, const char *message)
+// Called from server/notify.c (see port-patches/) for every message that Freeciv
+// addresses to who. NULL is for everyone.
+void freeciv3ds_on_message(const struct player *who, enum event_type event, const char *message)
 {
+    if (map_is_empty()) {
+        return;
+    }
+    if (!who) {
+        int people = get_human_count();
+        players_iterate(pplayer) {
+            if (people > 0 ? !is_ai(pplayer) : pplayer == get_pov_player()) {
+                freeciv3ds_on_message(pplayer, event, message);
+            }
+        } players_iterate_end;
+        return;
+    }
+    int to = human_index(who);
+    if (to < 0 || to >= MAX_HUMANS) {
+        return;
+    }
     switch (event) {
     // Turn bookkeeping, server settings and debug output.
     case E_TURN_BELL:
@@ -3116,7 +3277,7 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
     char plain[256]; // city and unit names arrive as link markup
     featured_text_to_plain_text(message, plain, sizeof(plain), NULL, FALSE);
     if (event == E_DIPLOMACY) {
-        capture_diplo_message(plain);
+        capture_diplo_message(to, plain);
     }
     if (event == E_GAME_END) {
         if (strstr(plain, "conquest victory")) {
@@ -3150,7 +3311,7 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
                 len = MESSAGE_LINE_LEN - 1; // one endless word
             }
         }
-        add_message_line(p, len);
+        add_message_line(to, p, len);
         p += len;
         while (*p == ' ') {
             p++;
@@ -3160,9 +3321,15 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
 
 int get_message_lines(MessageLine *out, int max)
 {
-    int n = MIN(MIN(max, s_message_total), MESSAGE_LOG_LINES);
+    struct player *pov = get_pov_player();
+    int who = pov ? human_index(pov) : -1;
+    if (who < 0 || who >= MAX_HUMANS) {
+        return 0;
+    }
+    int total = s_message_total[who];
+    int n = MIN(MIN(max, total), MESSAGE_LOG_LINES);
     for (int i = 0; i < n; i++) {
-        out[i] = s_messages[(s_message_total - n + i) % MESSAGE_LOG_LINES];
+        out[i] = s_messages[who][(total - n + i) % MESSAGE_LOG_LINES];
     }
     return n;
 }
@@ -3678,6 +3845,7 @@ int get_other_players(PlayerOption *out, int max)
         out[n].player_id = player_number(pplayer);
         const char *nm = player_name(pplayer);
         fc_strlcpy(out[n].name, nm ? nm : "?", sizeof(out[n].name));
+        out[n].offer = offer_waits(pov, pplayer);
         out[n].diplstate = (int)player_diplstate_get(pov, pplayer)->type;
         n++;
     } players_iterate_end;
@@ -3958,13 +4126,15 @@ void get_diplo_state(int counterpart_id, DiploState *out)
         break;
     }
 
+    out->human = !is_ai(other);
     if (is_ai(other)) {
         const char *att = love_text(other->ai_common.love[player_index(pov)]);
         fc_strlcpy(out->attitude, att ? att : "", sizeof(out->attitude));
     }
     const char *oname = player_name(other);
     for (int i = 0; i < MAX_AI_REPLIES; i++) {
-        if (oname && strcmp(s_ai_replies[i].name, oname) == 0) {
+        if (oname && s_ai_replies[i].to == human_index(pov)
+            && strcmp(s_ai_replies[i].name, oname) == 0) {
             fc_strlcpy(out->last_reply, s_ai_replies[i].text, sizeof(out->last_reply));
             break;
         }

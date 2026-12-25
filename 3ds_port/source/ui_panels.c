@@ -11,6 +11,7 @@
 #include "render_spaceship.h"
 #include "ui_anim.h"
 #include "ui_spaceship.h"
+#include "ui_hotseat.h"
 #include "ui_treaty.h"
 #include "view.h"
 
@@ -952,6 +953,8 @@ static const Panel PANELS[] = {
                         scores_draw_top, scores_draw_bottom },
     [UI_SPACESHIP]  = { spaceship_keys, spaceship_touch, spaceship_refresh,
                         spaceship_draw_top, spaceship_draw_bottom },
+    [UI_HANDOFF]    = { handoff_keys, handoff_touch, handoff_refresh,
+                        handoff_draw_top, handoff_draw_bottom },
 };
 
 void open_panel(UiMode mode)

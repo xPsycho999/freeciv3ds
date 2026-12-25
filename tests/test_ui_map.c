@@ -44,6 +44,7 @@ void freeciv_request_unit_action(int unit_id, UnitActionKind kind) {}
 void freeciv_request_unit_goto(int unit_id, int x, int y) {}
 bool freeciv_take_action_notice(char *buf, size_t n) { return false; }
 bool freeciv_take_menu_request(int *unit_id, int *x, int *y) { return false; }
+void get_person_title(char *buf, size_t n) { buf[0] = 0; }
 void get_civ_info(CivInfo *out) { memset(out, 0, sizeof(*out)); }
 int get_game_turn(void) { return 1; }
 void get_game_result(GameResult *out) { memset(out, 0, sizeof(*out)); }

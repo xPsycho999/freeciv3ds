@@ -49,6 +49,7 @@ static const LandInfo LANDS[NEWGAME_LAND_COUNT] = {
 };
 
 static const char *const ROW_LABELS[NEWGAME_ROW_COUNT] = {
+    "Players",
     "Nation",
     "Opponents",
     "Difficulty",
@@ -65,11 +66,32 @@ static int wrap_index(int val, int count, int delta)
 
 void newgame_defaults(NewGameConfig *cfg)
 {
-    cfg->nation = 0;
+    cfg->humans = 1;
+    memset(cfg->nation, 0, sizeof(cfg->nation));
     cfg->opponents = NEWGAME_DEFAULT_OPPONENTS;
     cfg->difficulty = NEWGAME_DIFF_EASY;
     cfg->map_size = NEWGAME_SIZE_NORMAL;
     cfg->land = NEWGAME_LAND_NORMAL;
+}
+
+int newgame_min_opponents(const NewGameConfig *cfg)
+{
+    return cfg->humans > 1 ? 0 : 1;
+}
+
+int newgame_max_opponents(const NewGameConfig *cfg)
+{
+    return NEWGAME_MAX_PLAYERS - cfg->humans;
+}
+
+int newgame_nation_taken_by(const NewGameConfig *cfg, int who, int nation)
+{
+    for (int i = 0; nation > 0 && i < who; i++) {
+        if (cfg->nation[i] == nation) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 int newgame_nation_count(void)
@@ -158,7 +180,7 @@ int newgame_map_size(const NewGameConfig *cfg)
 {
     switch (cfg->map_size) {
     case NEWGAME_SIZE_SMALL:
-        return cfg->opponents <= 2 ? 1 : 2; // room for a few cities each
+        return cfg->humans + cfg->opponents <= 3 ? 1 : 2; // room for a few cities each
     case NEWGAME_SIZE_LARGE:
         return 5; // the limit for the memory and the turn time of the console
     default:
@@ -169,9 +191,18 @@ int newgame_map_size(const NewGameConfig *cfg)
 void newgame_row_value(const NewGameConfig *cfg, NewGameRow row, char *buf, size_t n)
 {
     switch (row) {
-    case NEWGAME_ROW_NATION:
-        snprintf(buf, n, "%s", newgame_nation_name(cfg->nation));
+    case NEWGAME_ROW_HUMANS:
+        snprintf(buf, n, cfg->humans == 1 ? "1" : "%d, one console", cfg->humans);
         break;
+    case NEWGAME_ROW_NATION: {
+        size_t len = 0;
+        if (n > 0) buf[0] = '\0';
+        for (int i = 0; i < cfg->humans && len < n; i++) {
+            len += snprintf(buf + len, n - len, "%s%s", i ? ", " : "",
+                            newgame_nation_name(cfg->nation[i]));
+        }
+        break;
+    }
     case NEWGAME_ROW_OPPONENTS:
         snprintf(buf, n, "%d", cfg->opponents);
         break;
@@ -194,16 +225,25 @@ void newgame_row_value(const NewGameConfig *cfg, NewGameRow row, char *buf, size
 void newgame_row_help(const NewGameConfig *cfg, NewGameRow row, char *buf, size_t n)
 {
     switch (row) {
+    case NEWGAME_ROW_HUMANS:
+        if (cfg->humans == 1) {
+            snprintf(buf, n, "You alone against the AI.");
+        } else {
+            snprintf(buf, n, "%d people take turns and pass the console on.", cfg->humans);
+        }
+        break;
     case NEWGAME_ROW_NATION:
-        if (cfg->nation <= 0) {
+        if (cfg->humans > 1) {
+            snprintf(buf, n, "Tap the row. Each person chooses in turn.");
+        } else if (cfg->nation[0] <= 0) {
             snprintf(buf, n, "Random nation. Tap row to browse all %d.", NATION_COUNT);
         } else {
-            snprintf(buf, n, "Selected: %s. Tap row to change.", newgame_nation_name(cfg->nation));
+            snprintf(buf, n, "Selected: %s. Tap row to change.", newgame_nation_name(cfg->nation[0]));
         }
         break;
     case NEWGAME_ROW_OPPONENTS:
         snprintf(buf, n, "%d AI opponent%s (%d players total).",
-                 cfg->opponents, cfg->opponents == 1 ? "" : "s", cfg->opponents + 1);
+                 cfg->opponents, cfg->opponents == 1 ? "" : "s", cfg->opponents + cfg->humans);
         break;
     case NEWGAME_ROW_DIFFICULTY:
         snprintf(buf, n, "%s", DIFFICULTIES[cfg->difficulty].help);
@@ -226,13 +266,18 @@ void newgame_row_help(const NewGameConfig *cfg, NewGameRow row, char *buf, size_
 void newgame_step_row(NewGameConfig *cfg, NewGameRow row, int delta)
 {
     switch (row) {
-    case NEWGAME_ROW_NATION:
-        cfg->nation = wrap_index(cfg->nation, NATION_COUNT + 1, delta);
+    case NEWGAME_ROW_HUMANS:
+        cfg->humans = 1 + wrap_index(cfg->humans - 1, NEWGAME_MAX_HUMANS, delta);
+        if (cfg->opponents < newgame_min_opponents(cfg)) cfg->opponents = newgame_min_opponents(cfg);
+        if (cfg->opponents > newgame_max_opponents(cfg)) cfg->opponents = newgame_max_opponents(cfg);
+        break;
+    case NEWGAME_ROW_NATION: // of the first person only, the others use the list
+        cfg->nation[0] = wrap_index(cfg->nation[0], NATION_COUNT + 1, delta);
         break;
     case NEWGAME_ROW_OPPONENTS: {
-        int span = NEWGAME_MAX_OPPONENTS - NEWGAME_MIN_OPPONENTS + 1;
-        cfg->opponents = NEWGAME_MIN_OPPONENTS
-                         + wrap_index(cfg->opponents - NEWGAME_MIN_OPPONENTS, span, delta);
+        int min = newgame_min_opponents(cfg);
+        cfg->opponents = min + wrap_index(cfg->opponents - min,
+                                          newgame_max_opponents(cfg) - min + 1, delta);
         break;
     }
     case NEWGAME_ROW_DIFFICULTY:
@@ -305,22 +350,38 @@ bool newgame_write_script(const NewGameConfig *cfg, const char *base_path, const
         }
         if (line_starts_with(line, "set aifill ")) {
             saw_aifill = true;
-            if (cfg->opponents != NEWGAME_DEFAULT_OPPONENTS) {
-                ok = ok && fprintf(out, "set aifill %d\n", 1 + cfg->opponents) > 0;
+            if (cfg->humans + cfg->opponents != 1 + NEWGAME_DEFAULT_OPPONENTS) {
+                ok = ok && fprintf(out, "set aifill %d\n", cfg->humans + cfg->opponents) > 0;
             } else {
                 ok = ok && fputs(line, out) != EOF;
             }
             continue;
         }
-        ok = ok && fputs(line, out) != EOF;
-        if (line_is(line, "create Human")) {
-            saw_create = true;
-            const char *rule = newgame_nation_rule_name(cfg->nation);
-            if (rule) {
-                ok = ok && fprintf(out, "playernation Human \"%s\" %d\n",
-                                   rule, newgame_nation_is_male(cfg->nation) ? 1 : 0) > 0;
+        bool create = line_is(line, "create Human");
+        saw_create = saw_create || create;
+        if (create || line_is(line, "aitoggle Human")) {
+            // Several people have the names Player 1, Player 2... in every message.
+            for (int i = 0; i < cfg->humans; i++) {
+                char name[24] = "Human";
+                if (cfg->humans > 1) {
+                    snprintf(name, sizeof(name), "Player %d", i + 1);
+                }
+                if (!create) {
+                    ok = ok && fprintf(out, "aitoggle %s\n", name) > 0;
+                    continue;
+                }
+                const char *q = cfg->humans > 1 ? "\"" : "";
+                int nation = newgame_nation_taken_by(cfg, i, cfg->nation[i]) < 0 ? cfg->nation[i] : 0;
+                const char *rule = newgame_nation_rule_name(nation);
+                ok = ok && fprintf(out, "create %s%s%s\n", q, name, q) > 0;
+                if (rule) {
+                    ok = ok && fprintf(out, "playernation %s%s%s \"%s\" %d\n", q, name, q,
+                                       rule, newgame_nation_is_male(nation) ? 1 : 0) > 0;
+                }
             }
+            continue;
         }
+        ok = ok && fputs(line, out) != EOF;
     }
 
     ok = ok && !ferror(in) && !ferror(out) && saw_create && saw_aifill && saw_start;

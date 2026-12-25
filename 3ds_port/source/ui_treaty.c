@@ -142,6 +142,18 @@ static int hit_test_yesno(int px, int py)
     return 0;
 }
 
+// B and Close. A treaty of two people stays if one of them has accepted: the other
+// one answers on their turn. Cancel takes it back or refuses it.
+static void leave_treaty(void)
+{
+    bool waits = s_state.human && s_treaty.clause_count > 0
+                 && (s_treaty.accept_self || s_treaty.accept_other);
+    if (!waits) {
+        freeciv_request_diplomacy_cancel(s_other_id);
+    }
+    close_panel();
+}
+
 void treaty_open(void)
 {
     s_stage = TREATY_STAGE_PLAYERS;
@@ -184,10 +196,7 @@ void treaty_keys(u32 kDown)
     if (s_stage == TREATY_STAGE_TREATY) {
         if (kDown & KEY_DUP)   s_clause_scroll--;
         if (kDown & KEY_DDOWN) s_clause_scroll++;
-        if (kDown & KEY_B) {
-            freeciv_request_diplomacy_cancel(s_other_id);
-            close_panel();
-        }
+        if (kDown & KEY_B) leave_treaty();
         return;
     }
     // Stage 1: player picker.
@@ -262,12 +271,12 @@ static void touch_treaty(int px, int py)
             freeciv_request_diplomacy_accept(s_other_id);
             return;
         }
-        freeciv_request_diplomacy_cancel(s_other_id);
         if (px < DIPLO_FOOTER_SPLIT2) {
+            freeciv_request_diplomacy_cancel(s_other_id);
             s_stage = TREATY_STAGE_PLAYERS;
             ui.scroll = 0;
         } else {
-            close_panel();
+            leave_treaty();
         }
         return;
     }

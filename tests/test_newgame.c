@@ -102,8 +102,10 @@ void render_newgame_setup(const NewGameConfig *cfg, int selected_row)
     s_last_drawn_cfg = *cfg;
     s_last_row = selected_row;
 }
-void render_nation_picker(int selected, int scroll, int total)
+static int s_last_nation_who;
+void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int scroll, int total)
 {
+    s_last_nation_who = who;
     s_drew_nations = true;
     s_last_nation_sel = selected;
     s_last_nation_scroll = scroll;
@@ -148,7 +150,7 @@ static void test_defaults_and_tables(void)
 {
     NewGameConfig cfg;
     newgame_defaults(&cfg);
-    CHECK(cfg.nation == 0, "default nation=%d", cfg.nation);
+    CHECK(cfg.nation[0] == 0, "default nation=%d", cfg.nation[0]);
     CHECK(cfg.opponents == 4, "default opponents=%d (expected 4 for aifill 5)", cfg.opponents);
     CHECK(cfg.difficulty == NEWGAME_DIFF_EASY, "default diff=%d", cfg.difficulty);
     CHECK(cfg.map_size == NEWGAME_SIZE_NORMAL, "default map_size=%d", cfg.map_size);
@@ -174,7 +176,7 @@ static void test_defaults_and_tables(void)
 
 static void test_map_sizes(void)
 {
-    for (int opp = NEWGAME_MIN_OPPONENTS; opp <= NEWGAME_MAX_OPPONENTS; opp++) {
+    for (int opp = 1; opp <= NEWGAME_MAX_PLAYERS - 1; opp++) {
         NewGameConfig cfg;
         newgame_defaults(&cfg);
         cfg.opponents = opp;
@@ -205,7 +207,7 @@ static void test_write_script(void)
     free(gen);
 
     // Non-default choice emits commands in valid order.
-    cfg.nation = newgame_find_nation("English");
+    cfg.nation[0] = newgame_find_nation("English");
     cfg.opponents = 2;
     cfg.difficulty = NEWGAME_DIFF_HARD;
     cfg.map_size = NEWGAME_SIZE_SMALL;
@@ -273,17 +275,18 @@ static void test_setup_input(void)
 
     // Re-open, navigate rows with D-Pad, cycle values with Left/Right/A/X.
     tap(STARTMENU_BTN_X + 10, STARTMENU_NEW_Y + 10, 0);
-    menu_input(KEY_DDOWN, 0); // wraps from Start to Nation (row 0)
+    menu_input(KEY_DDOWN, 0); // wraps from Start to the first row
     draw();
-    CHECK(s_last_row == NEWGAME_ROW_NATION, "DDOWN from Start did not wrap to Nation");
+    CHECK(s_last_row == NEWGAME_ROW_HUMANS, "DDOWN from Start did not wrap to Players");
+    menu_input(KEY_DDOWN, 0);
 
     // Left on Nation wraps to last nation; Right wraps back to Random.
     menu_input(KEY_DLEFT, 0);
     draw();
-    CHECK(s_last_drawn_cfg.nation == newgame_nation_count(), "DLEFT on Random didn't wrap");
+    CHECK(s_last_drawn_cfg.nation[0] == newgame_nation_count(), "DLEFT on Random didn't wrap");
     menu_input(KEY_DRIGHT, 0);
     draw();
-    CHECK(s_last_drawn_cfg.nation == 0, "DRIGHT didn't wrap back to Random");
+    CHECK(s_last_drawn_cfg.nation[0] == 0, "DRIGHT didn't wrap back to Random");
 
     // Move to Opponents (row 1), test X/A/Left/Right and tap.
     menu_input(KEY_DDOWN, 0);
@@ -315,7 +318,7 @@ static void test_setup_input(void)
     menu_input(KEY_DDOWN, 0);
     menu_input(KEY_B, 0);
     draw();
-    CHECK(s_drew_setup && s_last_drawn_cfg.nation == 0, "B did not cancel nation picker");
+    CHECK(s_drew_setup && s_last_drawn_cfg.nation[0] == 0, "B did not cancel nation picker");
 
     // Re-open picker, scroll down 10 rows, confirm with A.
     tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_NATION * NEWGAME_ROW_H + 5, 0);
@@ -325,25 +328,72 @@ static void test_setup_input(void)
           "sel=%d scroll=%d", s_last_nation_sel, s_last_nation_scroll);
     menu_input(KEY_A, 0);
     draw();
-    CHECK(s_drew_setup && s_last_drawn_cfg.nation == 10,
-          "A in picker did not select nation 10 (got %d)", s_last_drawn_cfg.nation);
+    CHECK(s_drew_setup && s_last_drawn_cfg.nation[0] == 10,
+          "A in picker did not select nation 10 (got %d)", s_last_drawn_cfg.nation[0]);
 
     // Re-open picker, tap a visible row (scroll=5 + slot 2 = index 7).
     tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_NATION * NEWGAME_ROW_H + 5, 0);
     tap(60, PANEL_LIST_Y + 2 * PANEL_ROW_H + 5, 0);
-    CHECK(s_drew_setup && s_last_drawn_cfg.nation == 7,
-          "tap in picker did not select nation 7 (got %d)", s_last_drawn_cfg.nation);
+    CHECK(s_drew_setup && s_last_drawn_cfg.nation[0] == 7,
+          "tap in picker did not select nation 7 (got %d)", s_last_drawn_cfg.nation[0]);
 
     // Move to Start and press A -> begins game with chosen config.
-    menu_input(KEY_DUP, 0); // wraps from Nation to Start
+    menu_input(KEY_DUP, 0);
+    menu_input(KEY_DUP, 0); // wraps from Players to Start
     draw();
     CHECK(s_last_row == NEWGAME_ROW_START, "DUP from Nation did not wrap to Start");
     started = menu_input(KEY_A, 0);
     CHECK(started && s_begin_new_n == 1 && !s_begin_dev, "A on Start did not begin game");
-    CHECK(s_begin_cfg.nation == 7 && s_begin_cfg.opponents == 3
+    CHECK(s_begin_cfg.nation[0] == 7 && s_begin_cfg.opponents == 3
           && s_begin_cfg.difficulty == NEWGAME_DIFF_NORMAL,
           "begin cfg mismatch: nation=%d opp=%d diff=%d",
-          s_begin_cfg.nation, s_begin_cfg.opponents, s_begin_cfg.difficulty);
+          s_begin_cfg.nation[0], s_begin_cfg.opponents, s_begin_cfg.difficulty);
+}
+
+static void test_several_people(void)
+{
+    NewGameConfig cfg;
+    char buf[96];
+    newgame_defaults(&cfg);
+    CHECK(cfg.humans == 1 && newgame_min_opponents(&cfg) == 1 && newgame_max_opponents(&cfg) == 5,
+          "wrong limits for one person");
+    cfg.opponents = 5;
+    newgame_step_row(&cfg, NEWGAME_ROW_HUMANS, +1);
+    CHECK(cfg.humans == 2 && cfg.opponents == 4, "%d people and %d AI", cfg.humans, cfg.opponents);
+    newgame_step_row(&cfg, NEWGAME_ROW_OPPONENTS, +1);
+    CHECK(cfg.opponents == 0, "two people can't play without the AI (%d)", cfg.opponents);
+    newgame_step_row(&cfg, NEWGAME_ROW_HUMANS, -1);
+    CHECK(cfg.humans == 1 && cfg.opponents == 1, "one person alone: %d AI", cfg.opponents);
+    newgame_step_row(&cfg, NEWGAME_ROW_HUMANS, -1);
+    CHECK(cfg.humans == 4 && cfg.opponents <= 2, "%d people and %d AI", cfg.humans, cfg.opponents);
+    cfg.nation[1] = 3;
+    CHECK(newgame_nation_taken_by(&cfg, 2, 3) == 1 && newgame_nation_taken_by(&cfg, 1, 3) < 0
+          && newgame_nation_taken_by(&cfg, 2, 0) < 0, "wrong idea of a taken nation");
+    newgame_row_value(&cfg, NEWGAME_ROW_NATION, buf, sizeof(buf));
+    char want[96];
+    snprintf(want, sizeof(want), "Random, %s, Random, Random", newgame_nation_name(3));
+    CHECK(!strcmp(buf, want), "nations: \"%s\"", buf);
+
+    // In the menu one after the other chooses.
+    menu_reset();
+    tap(STARTMENU_BTN_X + 10, STARTMENU_NEW_Y + 10, 0);
+    tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_HUMANS * NEWGAME_ROW_H + 5, 0);
+    CHECK(s_last_drawn_cfg.humans == 2, "tap on Players: %d", s_last_drawn_cfg.humans);
+    tap(100, NEWGAME_LIST_Y + NEWGAME_ROW_NATION * NEWGAME_ROW_H + 5, 0);
+    CHECK(s_drew_nations && s_last_nation_who == 0, "person %d chooses first", s_last_nation_who);
+    while (s_last_nation_sel < 9) { menu_input(KEY_DDOWN, 0); draw(); }
+    menu_input(KEY_A, 0);
+    draw();
+    CHECK(s_drew_nations && s_last_nation_who == 1, "the second person can't choose");
+    while (s_last_nation_sel < 9) { menu_input(KEY_DDOWN, 0); draw(); }
+    menu_input(KEY_A, 0);
+    draw();
+    CHECK(s_drew_nations, "two people have the same nation");
+    menu_input(KEY_DDOWN, 0);
+    menu_input(KEY_A, 0);
+    draw();
+    CHECK(s_drew_setup && s_last_drawn_cfg.nation[0] == 9 && s_last_drawn_cfg.nation[1] == 10,
+          "nations %d and %d", s_last_drawn_cfg.nation[0], s_last_drawn_cfg.nation[1]);
 }
 
 // The console took 8.6 seconds to read 194 saves, and the menu stood still.
@@ -390,6 +440,7 @@ int main(void)
     test_write_script();
     test_setup_input();
     test_load_list_in_background();
+    test_several_people();
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
     return s_failures != 0;
 }

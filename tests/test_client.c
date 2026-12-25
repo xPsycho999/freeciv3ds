@@ -39,6 +39,7 @@
 #include "maphand.h"
 #include "movement.h"
 #include "nation.h"
+#include "notify.h"
 #include "player.h"
 #include "plrhand.h"
 #include "research.h"
@@ -809,7 +810,7 @@ static void test_ships(struct player *pov)
 static struct player *first_ai(struct player *pov)
 {
     players_iterate_alive(pplayer) {
-        if (pplayer != pov && !is_barbarian(pplayer)) {
+        if (pplayer != pov && is_ai(pplayer) && !is_barbarian(pplayer)) {
             return pplayer;
         }
     } players_iterate_alive_end;
@@ -2271,7 +2272,8 @@ static void accept_treaty_both(struct player *pov, struct player *ai)
     client_process_pending_actions();
 }
 
-void freeciv3ds_on_message(enum event_type event, const char *message); // called by notify.c
+void freeciv3ds_on_message(const struct player *who, enum event_type event, const char *message); // called by notify.c
+void freeciv3ds_on_unit_move(struct unit *punit, struct tile *from, struct tile *to);
 
 // Needs an open meeting. The screen shows DIPLO_MAX_CLAUSES clauses, so a treaty
 // must not get more: the player would agree to something that isn't shown.
@@ -2286,7 +2288,7 @@ static void test_treaty_is_full(struct player *pov, struct player *ai)
     }
     char line[MAX_LEN_NAME + 32];
     snprintf(line, sizeof(line), "*%s (AI)* No deal.", player_name(ai));
-    freeciv3ds_on_message(E_DIPLOMACY, line);
+    freeciv3ds_on_message(pov, E_DIPLOMACY, line);
     DiploState st;
     get_diplo_state(ai_id, &st);
     CHECK(!strcmp(st.last_reply, "No deal."), "the reply is \"%s\"", st.last_reply);
@@ -3292,7 +3294,7 @@ static void finish(void)
 }
 
 // The engine calls this when a victory or a defeat ends the game.
-static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN,
+static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN, MODE_HOTSEAT,
     MODE_END_LOSE, MODE_SPACESHIP_WIN, MODE_SPACESHIP_AI_WIN } s_mode = MODE_NORMAL;
 
 static void check_spaceship_end_result(bool expect_win)
@@ -3603,7 +3605,7 @@ void freeciv3ds_game_over(void)
         check_spaceship_end_result(false);
         finish();
     }
-    if (s_mode == MODE_AGAIN) {
+    if (s_mode == MODE_AGAIN || s_mode == MODE_HOTSEAT) {
         return; // the server frees this game and asks for the next one
     }
     CHECK(false, "the game ended in the middle of the tests");
@@ -3617,7 +3619,7 @@ static NewGameConfig s_newgame_cfg;
 static void make_newgame_test_cfg(NewGameConfig *cfg)
 {
     newgame_defaults(cfg);
-    cfg->nation = newgame_find_nation("English");
+    cfg->nation[0] = newgame_find_nation("English");
     cfg->opponents = 2; // 3 players total
     cfg->difficulty = NEWGAME_DIFF_HARD;
     cfg->map_size = NEWGAME_SIZE_SMALL;
@@ -3664,13 +3666,13 @@ static void test_newgame_engine_state(struct player *pov)
     CHECK(bad == 0, "%d nations in nations.h rejected by engine", bad);
 
     CHECK(!is_ai(pov), "human player is AI");
-    const char *want_nation = newgame_nation_rule_name(s_newgame_cfg.nation);
+    const char *want_nation = newgame_nation_rule_name(s_newgame_cfg.nation[0]);
     const char *got_nation = nation_rule_name(nation_of_player(pov));
     CHECK(got_nation && !strcmp(got_nation, want_nation),
           "human nation is '%s', expected '%s'", got_nation ? got_nation : "(null)", want_nation);
-    CHECK(pov->is_male == newgame_nation_is_male(s_newgame_cfg.nation),
+    CHECK(pov->is_male == newgame_nation_is_male(s_newgame_cfg.nation[0]),
           "human leader sex is %d, expected %d", pov->is_male,
-          newgame_nation_is_male(s_newgame_cfg.nation));
+          newgame_nation_is_male(s_newgame_cfg.nation[0]));
 
     int want_players = 1 + s_newgame_cfg.opponents;
     CHECK(player_count() == want_players, "player count %d, expected %d",
@@ -3716,6 +3718,16 @@ static void leave_game(void) // what fc3ds_server_return_to_menu() does
 void freeciv3ds_next_game(void)
 {
     freeciv3ds_forget_game();
+    if (s_mode == MODE_HOTSEAT) {
+        static char load[600];
+        s_game_no++;
+        force_end_of_sniff = FALSE;
+        snprintf(load, sizeof(load), "%s/3ds_port/romfs/load.serv", getenv("FC3DS_ROOT"));
+        srvarg.script_filename = load;
+        fc_strlcpy(srvarg.load_filename, "hotseat.sav.gz", sizeof(srvarg.load_filename));
+        init_game_seed();
+        return;
+    }
     s_heap[s_game_no] = mallinfo2().uordblks;
     printf("  game %d is gone, %zu KB in use\n", s_game_no, s_heap[s_game_no] / 1024);
     CHECK(map_is_empty() && player_count() == 0, "the old game is still there");
@@ -3774,6 +3786,189 @@ static void run_again_turn(struct player *pov)
         if (s_game_no == 1) {
             save_as("again");
         }
+        leave_game();
+        return;
+    }
+    force_end_of_sniff = TRUE;
+}
+
+// --- Hotseat: three people and one AI player ----------------------------------
+static struct player *human(int number)
+{
+    char name[16];
+    snprintf(name, sizeof(name), "Player %d", number);
+    return player_by_name(name);
+}
+
+static bool log_has(const char *text)
+{
+    static MessageLine all[MESSAGE_LOG_LINES];
+    int n = get_message_lines(all, MESSAGE_LOG_LINES);
+    for (int i = 0; i < n; i++) {
+        if (strstr(all[i].text, text)) return true;
+    }
+    return false;
+}
+
+static void hand_over_to(int number)
+{
+    freeciv_set_human(player_number(human(number)));
+    CHECK(get_pov_player() == human(number), "the console is not with player %d", number);
+}
+
+static void test_hotseat_start(void)
+{
+    static const char *const NATIONS_WANTED[3] = { "English", "Roman", "German" };
+    HumanInfo h;
+    CHECK(get_human_count() == 3 && player_count() == 4, "%d people, %d players",
+          get_human_count(), player_count());
+    CHECK(get_next_human(true, &h) && h.number == 1 && !strcmp(h.name, "Player 1") && h.nation[0],
+          "the first one is %d \"%s\"", h.number, h.name);
+    for (int i = 1; i <= 3; i++) {
+        CHECK(human(i) && !strcmp(nation_rule_name(nation_of_player(human(i))), NATIONS_WANTED[i - 1]),
+              "wrong nation for player %d", i);
+        hand_over_to(i);
+        int x, y;
+        CHECK(find_pov_unit_tile(&x, &y), "player %d has no unit", i);
+        TileInfo t;
+        get_tile_info(x, y, &t);
+        CHECK(t.visibility == 2 && t.unit_owner == player_index(human(i)), "player %d sees wrong units", i);
+        // The tile of the first unit of every other person, as this person sees it.
+        for (int k = 1; k <= 3; k++) {
+            struct tile *home = unit_tile(unit_list_get(human(k)->units, 0));
+            index_to_native_pos(&x, &y, tile_index(home));
+            get_tile_info(x, y, &t);
+            CHECK(t.visibility == (int)tile_get_known(home, human(i)), "player %d sees the map of %d", i, k);
+        }
+        CHECK(get_next_human(false, &h) == (i < 3) && (i == 3 || h.number == i + 1),
+              "after player %d comes %d", i, h.number);
+    }
+}
+
+static void test_hotseat_messages(void)
+{
+    notify_player(human(2), NULL, E_CITY_LOST, ftc_server, "only for the second");
+    notify_player(NULL, NULL, E_CITY_LOST, ftc_server, "for everyone");
+    char line[MAX_LEN_NAME + 32];
+    struct player *ai = first_ai(human(1));
+    snprintf(line, sizeof(line), "*%s (AI)* Only for you.", player_name(ai));
+    freeciv3ds_on_message(human(2), E_DIPLOMACY, line);
+    for (int i = 1; i <= 3; i++) {
+        hand_over_to(i);
+        CHECK(log_has("only for the second") == (i == 2), "wrong private messages for player %d", i);
+        CHECK(log_has("for everyone"), "player %d misses a message", i);
+        DiploState st;
+        get_diplo_state(player_number(ai), &st);
+        CHECK(!strcmp(st.last_reply, i == 2 ? "Only for you." : ""), "player %d reads \"%s\"", i, st.last_reply);
+    }
+}
+
+static void test_hotseat_commands(void)
+{
+    // An order counts for the person at the console, and leaves nothing for the next.
+    hand_over_to(2);
+    int founder = select_founder_on_tile_of(human(2));
+    freeciv_request_unit_action(founder, UNIT_ACTION_CONTEXT);
+    client_process_pending_actions();
+    CHECK(city_list_size(human(2)->cities) == 1 && city_list_size(human(1)->cities) == 0, "wrong city");
+    struct unit *u = unit_list_get(human(1)->units, 0);
+    int moves = u->moves_left;
+    for (int d = 0; d < 8; d++) freeciv_request_unit_move(u->id, (MoveDir)d), client_process_pending_actions();
+    CHECK(u->moves_left == moves, "player 2 moved a unit of player 1");
+    freeciv3ds_on_message(human(2), E_DIPLOMACY, "A treaty containing 1 clause was agreed upon.");
+    freeciv3ds_on_unit_move(unit_list_get(human(2)->units, 0), unit_tile(unit_list_get(human(2)->units, 0)),
+                            unit_tile(unit_list_get(human(2)->units, 0)));
+    hand_over_to(3);
+    char notice[64];
+    UnitEvent ev;
+    CHECK(!freeciv_take_action_notice(notice, sizeof(notice)), "player 3 gets the notice \"%s\"", notice);
+    CHECK(!freeciv_take_unit_event(&ev), "player 3 sees the moves of player 2");
+}
+
+static bool offer_for(int number)
+{
+    HumanInfo h;
+    if (number == 1) {
+        return get_next_human(true, &h) && h.number == 1 && h.offer;
+    }
+    int back = player_number(get_pov_player());
+    freeciv_set_human(player_number(human(number - 1)));
+    bool offer = get_next_human(false, &h) && h.number == number && h.offer;
+    freeciv_set_human(back);
+    return offer;
+}
+
+static void test_hotseat_treaty(void)
+{
+    struct player *a = human(1), *b = human(2);
+    player_diplstate_get(a, b)->contact_turns_left = 20;
+    player_diplstate_get(b, a)->contact_turns_left = 20;
+    hand_over_to(1);
+    a->economic.gold = 100;
+    int gold = b->economic.gold;
+    freeciv_request_diplomacy_init(player_number(b));
+    freeciv_request_diplomacy_add_clause(player_number(b), CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 30);
+    client_process_pending_actions();
+    CHECK(!offer_for(2), "a treaty that nobody accepted is an offer");
+    freeciv_request_diplomacy_accept(player_number(b));
+    client_process_pending_actions();
+    CHECK(offer_for(2) && !offer_for(3) && !offer_for(1), "the offer waits for the wrong person");
+    CHECK(b->economic.gold == gold, "the gold is gone before the answer");
+    hand_over_to(2);
+    DiploInfo d;
+    DiploState st;
+    get_diplo_info(player_number(a), &d);
+    get_diplo_state(player_number(a), &st);
+    CHECK(d.active && d.accept_other && !d.accept_self && d.clause_count == 1
+          && d.clauses[0].giver == CLAUSE_FROM_OTHER && st.human, "player 2 sees another treaty");
+    PlayerOption po[8];
+    int n = get_other_players(po, 8), marked = 0;
+    for (int i = 0; i < n; i++) marked += po[i].offer ? po[i].player_id == player_number(a) ? 1 : 10 : 0;
+    CHECK(marked == 1, "the list marks %d", marked);
+    freeciv_request_diplomacy_init(player_number(a)); // what the list does, must keep the treaty
+    freeciv_request_diplomacy_accept(player_number(a));
+    client_process_pending_actions();
+    CHECK(b->economic.gold == gold + 30 && !find_treaty(a, b), "no deal: %d gold", b->economic.gold);
+    // And one that has to wait for the next turn.
+    freeciv_request_diplomacy_init(player_number(a));
+    freeciv_request_diplomacy_add_clause(player_number(a), CLAUSE_FROM_SELF, DIPLO_CLAUSE_SEAMAP, 0);
+    freeciv_request_diplomacy_accept(player_number(a));
+    client_process_pending_actions();
+}
+
+static void run_hotseat_turn(int turn)
+{
+    static bool loaded = false;
+    HumanInfo h;
+    GameResult r;
+    char fallen[64];
+    if (s_game_no == 2 && !loaded) {
+        loaded = true;
+        CHECK(get_human_count() == 3 && get_next_human(true, &h) && h.number == 1,
+              "the saved game starts with %d of %d", h.number, get_human_count());
+        hand_over_to(1);
+        CHECK(get_next_human(false, &h) && h.number == 3, "player %d comes after 1", h.number);
+        finish();
+    }
+    if (turn == 1) {
+        test_hotseat_start();
+        test_hotseat_messages();
+        test_hotseat_commands();
+        test_hotseat_treaty();
+        hand_over_to(3);
+    } else if (turn == 2) {
+        CHECK(offer_for(1), "the offer is gone after the turn");
+        CHECK(!is_ai(human(1)) && !is_ai(human(3)), "the AI took over");
+        hand_over_to(2);
+        kill_player(human(2));
+    } else if (turn == 3) {
+        get_game_result(&r);
+        CHECK(!human(2)->is_alive && r.state == GAME_RUNNING, "one person fell, and the state is %d", r.state);
+        get_fallen_humans(fallen, sizeof(fallen));
+        CHECK(!strcmp(fallen, "Player 2"), "out of the game: \"%s\"", fallen);
+        hand_over_to(1);
+        CHECK(get_next_human(false, &h) && h.number == 3, "player %d comes after 1", h.number);
+        save_as("hotseat");
         leave_game();
         return;
     }
@@ -3870,6 +4065,15 @@ void freeciv3ds_process_pending_actions(void)
     if (server_state() != S_S_RUNNING || map_is_empty() || !pov) {
         return;
     }
+    if (s_mode == MODE_HOTSEAT) {
+        static int last_game = 0;
+        if (s_game_no != last_game || game.info.turn != last_turn) {
+            last_game = s_game_no;
+            last_turn = game.info.turn;
+            run_hotseat_turn(last_turn);
+        }
+        return;
+    }
     if (s_mode == MODE_AGAIN) {
         static int last_game = 0; // two games can be on the same turn
         if (s_game_no != last_game || game.info.turn != last_turn) {
@@ -3955,6 +4159,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[3], "spaceship-win") == 0)    s_mode = MODE_SPACESHIP_WIN;
         else if (strcmp(argv[3], "spaceship-ai-win") == 0) s_mode = MODE_SPACESHIP_AI_WIN;
         else if (strcmp(argv[3], "again") == 0)      s_mode = MODE_AGAIN;
+        else if (strcmp(argv[3], "hotseat") == 0)    s_mode = MODE_HOTSEAT;
     }
     s_first_script = argv[1];
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -3966,7 +4171,17 @@ int main(int argc, char **argv)
     srv_init();
     init_game_seed();
     srvarg.ruleset = "classic"; // as in fc3ds_server.c
-    if (argc > 3 && !strcmp(argv[3], "newgame")) {
+    if (s_mode == MODE_HOTSEAT) {
+        static char hs_path[] = "/tmp/fc3ds_hotseat.serv";
+        newgame_defaults(&s_newgame_cfg);
+        s_newgame_cfg.humans = 3;
+        s_newgame_cfg.opponents = 1;
+        s_newgame_cfg.nation[0] = newgame_find_nation("English");
+        s_newgame_cfg.nation[1] = newgame_find_nation("Roman");
+        s_newgame_cfg.nation[2] = newgame_find_nation("German");
+        CHECK(newgame_write_script(&s_newgame_cfg, argv[1], hs_path), "no script for the hotseat");
+        srvarg.script_filename = hs_path;
+    } else if (argc > 3 && !strcmp(argv[3], "newgame")) {
         static char ng_path[] = "/tmp/fc3ds_newgame_custom.serv";
         s_newgame_mode = true;
         make_newgame_test_cfg(&s_newgame_cfg);

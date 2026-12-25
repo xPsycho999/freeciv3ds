@@ -11,6 +11,7 @@
 #include "render_anim.h"
 #include "render_iso.h"
 #include "ui_anim.h"
+#include "ui_hotseat.h"
 #include "view.h"
 
 #define TOAST_FRAMES 90 // 1.5s
@@ -43,7 +44,7 @@ static uint32_t     s_banner_start = 0;
 static bool         s_banner_active = false;
 static char         s_turn_banner[64] = "";
 
-static bool game_ended(void)
+bool map_game_ended(void)
 {
     return s_result.state == GAME_WON || s_result.state == GAME_LOST;
 }
@@ -78,9 +79,9 @@ void map_shortcuts(u32 kDown)
 {
     // Not from a panel: the turn would run behind it.
     if (ui.mode == UI_MAP && (kDown & KEY_A)) {
-        if (game_ended()) {
+        if (map_game_ended()) {
             map_toast("The game is over");
-        } else {
+        } else if (!hotseat_end_turn()) {
             fc3ds_server_request_end_turn();
         }
     }
@@ -252,7 +253,7 @@ void map_tick(bool busy)
         s_want_action = WANT_NONE;
         return;
     }
-    if (game_ended()) {
+    if (map_game_ended()) {
         if (s_want_action != WANT_NONE) {
             s_want_action = WANT_NONE;
             map_toast("The game is over");
@@ -301,7 +302,7 @@ static void action_bar_tap(int py)
     case ACTIONBAR_DIP: open_panel(UI_DIPLOMACY);  break;
     case ACTIONBAR_MSG: open_panel(UI_MESSAGES);   break;
     case ACTIONBAR_SAV: {
-        if (game_ended()) {
+        if (map_game_ended()) {
             map_toast("The game is over");
             break;
         }
@@ -316,7 +317,7 @@ static void action_bar_tap(int py)
     }
     case ACTIONBAR_OPT: panel_open_options(true); break;
     case ACTIONBAR_GOTO:
-        if (game_ended()) {
+        if (map_game_ended()) {
             map_toast("The game is over");
         } else if (ui.unit_id >= 0) {
             ui.tap = TAP_GOTO;
@@ -488,6 +489,19 @@ void map_reset(void)
     city_panel_reset();
 }
 
+void map_new_person(bool center)
+{
+    s_centered = !center;
+    s_have_sel = false;
+    s_toast_frames = 0;
+    s_want_action = WANT_NONE;
+    s_goto_x = s_goto_y = -1;
+    s_last_turn = 0; // show them the turn too
+    s_banner_active = false;
+    s_pov_idx = -1;
+    map_anim_reset();
+}
+
 void map_refresh(void)
 {
     if (ui.unit_id >= 0) {
@@ -525,6 +539,7 @@ void map_refresh(void)
     if (ui.mode == UI_MAP || ui.mode == UI_UNIT_MENU) {
         get_civ_info(&s_hud.civ);
         s_hud.message_count = get_message_lines(s_hud.messages, HUD_MESSAGE_LINES);
+        get_person_title(s_hud.person, sizeof(s_hud.person));
     }
 }
 

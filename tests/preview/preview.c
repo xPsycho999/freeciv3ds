@@ -363,6 +363,42 @@ static void treaty_showcase_pictures(void)
     picture("treaty-gold", preview_treaty_top, preview_treaty_bot);
 }
 
+static HumanInfo s_human;
+static NewGameConfig s_people_cfg;
+static bool s_human_ready;
+static void handoff_top(void) { render_handoff_top(&s_human, 47, s_human.offer ? "Player 1, Player 4" : ""); }
+static void handoff_bot(void) { render_handoff_panel(&s_human, s_human_ready); }
+static void people_top(void) { render_newgame_top(&s_people_cfg, NEWGAME_ROW_NATION); }
+static void people_bot(void) { render_newgame_setup(&s_people_cfg, NEWGAME_ROW_NATION); }
+static void nation_bot(void) { render_nation_picker(&s_people_cfg, 2, 11, 7, newgame_nation_count() + 1); }
+static void person_top(void)
+{
+    HudInfo hud;
+    memset(&hud, 0, sizeof(hud));
+    get_civ_info(&hud.civ);
+    snprintf(hud.person, sizeof(hud.person), "Player 3, Mongolians");
+    render_top_screen(NULL, &hud, -1, -1, -1, 0, 0, TAP_SELECTS, 0, 0);
+}
+
+// Several people at one console: the screen between two of them, the menu, and
+// the top screen with the name.
+static void hotseat_pictures(void)
+{
+    s_human = (HumanInfo){ .player_id = 1, .number = 2, .name = "Player 2", .nation = "Mongolians" };
+    picture("hotseat-wait", handoff_top, handoff_bot);
+    s_human.offer = true;
+    s_human_ready = true;
+    picture("hotseat-offer", handoff_top, handoff_bot);
+    newgame_defaults(&s_people_cfg);
+    s_people_cfg.humans = 4;
+    s_people_cfg.opponents = 2;
+    s_people_cfg.nation[0] = 9;
+    s_people_cfg.nation[1] = 10;
+    s_people_cfg.nation[3] = 12;
+    picture("hotseat-newgame", people_top, people_bot);
+    picture("hotseat-nation", person_top, nation_bot);
+}
+
 static UnitMenuItem sample_menu_item(const char *text, const char *note, bool confirm)
 {
     UnitMenuItem it;
@@ -645,6 +681,10 @@ static bool panel_picture(const char *panel)
     }
     if (!strcmp(panel, "unitask")) {
         picture("unitask", map_draw_top, draw_unitask);
+        return true;
+    }
+    if (!strcmp(panel, "hotseat")) {
+        hotseat_pictures();
         return true;
     }
     if (!strcmp(panel, "treaty-ui")) {
@@ -938,7 +978,7 @@ static void usage(void)
          "  --panel NAME     also draw city, citizens, buildings, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
          "                   unitmenu, unitask, victory, defeat, scores, spaceship, menu, load,\n"
-         "                   newgame, nations, menu-nosound, menu-fallback, loading, turn-busy,\n"
+         "                   newgame, nations, hotseat, menu-nosound, menu-fallback, loading, turn-busy,\n"
          "                   turn-saving, turn-banner, toast, move, fight or fight-loss; can be repeated.\n"
          "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"

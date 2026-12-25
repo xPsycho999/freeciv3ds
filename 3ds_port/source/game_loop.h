@@ -193,6 +193,7 @@ typedef struct {
     TileDetails tile;
     MessageLine messages[HUD_MESSAGE_LINES]; // oldest first
     int message_count;
+    char person[64]; // who has the console, empty if there is only one person
 } HudInfo;
 
 // One entry in the list of governments the pov player could revolt to.
@@ -229,6 +230,7 @@ typedef struct {
 typedef struct {
     int  player_id;
     char name[48];
+    bool offer;     // another person at this console waits for an answer to a treaty
     int  diplstate; // enum diplstate_type: DS_ARMISTICE=0,WAR=1,CEASEFIRE=2,PEACE=3,ALLIANCE=4,NO_CONTACT=5
 } PlayerOption;
 
@@ -648,6 +650,7 @@ typedef struct {
     int         turns_left;
     int         cancel_state; // enum diplstate_type that one cancel leads to
     CancelCheck cancel;
+    bool        human;           // the counterpart is another person at this console
     char        attitude[32];    // love_text() for an AI counterpart, else empty
     char        last_reply[160]; // last E_DIPLOMACY message from this AI, else empty
 } DiploState;
@@ -831,6 +834,29 @@ bool has_maglev_at(int x, int y);
 bool has_river_at(int x, int y);
 
 struct player *get_pov_player(void);
+
+// --- Hotseat: several people take turns at one console ---
+// All of them act in the same turn of the engine, one after the other. The client
+// shows the game to one of them, the pov player. Everything here is !busy only.
+#define MAX_HUMANS 4
+typedef struct {
+    int  player_id;
+    int  number;     // 1 for the first person
+    char name[48];
+    char nation[48]; // plural, "Romans"
+    bool offer;      // a treaty of another person waits for an answer
+} HumanInfo;
+
+int  get_human_count(void); // also those who are out of the game
+// The next living person after the pov player in this turn, or the first one of a
+// new turn. Returns false if there is none.
+bool get_next_human(bool new_turn, HumanInfo *out);
+// "Player 2, Romans", or empty if there is only one person.
+void get_person_title(char *buf, size_t n);
+// The names of those who are out of the game, separated by commas.
+void get_fallen_humans(char *buf, size_t n);
+// Makes this person the pov player, and drops what the last one has not seen yet.
+void freeciv_set_human(int player_id);
 
 // Diagnostic: fills the pov player's name (up to name_len), whether it's AI,
 // and its player index; returns its unit count (-1 if there is no pov player).

@@ -83,6 +83,7 @@ void freeciv_request_unit_move(int unit_id, MoveDir dir) {}
 void freeciv_request_unit_action(int unit_id, UnitActionKind kind) {}
 void freeciv_request_unit_goto(int unit_id, int x, int y) {}
 void freeciv_request_save_game(const char *name) { s_save_requests++; }
+void get_person_title(char *buf, size_t n) { buf[0] = 0; }
 void get_civ_info(CivInfo *out) { memset(out, 0, sizeof(*out)); }
 int get_message_lines(MessageLine *out, int max) { return 0; }
 int get_pov_summary(char *name, int n, bool *is_ai, int *index)

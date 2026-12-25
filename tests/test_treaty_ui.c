@@ -365,12 +365,41 @@ static void test_meeting_ended_and_question(void)
     CHECK(s_cancel_pact_calls == 1 && ui.mode == UI_MAP, "Yes did not cancel pact");
 }
 
+// Another person at the console answers later, so leaving must not end the meeting.
+static void test_offer_to_a_person(void)
+{
+    for (int who = 0; who < 3; who++) { // nobody, me or the other one has accepted
+        reset();
+        s_state.human = true;
+        s_diplo.clause_count = 1;
+        s_diplo.accept_self = who == 1;
+        s_diplo.accept_other = who == 2;
+        open_meeting();
+        key(KEY_B);
+        CHECK(ui.mode == UI_MAP && s_cancel_calls == (who == 0), "B, accepted %d: %d cancels", who, s_cancel_calls);
+    }
+    reset();
+    s_state.human = true;
+    s_diplo.clause_count = 1;
+    s_diplo.accept_other = true;
+    open_meeting();
+    tap(DIPLO_FOOTER_SPLIT1 + 5, PANEL_FOOTER_Y + 5);
+    CHECK(s_cancel_calls == 1, "Cancel does not refuse the offer");
+    reset(); // an AI player
+    s_diplo.clause_count = 1;
+    s_diplo.accept_self = true;
+    open_meeting();
+    key(KEY_B);
+    CHECK(s_cancel_calls == 1, "a meeting with an AI player stays open");
+}
+
 int main(void)
 {
     test_add_list_scroll_and_back();
     test_gold_picker();
     test_clause_grouping_and_remove();
     test_meeting_ended_and_question();
+    test_offer_to_a_person();
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
     return s_failures != 0;
 }

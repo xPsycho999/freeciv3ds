@@ -282,6 +282,15 @@ void render_messages_panel(int n, int scroll);
 #define DIPLO_YES_X        8
 #define DIPLO_NO_X         168
 
+// ---- Between two people at one console (ui_hotseat.c) ----
+// Must show nothing of the game but the turn and the name of the next person.
+#define HANDOFF_BTN_X 40
+#define HANDOFF_BTN_Y 90
+#define HANDOFF_BTN_W 240
+#define HANDOFF_BTN_H 80
+void render_handoff_top(const HumanInfo *next, int turn, const char *fallen);
+void render_handoff_panel(const HumanInfo *next, bool enabled);
+
 // ---- Start menu / load picker ----
 //
 // Shown before the server coroutine is released to run setup (see
@@ -311,11 +320,12 @@ void render_load_picker(const SaveFile *files, int n, int scroll);
 #define NEWGAME_ROW_H    22
 #define NEWGAME_START_X  60
 #define NEWGAME_START_W  200
-#define NEWGAME_START_Y  158
-#define NEWGAME_START_H  40
+#define NEWGAME_START_Y  172
+#define NEWGAME_START_H  34
 void render_newgame_top(const NewGameConfig *cfg, int row);
 void render_newgame_setup(const NewGameConfig *cfg, int selected_row);
-void render_nation_picker(int selected, int scroll, int total);
+// who: the person that chooses, from 0. A nation that an earlier one has is grey.
+void render_nation_picker(const NewGameConfig *cfg, int who, int selected, int scroll, int total);
 
 // ---- Options panel (ui_panels.c builds the rows) ----
 // Each option has two choices side by side, so that both can be seen.

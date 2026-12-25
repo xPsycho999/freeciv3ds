@@ -30,6 +30,7 @@ static int s_scroll = 0;
 static NewGameConfig s_newgame;
 static bool s_newgame_inited = false;
 static int s_setup_row = NEWGAME_ROW_START;
+static int s_nation_who = 0; // the person that chooses, from 0
 static int s_nation_sel = 0;
 static int s_nation_scroll = 0;
 
@@ -74,10 +75,11 @@ static void ensure_newgame_init(void)
     }
 }
 
-static void open_nation_picker(void)
+static void open_nation_picker(int who)
 {
     int total = newgame_nation_count() + 1;
-    s_nation_sel = s_newgame.nation;
+    s_nation_who = who;
+    s_nation_sel = s_newgame.nation[who];
     if (s_nation_sel < 0 || s_nation_sel >= total) {
         s_nation_sel = 0;
     }
@@ -150,12 +152,26 @@ static bool newgame_touch(int px, int py)
     if (row >= 0 && row < NEWGAME_ROW_START) {
         s_setup_row = row;
         if (row == NEWGAME_ROW_NATION) {
-            open_nation_picker();
+            open_nation_picker(0);
         } else {
             newgame_step_row(&s_newgame, (NewGameRow)row, +1);
         }
     }
     return false;
+}
+
+// One after the other chooses, then back to the setup.
+static void choose_nation(int nation)
+{
+    if (newgame_nation_taken_by(&s_newgame, s_nation_who, nation) >= 0) {
+        return;
+    }
+    s_newgame.nation[s_nation_who] = nation;
+    if (s_nation_who + 1 < s_newgame.humans) {
+        open_nation_picker(s_nation_who + 1);
+    } else {
+        set_screen(MENU_NEWGAME);
+    }
 }
 
 static void nations_touch(int py)
@@ -167,8 +183,7 @@ static void nations_touch(int py)
     int total = newgame_nation_count() + 1;
     int row = hit_test_scroll_list(py, s_nation_scroll, total);
     if (row >= 0) {
-        s_newgame.nation = row;
-        set_screen(MENU_NEWGAME);
+        choose_nation(row);
     }
 }
 
@@ -224,7 +239,12 @@ bool menu_input(u32 kDown, u32 kHeld)
         if (kDown & KEY_DDOWN) {
             s_setup_row = (s_setup_row + 1) % NEWGAME_ROW_COUNT;
         }
-        if (s_setup_row < NEWGAME_ROW_START) {
+        if (s_setup_row == NEWGAME_ROW_NATION && s_newgame.humans > 1) {
+            if (kDown & (KEY_DLEFT | KEY_DRIGHT | KEY_A | KEY_X)) {
+                open_nation_picker(0);
+                return false;
+            }
+        } else if (s_setup_row < NEWGAME_ROW_START) {
             if (kDown & KEY_DLEFT) {
                 newgame_step_row(&s_newgame, (NewGameRow)s_setup_row, -1);
             }
@@ -253,8 +273,7 @@ bool menu_input(u32 kDown, u32 kHeld)
         }
         s_nation_scroll = clamp_scroll(s_nation_scroll, total, PANEL_ROWS_VISIBLE);
         if (kDown & (KEY_A | KEY_X)) {
-            s_newgame.nation = s_nation_sel;
-            set_screen(MENU_NEWGAME);
+            choose_nation(s_nation_sel);
         } else if (kDown & KEY_B) {
             set_screen(MENU_NEWGAME);
         }
@@ -279,7 +298,7 @@ void menu_draw_top(AudioStatus audio)
         ensure_newgame_init();
         if (s_screen == MENU_NATIONS) {
             NewGameConfig preview = s_newgame;
-            preview.nation = s_nation_sel;
+            preview.nation[s_nation_who] = s_nation_sel;
             render_newgame_top(&preview, NEWGAME_ROW_NATION);
         } else {
             render_newgame_top(&s_newgame, s_setup_row);
@@ -315,7 +334,7 @@ void menu_draw_bottom(void)
         render_newgame_setup(&s_newgame, s_setup_row);
         break;
     case MENU_NATIONS:
-        render_nation_picker(s_nation_sel, s_nation_scroll, newgame_nation_count() + 1);
+        render_nation_picker(&s_newgame, s_nation_who, s_nation_sel, s_nation_scroll, newgame_nation_count() + 1);
         break;
     case MENU_START:
     default:

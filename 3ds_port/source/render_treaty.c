@@ -210,6 +210,12 @@ void render_treaty_top(const TreatyView *v)
         }
     }
 
+    if (st->human && d->clause_count > 0) {
+        draw_text_fit(8, 150, 0.5f, 384.0f, dim,
+                      d->accept_self ? "They can answer on their turn. Close keeps the offer."
+                      : d->accept_other ? "They offer you this. Cancel refuses it."
+                                        : "Accept it, and they can answer on their turn.");
+    }
     // dai_treaty_evaluate() refuses this without a message.
     bool pact = false;
     for (int i = 0; i < d->clause_count; i++) {
@@ -245,8 +251,9 @@ static void draw_players_panel(const TreatyView *v)
         rect(4, y, 312, TREATY_ROW_H - 2, row_bg);
         rect(4, y, 3, TREATY_ROW_H - 2, diplstate_color(p->diplstate));
         p_text_fit(14, y + 4, 0.5f, 200.0f, white, p->name);
-        p_text_fit(222, y + 5, 0.45f, 88.0f, diplstate_color(p->diplstate),
-                   diplstate_name(p->diplstate));
+        p_text_fit(222, y + 5, 0.45f, 88.0f,
+                   p->offer ? C2D_Color32(0xFF, 0xE0, 0x60, 0xFF) : diplstate_color(p->diplstate),
+                   p->offer ? "Offer" : diplstate_name(p->diplstate));
     }
     if (v->player_count == 0) {
         p_text_fit(8, TREATY_PLAYER_LIST_Y + 4, 0.5f, 304.0f, dim, "No other nations to meet.");

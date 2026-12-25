@@ -6,8 +6,8 @@
 
 #define NEWGAME_SCRIPT_PATH       "sdmc:/3ds/freeciv/newgame.serv"
 #define NEWGAME_DEFAULT_OPPONENTS 4    // start.serv sets aifill 5: 1 human + 4 AI
-#define NEWGAME_MIN_OPPONENTS     1
-#define NEWGAME_MAX_OPPONENTS     5    // 3DS build caps maxplayers at 6
+#define NEWGAME_MAX_PLAYERS       6    // maxplayers of the 3DS build, people and AI
+#define NEWGAME_MAX_HUMANS        4    // at one console, MAX_HUMANS in game_loop.h
 
 typedef enum {
     NEWGAME_DIFF_NOVICE = 0,
@@ -34,7 +34,8 @@ typedef enum {
 } NewGameLand;
 
 typedef enum {
-    NEWGAME_ROW_NATION = 0,
+    NEWGAME_ROW_HUMANS = 0,
+    NEWGAME_ROW_NATION,
     NEWGAME_ROW_OPPONENTS,
     NEWGAME_ROW_DIFFICULTY,
     NEWGAME_ROW_MAP_SIZE,
@@ -44,8 +45,9 @@ typedef enum {
 } NewGameRow;
 
 typedef struct {
-    int nation;                   // 0 = Random, 1..newgame_nation_count()
-    int opponents;                // NEWGAME_MIN_OPPONENTS..NEWGAME_MAX_OPPONENTS
+    int humans;                   // 1..NEWGAME_MAX_HUMANS
+    int nation[NEWGAME_MAX_HUMANS]; // of each person: 0 = Random, 1..newgame_nation_count()
+    int opponents;                // newgame_min_opponents()..newgame_max_opponents()
     NewGameDifficulty difficulty; // default: NEWGAME_DIFF_EASY
     NewGameMapSize map_size;      // default: NEWGAME_SIZE_NORMAL
     NewGameLand land;             // default: NEWGAME_LAND_NORMAL
@@ -66,6 +68,11 @@ const char *newgame_land_name(NewGameLand l);
 const char *newgame_row_label(NewGameRow row);
 void newgame_row_value(const NewGameConfig *cfg, NewGameRow row, char *buf, size_t n);
 void newgame_row_help(const NewGameConfig *cfg, NewGameRow row, char *buf, size_t n);
+
+int newgame_min_opponents(const NewGameConfig *cfg); // 0 if people can play against each other
+int newgame_max_opponents(const NewGameConfig *cfg);
+// The person before `who` (from 0) with the same nation, or -1. Random is never taken.
+int newgame_nation_taken_by(const NewGameConfig *cfg, int who, int nation);
 
 void newgame_step_row(NewGameConfig *cfg, NewGameRow row, int delta);
 

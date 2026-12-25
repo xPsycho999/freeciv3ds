@@ -12,7 +12,8 @@
 // server is parked. Drawing uses what the last refresh saved.
 
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
-               UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES, UI_SPACESHIP } UiMode;
+               UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES, UI_SPACESHIP,
+               UI_HANDOFF } UiMode;
 
 // What the next tap on the map does.
 typedef enum { TAP_SELECTS, TAP_GOTO, TAP_PARADROP } MapTap;
@@ -54,6 +55,9 @@ void map_draw_bottom(void);
 void map_draw_top_cached(void);
 void map_draw_bottom_cached(void);
 void map_reset(void); // forget the last game
+// Another person has the console. center: go to their first unit.
+void map_new_person(bool center);
+bool map_game_ended(void); // won or lost, as of the last map_tick()
 
 // --- ui_city.c: city panel (UI_CITY) ---
 typedef enum {
