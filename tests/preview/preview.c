@@ -246,7 +246,19 @@ static void draw_unitmenu_3(void)
         sample_menu_item("123456789012345678901234567890123456789", "12345678901234567890123", false),
         sample_menu_item("Disband", "", true),
     };
-    render_unit_menu_panel("Settlers", items, 3, 0, 0);
+    render_unit_menu_panel("Settlers", items, 3, 0, 0, false);
+}
+
+static void draw_unitmenu_targets(void)
+{
+    static const char *names[] = { "Veii", "Neapolis", "Constantinopolis", "Ravenna",
+                                   "Augusta Treverorum", "Roma", "Pompeii", "Antium" };
+    UnitMenuItem items[8] = { 0 };
+    for (int i = 0; i < 8; i++) {
+        snprintf(items[i].text, sizeof(items[i].text), "%s", names[i]);
+        snprintf(items[i].note, sizeof(items[i].note), "%d tiles", 4 + 3 * i);
+    }
+    render_unit_menu_panel("Paratroopers: Airlift to", items, 8, 0, 1, true);
 }
 
 static void draw_unitmenu_20(void)
@@ -262,7 +274,7 @@ static void draw_unitmenu_20(void)
         items[i] = sample_menu_item(text, note, (i % 5) == 0);
     }
     items[19] = sample_menu_item("Disband", "", true);
-    render_unit_menu_panel("Diplomat: Constantinople", items, 20, 0, 1);
+    render_unit_menu_panel("Diplomat: Constantinople", items, 20, 0, 1, false);
 }
 
 static void draw_unitask(void)
@@ -494,6 +506,7 @@ static bool panel_picture(const char *panel)
     if (!strcmp(panel, "unitmenu")) {
         picture("unitmenu", map_draw_top, draw_unitmenu_3);
         picture("unitmenu-20", map_draw_top, draw_unitmenu_20);
+        picture("unitmenu-targets", map_draw_top, draw_unitmenu_targets);
         return true;
     }
     if (!strcmp(panel, "unitask")) {

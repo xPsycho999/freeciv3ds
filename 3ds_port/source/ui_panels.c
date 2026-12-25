@@ -616,7 +616,12 @@ static void options_draw_bottom(void)
 static int          s_menu_unit_id = -1;
 static int          s_menu_x = -1, s_menu_y = -1;
 static bool         s_menu_from_request = false;
-static UnitMenuItem s_menu_items[MAX_UNIT_MENU];
+// Where the rows come from: the unit's actions, the second choice of one of them,
+// or the tile for a paradrop, which only has the question.
+static enum { ROWS_ACTIONS, ROWS_TARGETS, ROWS_PARADROP } s_menu_rows = ROWS_ACTIONS;
+static UnitMenuItem s_menu_parent; // the row that opened ROWS_TARGETS
+static UnitMenuItem s_menu_items[MAX_UNIT_TARGETS];
+static UnitMenuItem s_menu_fresh[MAX_UNIT_TARGETS]; // too large for the stack
 static int          s_menu_count = 0;
 static int          s_menu_sel = 0;
 static bool         s_menu_ask = false;
@@ -641,10 +646,24 @@ static int find_menu_item(const UnitMenuItem *needle, const UnitMenuItem *list, 
     return -1;
 }
 
+static int read_menu_rows(UnitMenuItem *out)
+{
+    char why[40];
+    switch (s_menu_rows) {
+    case ROWS_TARGETS:
+        return get_unit_menu_targets(s_menu_unit_id, &s_menu_parent, out, MAX_UNIT_TARGETS);
+    case ROWS_PARADROP:
+        return get_paradrop_row(s_menu_unit_id, s_menu_x, s_menu_y, out, why, sizeof(why)) ? 1 : 0;
+    case ROWS_ACTIONS:
+        break;
+    }
+    return get_unit_menu(s_menu_unit_id, s_menu_x, s_menu_y, out, MAX_UNIT_MENU);
+}
+
 // On the unit's own tile, game_loop.h places Disband last with confirm set.
 static bool is_disband_row(int idx, int n)
 {
-    return !s_menu_from_request && n > 0 && idx == n - 1 && s_menu_items[idx].confirm;
+    return s_menu_rows == ROWS_ACTIONS && !s_menu_from_request && n > 0 && idx == n - 1 && s_menu_items[idx].confirm;
 }
 
 static void unit_name_on(int unit_id, int x, int y, char *out, size_t outsz)
@@ -655,6 +674,12 @@ static void unit_name_on(int unit_id, int x, int y, char *out, size_t outsz)
     snprintf(out, outsz, "%s", info.unit_name[0] ? info.unit_name : "Unit");
 }
 
+// "Airlift to..." without the dots.
+static int parent_text_len(void)
+{
+    return (int)strcspn(s_menu_parent.text, ".");
+}
+
 static void unit_menu_load_names(void)
 {
     int ux, uy;
@@ -662,6 +687,11 @@ static void unit_menu_load_names(void)
         unit_name_on(s_menu_unit_id, ux, uy, s_menu_unit_name, sizeof(s_menu_unit_name));
     } else {
         snprintf(s_menu_unit_name, sizeof(s_menu_unit_name), "Unit");
+    }
+    if (s_menu_rows == ROWS_TARGETS) {
+        snprintf(s_menu_header, sizeof(s_menu_header), "%s: %.*s",
+                 s_menu_unit_name, parent_text_len(), s_menu_parent.text);
+        return;
     }
     if (!s_menu_from_request) {
         snprintf(s_menu_header, sizeof(s_menu_header), "%s", s_menu_unit_name);
@@ -701,22 +731,66 @@ static void unit_menu_leave_question(void)
     }
 }
 
+// The buttons are also read while the server is busy, when the game must not be.
+// So a change of the list waits for the next refresh, which runs only when parked.
+static enum { GO_NOWHERE, GO_TO_ACTIONS, GO_TO_TARGETS } s_menu_go = GO_NOWHERE;
+
+static void unit_menu_change_rows(void)
+{
+    if (s_menu_go == GO_TO_TARGETS) {
+        int n = get_unit_menu_targets(s_menu_unit_id, &s_menu_parent, s_menu_fresh,
+                                      MAX_UNIT_TARGETS);
+        if (n > 0) { // else they are gone since the row was drawn: stay
+            s_menu_rows = ROWS_TARGETS;
+            s_menu_count = n;
+            memcpy(s_menu_items, s_menu_fresh, (size_t)n * sizeof(s_menu_items[0]));
+            s_menu_sel = 0;
+        }
+    } else if (s_menu_go == GO_TO_ACTIONS) {
+        s_menu_rows = ROWS_ACTIONS;
+        s_menu_ask = false;
+        s_menu_count = read_menu_rows(s_menu_items);
+        int parent = find_menu_item(&s_menu_parent, s_menu_items, s_menu_count);
+        s_menu_sel = parent >= 0 ? parent : 0;
+    }
+    s_menu_go = GO_NOWHERE;
+    ui.scroll = 0;
+}
+
+static void unit_menu_send(const UnitMenuItem *item)
+{
+    freeciv_request_unit_menu(s_menu_unit_id, item);
+    if (s_menu_rows == ROWS_TARGETS) {
+        map_look_at(item->x, item->y); // an airlift can go to the other end of the map
+    }
+    close_panel();
+}
+
 static void unit_menu_choose_row(int row, const UnitMenuItem *items, int count)
 {
     if (row < 0 || row >= count) {
         return;
     }
     const UnitMenuItem *item = &items[row];
+    if (item->opens == MENU_OPENS_LIST) {
+        s_menu_parent = *item;
+        s_menu_go = GO_TO_TARGETS;
+        return;
+    }
+    if (item->opens == MENU_OPENS_MAP) {
+        close_panel();
+        map_ask_paradrop();
+        return;
+    }
     if (item->confirm) {
         s_menu_ask = true;
         s_question_wait = QUESTION_DELAY;
         s_menu_ask_direct = false;
         s_menu_ask_item = *item;
-        s_menu_ask_disband = !s_menu_from_request && row == count - 1;
+        s_menu_ask_disband = is_disband_row(row, count);
         return;
     }
-    freeciv_request_unit_menu(s_menu_unit_id, item);
-    close_panel();
+    unit_menu_send(item);
 }
 
 void open_unit_menu(int unit_id, int x, int y, bool from_request)
@@ -742,6 +816,8 @@ void open_unit_menu(int unit_id, int x, int y, bool from_request)
     s_menu_x = x;
     s_menu_y = y;
     s_menu_from_request = from_request;
+    s_menu_rows = ROWS_ACTIONS;
+    s_menu_go = GO_NOWHERE;
     s_menu_count = n;
     memcpy(s_menu_items, items, (size_t)n * sizeof(items[0]));
     s_menu_sel = 0;
@@ -770,6 +846,8 @@ void open_unit_disband(int unit_id, int x, int y)
     s_menu_x = x;
     s_menu_y = y;
     s_menu_from_request = false;
+    s_menu_rows = ROWS_ACTIONS;
+    s_menu_go = GO_NOWHERE;
     s_menu_count = n;
     memcpy(s_menu_items, items, (size_t)n * sizeof(items[0]));
     s_menu_sel = n - 1;
@@ -781,14 +859,48 @@ void open_unit_disband(int unit_id, int x, int y)
     unit_menu_load_names();
 }
 
+void open_unit_paradrop(int unit_id, const UnitMenuItem *row)
+{
+    ui.mode = UI_UNIT_MENU;
+    ui.scroll = 0;
+    s_panel_open_frame = ui_anim_frame();
+    s_menu_unit_id = unit_id;
+    s_menu_x = row->x;
+    s_menu_y = row->y;
+    s_menu_from_request = false;
+    s_menu_rows = ROWS_PARADROP;
+    s_menu_go = GO_NOWHERE;
+    s_menu_count = 1;
+    s_menu_items[0] = *row;
+    s_menu_sel = 0;
+    s_menu_ask = true;
+    s_question_wait = QUESTION_DELAY;
+    s_menu_ask_direct = true;
+    s_menu_ask_disband = false;
+    s_menu_ask_item = *row;
+    unit_menu_load_names();
+}
+
+static void unit_menu_back(void)
+{
+    if (s_menu_rows == ROWS_TARGETS) {
+        s_menu_go = GO_TO_ACTIONS;
+    } else {
+        close_panel();
+    }
+}
+
 static void unit_menu_keys(u32 kDown)
 {
     if (s_menu_ask) {
         if (kDown & KEY_B) unit_menu_leave_question();
         return;
     }
+    if (s_menu_go != GO_NOWHERE) {
+        return; // the rows on the screen are about to change
+    }
     if (kDown & KEY_B) {
-        close_panel();
+        unit_menu_back();
         return;
     }
     if (kDown & KEY_DUP) {
@@ -812,12 +924,10 @@ static void unit_menu_touch_question(int px, int py)
         unit_menu_leave_question();
     } else if (hit > 0) {
         // Re-read the list: never send a row that vanished since refresh.
-        UnitMenuItem fresh[MAX_UNIT_MENU];
-        int n = get_unit_menu(s_menu_unit_id, s_menu_x, s_menu_y, fresh, MAX_UNIT_MENU);
-        int idx = find_menu_item(&s_menu_ask_item, fresh, n);
+        int n = read_menu_rows(s_menu_fresh);
+        int idx = find_menu_item(&s_menu_ask_item, s_menu_fresh, n);
         if (idx >= 0) {
-            freeciv_request_unit_menu(s_menu_unit_id, &fresh[idx]);
-            close_panel();
+            unit_menu_send(&s_menu_fresh[idx]);
         } else {
             unit_menu_leave_question();
         }
@@ -834,17 +944,16 @@ static void unit_menu_touch(int px, int py)
     if (row >= 0) {
         // Check against fresh state before acting on or asking about the row.
         UnitMenuItem target = s_menu_items[row];
-        UnitMenuItem fresh[MAX_UNIT_MENU];
-        int n = get_unit_menu(s_menu_unit_id, s_menu_x, s_menu_y, fresh, MAX_UNIT_MENU);
-        int idx = find_menu_item(&target, fresh, n);
+        int n = read_menu_rows(s_menu_fresh);
+        int idx = find_menu_item(&target, s_menu_fresh, n);
         if (idx >= 0) {
             s_menu_count = n;
-            memcpy(s_menu_items, fresh, (size_t)n * sizeof(fresh[0]));
+            memcpy(s_menu_items, s_menu_fresh, (size_t)n * sizeof(s_menu_fresh[0]));
             s_menu_sel = idx;
             unit_menu_choose_row(idx, s_menu_items, s_menu_count);
         }
     } else if (py >= PANEL_FOOTER_Y) {
-        close_panel();
+        unit_menu_back();
     }
 }
 
@@ -856,11 +965,17 @@ static void unit_menu_refresh(void)
         close_panel();
         return;
     }
+    if (s_menu_go != GO_NOWHERE) unit_menu_change_rows();
     UnitMenuItem prev_sel;
     bool have_prev_sel = s_menu_sel >= 0 && s_menu_sel < s_menu_count;
     if (have_prev_sel) prev_sel = s_menu_items[s_menu_sel];
 
-    s_menu_count = get_unit_menu(s_menu_unit_id, s_menu_x, s_menu_y, s_menu_items, MAX_UNIT_MENU);
+    s_menu_count = read_menu_rows(s_menu_items);
+    if (s_menu_count <= 0 && s_menu_rows == ROWS_TARGETS) { // such as a building that was sold
+        s_menu_go = GO_TO_ACTIONS;
+        unit_menu_change_rows();
+        have_prev_sel = false;
+    }
     if (s_menu_count <= 0) {
         close_panel();
         return;
@@ -897,13 +1012,18 @@ static void unit_menu_draw_bottom(void)
         char question[80];
         if (s_menu_ask_disband) {
             snprintf(question, sizeof(question), "Disband %s?", s_menu_unit_name);
+        } else if (s_menu_rows == ROWS_TARGETS) {
+            // The row only has a name, so say what happens to it.
+            snprintf(question, sizeof(question), "%.*s: %s?", parent_text_len(),
+                     s_menu_parent.text, s_menu_ask_item.text);
         } else {
             snprintf(question, sizeof(question), "%s?", s_menu_ask_item.text);
         }
         render_unit_menu_ask(question, s_menu_ask_item.note);
         return;
     }
-    render_unit_menu_panel(s_menu_header, s_menu_items, s_menu_count, ui.scroll, s_menu_sel);
+    render_unit_menu_panel(s_menu_header, s_menu_items, s_menu_count, ui.scroll, s_menu_sel,
+                           s_menu_rows == ROWS_TARGETS);
 }
 
 // --- Scores / Game End ------------------------------------------------------

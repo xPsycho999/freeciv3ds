@@ -36,6 +36,10 @@ static bool          s_tile_explored;
 static UnitMenuItem  s_menu[MAX_UNIT_MENU];
 static int           s_menu_n;
 static int           s_menu_reads;
+static UnitMenuItem  s_targets[MAX_UNIT_TARGETS];
+static int           s_targets_n, s_targets_parent;
+static UnitMenuItem  s_drop;
+static bool          s_drop_ok;
 
 static int           s_sent_n;
 static int           s_sent_unit;
@@ -47,7 +51,7 @@ static int           s_req_unit, s_req_x, s_req_y;
 static char          s_last_toast[64];
 static char          s_last_header[80];
 static int           s_last_scroll, s_last_sel, s_last_drawn_n;
-static bool          s_drew_list, s_drew_ask;
+static bool          s_drew_list, s_drew_ask, s_last_sublist;
 static char          s_last_question[80], s_last_note[48];
 
 static int           s_last_menu_req_x, s_last_menu_req_y;
@@ -104,6 +108,25 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
     int n = s_menu_n < max ? s_menu_n : max;
     for (int i = 0; i < n; i++) out[i] = s_menu[i];
     return n;
+}
+int get_unit_menu_targets(int unit_id, const UnitMenuItem *row, UnitMenuItem *out, int max)
+{
+    s_menu_reads++;
+    s_targets_parent = row->command;
+    for (int i = 0; i < s_targets_n && i < max; i++) out[i] = s_targets[i];
+    return s_targets_n < max ? s_targets_n : max;
+}
+bool get_paradrop_row(int unit_id, int x, int y, UnitMenuItem *out, char *why, size_t whysz)
+{
+    s_menu_reads++;
+    if (!s_drop_ok) {
+        snprintf(why, whysz, "Too far: 14 tiles, at most 10");
+        return false;
+    }
+    *out = s_drop;
+    out->x = x;
+    out->y = y;
+    return true;
 }
 void freeciv_request_unit_menu(int unit_id, const UnitMenuItem *item)
 {
@@ -189,7 +212,7 @@ void render_set_slide(float dx, float z_base) {}
 void render_toast(const char *text) { snprintf(s_last_toast, sizeof(s_last_toast), "%s", text); }
 void render_toast_at(const char *text, float y_offset) { render_toast(text); }
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sx, int sy, int u,
-                       int tx, int ty, bool armed, int cx, int cy) {}
+                       int tx, int ty, int armed, int cx, int cy) {}
 void render_city_top(const CityInfo *info, int gs) {}
 void render_city_panel(const CityInfo *info, const BuildOption *o, int n, int s,
                        const WorklistEntry *w, int wn, bool q) {}
@@ -213,13 +236,14 @@ void render_scores_top(const GameResult *res) {}
 void render_scores_panel(const GameResult *res) {}
 
 void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,
-                            int scroll, int selected)
+                            int scroll, int selected, bool is_sublist)
 {
     s_drew_list = true;
     snprintf(s_last_header, sizeof(s_last_header), "%s", header);
     s_last_drawn_n = n;
     s_last_scroll = scroll;
     s_last_sel = selected;
+    s_last_sublist = is_sublist;
 }
 
 void render_unit_menu_ask(const char *question, const char *note)
@@ -568,8 +592,148 @@ static void test_list_changes_and_unit_death(void)
     CHECK(ui.unit_id == -1, "dead unit stayed selected");
 }
 
+// A row that opens a list: Spy targets and airlifts.
+static void test_targets(void)
+{
+    reset_state("Spy");
+    s_menu[0] = make_item(1, "Establish Embassy", "", false);
+    s_menu[1] = make_item(2, "Sabotage Building...", "", false);
+    s_menu[1].opens = MENU_OPENS_LIST;
+    s_menu_n = 2;
+    s_targets_n = 30;
+    for (int i = 0; i < 30; i++) {
+        char text[40];
+        snprintf(text, sizeof(text), "Building %d", i);
+        s_targets[i] = make_item(2, text, "", true);
+        s_targets[i].sub_target = i;
+    }
+    frame(KEY_X, KEY_X);
+    frame(KEY_DDOWN, KEY_DDOWN);
+    frame(KEY_X, KEY_X);
+    CHECK(s_sent_n == 0 && s_last_sublist && s_last_drawn_n == 30 && s_last_sel == 0,
+          "the list did not open (sent %d, rows %d)", s_sent_n, s_last_drawn_n);
+    CHECK(!strcmp(s_last_header, "Spy: Sabotage Building"), "header '%s'", s_last_header);
+
+    // The whole list can be reached, past the size of the first menu.
+    for (int i = 0; i < 29; i++) frame(KEY_DDOWN, KEY_DDOWN);
+    CHECK(s_last_sel == 29, "row %d after 29 steps", s_last_sel);
+    frame(KEY_A, KEY_A);
+    CHECK(s_drew_ask && !strcmp(s_last_question, "Sabotage Building: Building 29?"),
+          "question '%s'", s_last_question);
+    // B leaves the question, then the list, then the menu.
+    frame(KEY_B, KEY_B);
+    CHECK(s_drew_list && s_last_sublist && s_last_sel == 29, "B did not go back to the list");
+    frame(KEY_B, KEY_B);
+    CHECK(ui.mode == UI_UNIT_MENU && !s_last_sublist && s_last_drawn_n == 2 && s_last_sel == 1,
+          "B did not go back to the row that opened the list (row %d)", s_last_sel);
+    frame(KEY_B, KEY_B);
+    CHECK(ui.mode == UI_MAP && s_sent_n == 0, "B did not close the menu");
+
+    // Touch: the row, a target, Yes.
+    frame(KEY_X, KEY_X);
+    tap(40, PANEL_LIST_Y + PANEL_ROW_H + 5);
+    CHECK(s_last_sublist && !s_drew_ask, "a tap did not open the list");
+    tap(40, PANEL_LIST_Y + 2 * PANEL_ROW_H + 5);
+    CHECK(s_drew_ask, "a tap on a target did not ask");
+    answer(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
+    CHECK(ui.mode == UI_MAP && s_sent_n == 1 && s_sent_item.sub_target == 2,
+          "Yes sent %d rows, target %d", s_sent_n, s_sent_item.sub_target);
+
+    // The footer goes one step back. A list that gets empty does too.
+    frame(KEY_X, KEY_X);
+    tap(40, PANEL_LIST_Y + PANEL_ROW_H + 5);
+    tap(260, PANEL_FOOTER_Y + 10);
+    CHECK(ui.mode == UI_UNIT_MENU && !s_last_sublist, "Back closed the menu");
+    tap(40, PANEL_LIST_Y + PANEL_ROW_H + 5);
+    CHECK(s_last_sublist, "the list did not open again");
+    s_targets_n = 0;
+    frame(0, 0);
+    CHECK(ui.mode == UI_UNIT_MENU && !s_last_sublist && s_last_drawn_n == 2,
+          "an empty list stayed on the screen");
+    // Opening it now shows nothing and does not close the menu.
+    tap(40, PANEL_LIST_Y + PANEL_ROW_H + 5);
+    CHECK(ui.mode == UI_UNIT_MENU && !s_last_sublist, "an empty list opened");
+
+    // The buttons work while the server is busy, but the game is not read then.
+    s_targets_n = 3;
+    s_busy = true;
+    s_menu_reads = 0;
+    frame(KEY_A, KEY_A);
+    CHECK(s_menu_reads == 0, "A read the game while the server was busy");
+    s_busy = false;
+    frame(0, 0);
+    CHECK(s_last_sublist && s_last_drawn_n == 3, "the list did not open after the wait");
+
+    // An airlift has no question, and the camera follows it.
+    s_targets[1] = make_item(5, "Roma", "17 tiles", false);
+    s_targets[1].x = 30;
+    s_targets[1].y = 30;
+    frame(0, 0);
+    ui.cam_x = ui.cam_y = 0;
+    s_sent_n = 0;
+    tap(40, PANEL_LIST_Y + PANEL_ROW_H + 5);
+    int cx, cy;
+    view_center_camera(30, 30, &cx, &cy);
+    CHECK(ui.mode == UI_MAP && s_sent_n == 1 && s_sent_item.command == 5, "airlift not sent");
+    CHECK(ui.cam_x == cx && ui.cam_y == cy, "the camera stayed at %d,%d", ui.cam_x, ui.cam_y);
+}
+
+static void test_paradrop(void)
+{
+    reset_state("Paratroopers");
+    s_menu[0] = make_item(8, "Paradrop...", "up to 10 tiles", false);
+    s_menu[0].opens = MENU_OPENS_MAP;
+    s_menu[1] = make_item(9, "Disband", "", true);
+    s_menu_n = 2;
+    s_drop = make_item(8, "Paradrop here", "", false);
+    int px, py;
+    view_tile_to_world(s_unit_x + 1, s_unit_y + 1, &px, &py);
+    view_center_camera(s_unit_x, s_unit_y, &ui.cam_x, &ui.cam_y);
+    px += -ui.cam_x + 15;
+    py += -ui.cam_y + 15;
+
+    frame(KEY_X, KEY_X);
+    frame(KEY_X, KEY_X);
+    CHECK(ui.mode == UI_MAP && ui.tap == TAP_PARADROP && s_sent_n == 0, "no tile is asked for");
+    // A bad tile says why, and the next tap can try again.
+    s_drop_ok = false;
+    tap(px, py);
+    CHECK(ui.tap == TAP_PARADROP && s_sent_n == 0 && !strncmp(s_last_toast, "Too far", 7),
+          "bad tile: tap %d, toast '%s'", ui.tap, s_last_toast);
+    s_drop_ok = true;
+    tap(px, py);
+    CHECK(ui.tap == TAP_SELECTS && s_sent_n == 1 && s_sent_item.command == 8
+          && s_sent_item.x == s_unit_x + 1 && s_sent_item.y == s_unit_y + 1,
+          "drop not sent: n %d to %d,%d", s_sent_n, s_sent_item.x, s_sent_item.y);
+
+    // A tile out of sight asks first. No and B send nothing.
+    s_sent_n = 0;
+    s_drop = make_item(8, "Paradrop here", "You can't see that tile", true);
+    ui.unit_id = 7;
+    frame(KEY_X, KEY_X);
+    frame(KEY_X, KEY_X);
+    view_center_camera(s_unit_x, s_unit_y, &ui.cam_x, &ui.cam_y);
+    tap(px, py);
+    CHECK(s_drew_ask && !strcmp(s_last_question, "Paradrop here?"), "question '%s'", s_last_question);
+    frame(KEY_B, KEY_B);
+    CHECK(ui.mode == UI_MAP && s_sent_n == 0, "B did not cancel the drop");
+    frame(KEY_X, KEY_X);
+    frame(KEY_X, KEY_X);
+    tap(px, py);
+    answer(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
+    CHECK(ui.mode == UI_MAP && s_sent_n == 1, "Yes did not send the drop");
+
+    // B leaves the mode, and does not fortify or move.
+    frame(KEY_X, KEY_X);
+    frame(KEY_X, KEY_X);
+    frame(KEY_B, KEY_B);
+    CHECK(ui.tap == TAP_SELECTS && ui.mode == UI_MAP, "B did not leave the mode");
+}
+
 int main(void)
 {
+    test_targets();
+    test_paradrop();
     test_open_when_parked_and_x_twice();
     test_one_row_and_only_disband();
     test_scroll_and_tap();

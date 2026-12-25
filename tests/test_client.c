@@ -1880,6 +1880,305 @@ static void test_menu_crash_all_units(struct player *pov, struct player *ai)
     set_diplstate(pov, ai, saved_ds, saved_turns);
 }
 
+static int targets_for(struct unit *punit, const UnitMenuItem *row, UnitMenuItem *out)
+{
+    int n = get_unit_menu_targets(punit->id, row, out, MAX_UNIT_TARGETS);
+    CHECK(n >= 0 && n <= MAX_UNIT_TARGETS, "%d targets", n);
+    for (int i = 0; i < n; i++) {
+        CHECK(out[i].text[0] && out[i].opens == MENU_OPENS_NOTHING, "target %d of \"%s\" is odd",
+              i, row->text);
+    }
+    return n;
+}
+
+// Sabotage and theft with a target of choice. Each try can fail by the dice of the
+// engine, so a new Spy tries again.
+static void test_menu_spy_targets(struct player *pov, struct player *ai)
+{
+    static UnitMenuItem targets[MAX_UNIT_TARGETS];
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+    struct tile *ctile = NULL;
+    whole_map_iterate(&(wld.map), t) {
+        if (!ctile && is_buildable_land(t)) ctile = t;
+    } whole_map_iterate_end;
+    MoveDir dir;
+    struct tile *adj = ctile ? free_neighbour(ctile, &dir) : NULL;
+    struct city *fcity = adj ? make_city(ai, ctile, "3DS Spy Target") : NULL;
+    if (!fcity) {
+        CHECK(false, "no city for the Spy");
+        return;
+    }
+    struct impr_type *barracks = improvement_by_rule_name("Barracks");
+    struct impr_type *palace = improvement_by_rule_name("Palace");
+    struct unit_type *spy_ut = unit_type_by_rule_name("Spy");
+    city_add_improvement(fcity, barracks);
+    if (!city_has_building(fcity, palace)) city_add_improvement(fcity, palace);
+    city_change_size(fcity, 3, ai, DEFAULT_SPECIALIST, "test");
+    map_show_tile(pov, ctile);
+    map_show_tile(pov, adj);
+    enum diplstate_type saved_ds = player_diplstate_get(pov, ai)->type;
+    int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+    bool had_embassy = BV_ISSET(pov->real_embassy, player_index(ai));
+
+    // Sabotage needs a war.
+    set_diplstate(pov, ai, DS_PEACE, 0);
+    struct unit *spy = create_unit(pov, adj, spy_ut, 0, 0, -1);
+    int n = menu_for(spy, ctile, items, "spy targets, peace");
+    CHECK(menu_find(items, n, "Sabotage Building...") < 0, "sabotage offered at peace");
+    set_diplstate(pov, ai, DS_WAR, 0);
+    n = menu_for(spy, ctile, items, "spy targets, war");
+    int row = menu_find(items, n, "Sabotage Building...");
+    CHECK(row >= 0 && items[row].opens == MENU_OPENS_LIST && !items[row].confirm,
+          "no list of buildings at war");
+    if (row >= 0) {
+        UnitMenuItem parent = items[row];
+        int nt = targets_for(spy, &parent, targets);
+        int b = menu_find(targets, nt, "Barracks");
+        CHECK(b >= 0 && targets[b].confirm, "Barracks are no target");
+        CHECK(menu_find(targets, nt, "Palace") < 0, "the Palace can't be sabotaged");
+        // The row that opens the list does nothing by itself.
+        menu_pick(spy->id, &parent, notice, sizeof(notice));
+        CHECK(city_has_building(fcity, barracks) && game_unit_by_number(spy->id),
+              "the row without a target did something");
+        if (b >= 0) {
+            UnitMenuItem target = targets[b];
+            city_remove_improvement(fcity, barracks);
+            int id = spy->id;
+            menu_pick(id, &target, notice, sizeof(notice));
+            CHECK(!strcmp(notice, "That building is gone") && game_unit_by_number(id),
+                  "sold building: \"%s\"", notice);
+            city_add_improvement(fcity, barracks);
+            bool done = false;
+            for (int i = 0; i < 60 && !done; i++) {
+                struct unit *u = create_unit(pov, adj, spy_ut, 0, 0, -1);
+                menu_pick(u->id, &target, notice, sizeof(notice));
+                done = !city_has_building(fcity, barracks);
+                CHECK(!strcmp(notice, done ? "Destroyed: Barracks" : "The mission failed"),
+                      "sabotage (%d) says \"%s\"", done, notice);
+            }
+            CHECK(done, "60 Spies could not sabotage the Barracks");
+            CHECK(city_has_building(fcity, palace), "another building was hit");
+        }
+    }
+
+    // Theft: a technology that they have and we can get.
+    struct research *ours = research_get(pov), *theirs = research_get(ai);
+    Tech_type_id tech = A_NONE;
+    advance_iterate(padvance) {
+        Tech_type_id t = advance_number(padvance);
+        if (tech == A_NONE && research_invention_state(ours, t) == TECH_PREREQS_KNOWN) tech = t;
+    } advance_iterate_end;
+    if (tech != A_NONE) {
+        enum tech_state their_state = research_invention_state(theirs, tech);
+        research_invention_set(theirs, tech, TECH_KNOWN);
+        const char *name = advance_rule_name(advance_by_number(tech));
+        BV_CLR(pov->real_embassy, player_index(ai));
+        spy = create_unit(pov, adj, spy_ut, 0, 0, -1);
+        n = menu_for(spy, ctile, items, "spy theft without embassy");
+        CHECK(menu_find(items, n, "Steal Chosen Tech...") < 0,
+              "their technologies are shown without an embassy");
+        BV_SET(pov->real_embassy, player_index(ai));
+        n = menu_for(spy, ctile, items, "spy theft");
+        row = menu_find(items, n, "Steal Chosen Tech...");
+        CHECK(row >= 0 && items[row].opens == MENU_OPENS_LIST, "no list of technologies");
+        UnitMenuItem parent = items[row >= 0 ? row : 0];
+        int nt = row >= 0 ? targets_for(spy, &parent, targets) : 0;
+        int t = menu_find(targets, nt, name);
+        CHECK(t >= 0 && targets[t].confirm, "%s is not in the list", name);
+        for (int i = 0; i < nt; i++) {
+            CHECK(research_invention_state(theirs, targets[i].sub_target) == TECH_KNOWN
+                  && research_invention_state(ours, targets[i].sub_target) != TECH_KNOWN,
+                  "%s can't be stolen", targets[i].text);
+        }
+        bool done = false;
+        for (int i = 0; i < 100 && t >= 0 && !done; i++) {
+            struct unit *u = create_unit(pov, adj, spy_ut, 0, 0, -1);
+            fcity->steal = 0; // the engine makes each theft from a city harder
+            menu_pick(u->id, &targets[t], notice, sizeof(notice));
+            done = research_invention_state(ours, tech) == TECH_KNOWN;
+            char want[64];
+            snprintf(want, sizeof(want), "Stolen: %s", name);
+            CHECK(!strncmp(notice, done ? want : "The mission failed", 39),
+                  "theft (%d) says \"%s\"", done, notice);
+        }
+        CHECK(done, "100 Spies could not steal %s", name);
+        research_invention_set(ours, tech, TECH_PREREQS_KNOWN);
+        research_invention_set(theirs, tech, their_state);
+        research_update(ours);
+        research_update(theirs);
+    }
+
+    wipe_tile_units(adj);
+    remove_city(fcity);
+    if (had_embassy) {
+        BV_SET(pov->real_embassy, player_index(ai));
+    } else {
+        BV_CLR(pov->real_embassy, player_index(ai));
+    }
+    set_diplstate(pov, ai, saved_ds, saved_turns);
+}
+
+static void test_menu_airlift(struct player *pov, struct player *ai)
+{
+    static UnitMenuItem targets[MAX_UNIT_TARGETS];
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+    struct tile *ta = NULL, *tb = NULL, *tc = NULL;
+    if (!find_two_land_tiles(6, &ta, &tb)) {
+        CHECK(false, "no land for an airlift");
+        return;
+    }
+    struct city *from = make_city(pov, ta, "3DS Airport");
+    struct city *to = make_city(pov, tb, "3DS Far Away");
+    whole_map_iterate(&(wld.map), t) {
+        if (!tc && is_buildable_land(t)) tc = t;
+    } whole_map_iterate_end;
+    struct city *foreign = tc ? make_city(ai, tc, "3DS Foreign") : NULL;
+    if (!from || !to) {
+        CHECK(false, "no cities for an airlift");
+        return;
+    }
+    struct unit *w = create_unit(pov, ta, unit_type_by_rule_name("Warriors"), 0, from->id, -1);
+    from->airlift = 0;
+    int n = menu_for(w, ta, items, "airlift without airport");
+    CHECK(menu_find(items, n, "Airlift to...") < 0, "airlift without an airport");
+    from->airlift = 1;
+    to->airlift = 1;
+    n = menu_for(w, ta, items, "airlift");
+    int row = menu_find(items, n, "Airlift to...");
+    CHECK(row >= 0 && items[row].opens == MENU_OPENS_LIST, "no airlift with an airport");
+    if (row >= 0) {
+        UnitMenuItem parent = items[row];
+        int nt = targets_for(w, &parent, targets);
+        int t = menu_find(targets, nt, "3DS Far Away");
+        CHECK(t >= 0 && strstr(targets[t].note, "tiles") && !targets[t].confirm,
+              "the other city is no target");
+        CHECK(menu_find(targets, nt, "3DS Airport") < 0, "airlift to the same city");
+        CHECK(menu_find(targets, nt, "3DS Foreign") < 0, "airlift to a foreign city");
+        int last = 0;
+        for (int i = 0; i < nt; i++) { // the nearest first, also when the list is cut
+            int d = atoi(targets[i].note);
+            CHECK(d >= last, "%d tiles come after %d", d, last);
+            last = d;
+        }
+        static UnitMenuItem one[2];
+        CHECK(get_unit_menu_targets(w->id, &parent, one, 1) == 1
+              && !strcmp(one[0].text, targets[0].text) && !one[1].text[0], "a cut list is wrong");
+        if (t >= 0) {
+            menu_pick(w->id, &targets[t], notice, sizeof(notice));
+            CHECK(unit_tile(w) == tb && !strcmp(notice, "Airlifted to 3DS Far Away"),
+                  "airlift says \"%s\"", notice);
+        }
+        struct unit *w2 = create_unit(pov, ta, unit_type_by_rule_name("Warriors"), 0, from->id, -1);
+        n = menu_for(w2, ta, items, "second airlift");
+        CHECK(menu_find(items, n, "Airlift to...") < 0, "two airlifts from one airport");
+    }
+    wipe_tile_units(ta);
+    wipe_tile_units(tb);
+    remove_city(from);
+    remove_city(to);
+    if (foreign) remove_city(foreign);
+}
+
+static bool drop_row(struct unit *u, struct tile *ptile, UnitMenuItem *out, char *why)
+{
+    int x, y;
+    index_to_native_pos(&x, &y, tile_index(ptile));
+    memset(out, 0, sizeof(*out));
+    return get_paradrop_row(u->id, x, y, out, why, 40);
+}
+
+static void test_menu_paradrop(struct player *pov, struct player *ai)
+{
+    UnitMenuItem items[MAX_UNIT_MENU], drop;
+    char notice[64], why[40];
+    struct unit_type *para = unit_type_by_rule_name("Paratroopers");
+    int range = para->paratroopers_range;
+    struct tile *home = NULL;
+    whole_map_iterate(&(wld.map), t) {
+        MoveDir d;
+        if (!home && is_buildable_land(t) && free_neighbour(t, &d)) home = t;
+    } whole_map_iterate_end;
+    struct city *base = home ? make_city(pov, home, "3DS Drop Base") : NULL;
+    if (!base) {
+        CHECK(false, "no city for the paradrop");
+        return;
+    }
+    struct unit *u = create_unit(pov, home, para, 0, base->id, -1);
+    int n = menu_for(u, home, items, "paratroopers");
+    int row = menu_find(items, n, "Paradrop...");
+    CHECK(row >= 0 && items[row].opens == MENU_OPENS_MAP, "no paradrop from a city");
+    CHECK(!drop_row(u, home, &drop, why) && strstr(why, "already"), "own tile: \"%s\"", why);
+
+    struct tile *seen = NULL, *fogged = NULL, *water = NULL, *far = NULL, *black = NULL;
+    whole_map_iterate(&(wld.map), t) {
+        int d = real_map_distance(home, t);
+        if (d == 0) continue;
+        bool free_land = is_buildable_land(t) && !tile_owner(t);
+        if (d > range) {
+            far = t;
+        } else if (tile_get_known(t, pov) == TILE_UNKNOWN) {
+            if (!black) {
+                black = t;
+            } else if (!fogged && free_land) {
+                map_show_tile(pov, t);
+                if (tile_get_known(t, pov) == TILE_KNOWN_UNSEEN) fogged = t;
+            } else if (!water && is_ocean_tile(t)) {
+                map_show_tile(pov, t);
+                water = t;
+            }
+        } else if (tile_get_known(t, pov) == TILE_KNOWN_SEEN && !seen
+                   && is_buildable_land(t)) {
+            seen = t;
+        } else if (!fogged && free_land && tile_get_known(t, pov) == TILE_KNOWN_UNSEEN) {
+            fogged = t;
+        } else if (!water && is_ocean_tile(t)) {
+            water = t;
+        }
+    } whole_map_iterate_end;
+    printf("  paradrop tiles: seen %d, fogged %d, water %d, far %d, unknown %d\n",
+           !!seen, !!fogged, !!water, !!far, !!black);
+    if (far) CHECK(!drop_row(u, far, &drop, why) && strstr(why, "Too far"), "far: \"%s\"", why);
+    if (black) CHECK(!drop_row(u, black, &drop, why) && strstr(why, "explored"), "unknown: \"%s\"", why);
+    if (water) CHECK(!drop_row(u, water, &drop, why) && strstr(why, "land there"), "water: \"%s\"", why);
+    if (fogged) {
+        CHECK(drop_row(u, fogged, &drop, why) && drop.confirm && drop.note[0],
+              "fogged tile: \"%s\", confirm %d", why, drop.confirm);
+    }
+    // A unit next to it lifts the fog.
+    MoveDir unused;
+    struct tile *post = fogged && !seen ? free_neighbour(fogged, &unused) : NULL;
+    if (post) {
+        create_unit(pov, post, unit_type_by_rule_name("Explorer"), 0, 0, -1);
+        seen = tile_get_known(fogged, pov) == TILE_KNOWN_SEEN ? fogged : NULL;
+    }
+    CHECK(seen != NULL, "no tile in sight for the paradrop");
+    if (seen) {
+        enum diplstate_type saved_ds = player_diplstate_get(pov, ai)->type;
+        int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+        set_diplstate(pov, ai, DS_WAR, 0);
+        struct unit *enemy = create_unit(ai, seen, unit_type_by_rule_name("Warriors"), 0, 0, -1);
+        CHECK(!drop_row(u, seen, &drop, why) && strstr(why, "Units"), "enemy unit: \"%s\"", why);
+        wipe_unit(enemy, ULR_DISBANDED, NULL);
+        bool ok = drop_row(u, seen, &drop, why);
+        CHECK(ok && !drop.confirm, "tile in sight: \"%s\", confirm %d", why, drop.confirm);
+        if (ok) {
+            menu_pick(u->id, &drop, notice, sizeof(notice));
+            CHECK(unit_tile(u) == seen && !strcmp(notice, "The unit has landed"),
+                  "paradrop says \"%s\"", notice);
+            n = menu_for(u, seen, items, "after the drop");
+            CHECK(menu_find(items, n, "Paradrop...") < 0, "paradrop from open land");
+            CHECK(!drop_row(u, home, &drop, why), "a second drop is possible");
+        }
+        set_diplstate(pov, ai, saved_ds, saved_turns);
+        wipe_tile_units(seen);
+    }
+    if (post) wipe_tile_units(post);
+    wipe_tile_units(home);
+    remove_city(base);
+}
+
 static void test_unit_menu(struct player *pov)
 {
     test_menu_found_and_join(pov);
@@ -1892,6 +2191,9 @@ static void test_unit_menu(struct player *pov)
     if (ai) {
         test_menu_caravan(pov, ai);
         test_menu_diplomat_and_spy(pov, ai);
+        test_menu_spy_targets(pov, ai);
+        test_menu_airlift(pov, ai);
+        test_menu_paradrop(pov, ai);
         test_menu_crash_all_units(pov, ai);
     }
 }

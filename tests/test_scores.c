@@ -146,8 +146,10 @@ void render_turn_banner(const char *text, uint32_t start, bool animate) {}
 void render_set_slide(float dx, float z_base) {}
 void render_toast(const char *text) { snprintf(s_last_toast, sizeof(s_last_toast), "%s", text); }
 void render_toast_at(const char *text, float y_offset) { render_toast(text); }
+int get_unit_menu_targets(int unit_id, const UnitMenuItem *row, UnitMenuItem *out, int max) { return 0; }
+bool get_paradrop_row(int unit_id, int x, int y, UnitMenuItem *out, char *why, size_t whysz) { return false; }
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sx, int sy, int u,
-                       int tx, int ty, bool armed, int cx, int cy) {}
+                       int tx, int ty, int armed, int cx, int cy) {}
 void render_city_top(const CityInfo *info, int gs) {}
 void render_city_panel(const CityInfo *info, const BuildOption *o, int n, int s,
                        const WorklistEntry *w, int wn, bool q) {}
@@ -174,7 +176,7 @@ void render_options_panel(const OptionLine *l, int n, int sel, bool in_game)
     s_opt_n = n;
     s_opt_sel = sel;
 }
-void render_unit_menu_panel(const char *h, const UnitMenuItem *i, int n, int s, int sel) {}
+void render_unit_menu_panel(const char *h, const UnitMenuItem *i, int n, int s, int sel, bool is_sublist) {}
 void render_unit_menu_ask(const char *q, const char *n) {}
 void render_scores_top(const GameResult *res)
 {
@@ -327,7 +329,7 @@ static void test_buttons_after_game_over(void)
     // Goto button does not arm goto.
     s_touch = (touchPosition){ .px = ACTIONBAR_X + 5, .py = ACTIONBAR_Y(ACTIONBAR_GOTO) + 5 };
     frame(KEY_TOUCH, KEY_TOUCH);
-    CHECK(!ui.goto_armed, "goto armed after game over");
+    CHECK(ui.tap == TAP_SELECTS, "goto armed after game over");
     CHECK(strcmp(s_last_toast, "The game is over") == 0, "GOTO toast='%s'", s_last_toast);
     frame(0, 0);
 

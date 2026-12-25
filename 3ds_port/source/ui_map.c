@@ -147,8 +147,8 @@ void map_keys(u32 kDown, u32 kHeld)
     // A tap that starts then would count as the rest of the one before it.
     if (kDown & KEY_TOUCH) s_touch_used = false;
 
-    if (ui.unit_id >= 0 && ui.goto_armed) {
-        if (kDown & KEY_B) ui.goto_armed = false;
+    if (ui.unit_id >= 0 && ui.tap != TAP_SELECTS) {
+        if (kDown & KEY_B) ui.tap = TAP_SELECTS;
     } else if (ui.unit_id >= 0) {
         move_unit(kDown);
         // The server ignores whatever the unit can't do.
@@ -244,7 +244,7 @@ void map_tick(bool busy)
     } else if (s_result.state != s_shown_result) {
         s_shown_result = s_result.state;
         s_want_action = WANT_NONE;
-        ui.goto_armed = false;
+        ui.tap = TAP_SELECTS;
         open_panel(UI_SCORES);
         return;
     }
@@ -319,7 +319,7 @@ static void action_bar_tap(int py)
         if (game_ended()) {
             map_toast("The game is over");
         } else if (ui.unit_id >= 0) {
-            ui.goto_armed = true;
+            ui.tap = TAP_GOTO;
         }
         break;
     default:
@@ -341,7 +341,7 @@ static bool tile_at(int px, int py, int *x, int *y)
 static void set_goto(int x, int y)
 {
     int ux, uy;
-    ui.goto_armed = false;
+    ui.tap = TAP_SELECTS;
     s_touch_used = true;
     if (find_unit_tile_by_id(ui.unit_id, &ux, &uy) && ux == x && uy == y) {
         return; // tapping the unit itself cancels
@@ -349,6 +349,44 @@ static void set_goto(int x, int y)
     freeciv_request_unit_goto(ui.unit_id, x, y);
     ui.sel_x = x;
     ui.sel_y = y;
+}
+
+void map_ask_paradrop(void)
+{
+    ui.tap = TAP_PARADROP;
+}
+
+// A tile where the unit can't land says why, and the next tap can try another one.
+static void pick_paradrop_tile(int x, int y)
+{
+    int ux, uy;
+    s_touch_used = true;
+    if (find_unit_tile_by_id(ui.unit_id, &ux, &uy) && ux == x && uy == y) {
+        ui.tap = TAP_SELECTS; // tapping the unit itself cancels, as for Goto
+        return;
+    }
+    UnitMenuItem row;
+    char why[sizeof(s_toast_text)];
+    if (!get_paradrop_row(ui.unit_id, x, y, &row, why, sizeof(why))) {
+        map_toast(why);
+        return;
+    }
+    ui.tap = TAP_SELECTS;
+    if (row.confirm) {
+        open_unit_paradrop(ui.unit_id, &row);
+    } else {
+        freeciv_request_unit_menu(ui.unit_id, &row);
+    }
+}
+
+void map_look_at(int x, int y)
+{
+    int cx, cy;
+    view_center_camera(x, y, &cx, &cy);
+    if (abs(cx - ui.cam_x) > ACTIONBAR_X / 2 - 20 || abs(cy - ui.cam_y) > 100) {
+        ui.cam_x = cx;
+        ui.cam_y = cy;
+    }
 }
 
 // Your own city opens, even with units in it. Your own unit gets selected, and
@@ -363,10 +401,10 @@ static void select_tile(int x, int y, bool new_tap)
     if (info.city_owner >= 0 && is_pov_unit_owner(info.city_owner)) {
         open_city(info.city_id);
         ui.unit_id = -1;
-        ui.goto_armed = false;
+        ui.tap = TAP_SELECTS;
     } else {
         ui.unit_id = unit;
-        if (unit < 0) ui.goto_armed = false;
+        if (unit < 0) ui.tap = TAP_SELECTS;
     }
 }
 
@@ -387,8 +425,10 @@ void map_touch(u32 kDown)
     int x, y;
     if (touch.px >= ACTIONBAR_X && touch.px < ACTIONBAR_X + ACTIONBAR_BTN_W) {
         if (new_tap) action_bar_tap(touch.py);
-    } else if (ui.goto_armed) {
+    } else if (ui.tap == TAP_GOTO) {
         if (new_tap && tile_at(touch.px, touch.py, &x, &y)) set_goto(x, y);
+    } else if (ui.tap == TAP_PARADROP) {
+        if (new_tap && tile_at(touch.px, touch.py, &x, &y)) pick_paradrop_tile(x, y);
     } else if (!s_touch_used) {
         if (tile_at(touch.px, touch.py, &x, &y)) select_tile(x, y, new_tap);
     }
@@ -455,7 +495,7 @@ void map_refresh(void)
             ui.sel_y = y;
         } else {
             ui.unit_id = -1; // it no longer exists
-            ui.goto_armed = false;
+            ui.tap = TAP_SELECTS;
         }
     }
     if (!get_unit_goto_tile(ui.unit_id, &s_goto_x, &s_goto_y)) {
@@ -489,7 +529,7 @@ void map_refresh(void)
 void map_draw_top(void)
 {
     render_top_screen(s_have_sel ? &s_sel_info : NULL, &s_hud, ui.sel_x, ui.sel_y, ui.unit_id,
-                      s_touch_px, s_touch_py, ui.goto_armed, ui.cam_x, ui.cam_y);
+                      s_touch_px, s_touch_py, ui.tap, ui.cam_x, ui.cam_y);
 }
 
 void map_draw_bottom(void)

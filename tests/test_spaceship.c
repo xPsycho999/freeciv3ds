@@ -129,7 +129,9 @@ const MapAnimHooks *render_anim_hooks(void) { return NULL; }
 void render_iso_draw_cached(void) {}
 bool render_iso_has_cache(void) { return false; }
 void render_turn_banner(const char *text, uint32_t start, bool animate) {}
-void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sx, int sy, int uid, int tx, int ty, bool g, int cx, int cy) {}
+int get_unit_menu_targets(int unit_id, const UnitMenuItem *row, UnitMenuItem *out, int max) { return 0; }
+bool get_paradrop_row(int unit_id, int x, int y, UnitMenuItem *out, char *why, size_t whysz) { return false; }
+void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sx, int sy, int uid, int tx, int ty, int g, int cx, int cy) {}
 void render_bottom_screen(int cx, int cy, int sx, int sy, int uid, int tx, int ty, int gx, int gy) {}
 void render_city_top(const CityInfo *info, int gs) {}
 void render_city_panel(const CityInfo *info, const BuildOption *o, int n, int s, const WorklistEntry *w, int wn, bool q) {}
@@ -145,7 +147,7 @@ void render_diplomacy_top(int st, const char *nm, const DiploInfo *d, const Dipl
 void render_diplomacy_panel(int st, const char *nm, const PlayerOption *p, int pc, int s, const DiploInfo *d, const DiploState *ds) {}
 void render_options_top(const OptionLine *l) {}
 void render_options_panel(const OptionLine *l, int n, int sel, bool in_game) {}
-void render_unit_menu_panel(const char *h, const UnitMenuItem *it, int n, int s, int sel) {}
+void render_unit_menu_panel(const char *h, const UnitMenuItem *it, int n, int s, int sel, bool is_sublist) {}
 void render_unit_menu_ask(const char *q, const char *note) {}
 void render_scores_top(const GameResult *res) {}
 void render_scores_panel(const GameResult *res) {}

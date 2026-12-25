@@ -74,8 +74,11 @@ void render_top_screen_cached(void) {}
 void render_turn_banner(const char *text, uint32_t start, bool animate) {}
 void render_toast(const char *text) {}
 void render_toast_at(const char *text, float y_offset) { render_toast(text); }
+void freeciv_request_unit_menu(int unit_id, const UnitMenuItem *item) {}
+bool get_paradrop_row(int unit_id, int x, int y, UnitMenuItem *out, char *why, size_t whysz) { return false; }
+void open_unit_paradrop(int unit_id, const UnitMenuItem *row) {}
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sx, int sy, int u,
-                       int tx, int ty, bool armed, int cx, int cy) {}
+                       int tx, int ty, int armed, int cx, int cy) {}
 
 // The map's part of a frame, in the order of run_game_frame() in main.c.
 static void frame(u32 down, u32 held, bool busy)

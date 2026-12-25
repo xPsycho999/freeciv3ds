@@ -950,6 +950,7 @@ typedef struct {
     const char *text;
     enum menu_confirm_kind confirm;
     enum menu_price_kind price;
+    MenuOpens opens; // MENU_OPENS_NOTHING where it is left out
 } MenuActionSpec;
 
 // Ordered as the menu should appear. Variant slots (*_ESC, *_STAY) share one
@@ -963,7 +964,9 @@ static const MenuActionSpec s_menu_actions[] = {
     { { ACTION_ESTABLISH_EMBASSY, ACTION_ESTABLISH_EMBASSY_STAY }, "Establish Embassy", MENU_CF_CONSUMED, MENU_PRICE_NONE },
     { { ACTION_SPY_SABOTAGE_CITY, ACTION_SPY_SABOTAGE_CITY_ESC }, "Sabotage City", MENU_CF_YES, MENU_PRICE_NONE },
     { { ACTION_SPY_SABOTAGE_CITY_PRODUCTION, ACTION_SPY_SABOTAGE_CITY_PRODUCTION_ESC }, "Sabotage Production", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_SPY_TARGETED_SABOTAGE_CITY, ACTION_SPY_TARGETED_SABOTAGE_CITY_ESC }, "Sabotage Building...", MENU_CF_NONE, MENU_PRICE_NONE, MENU_OPENS_LIST },
     { { ACTION_SPY_STEAL_TECH, ACTION_SPY_STEAL_TECH_ESC }, "Steal Tech", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_SPY_TARGETED_STEAL_TECH, ACTION_SPY_TARGETED_STEAL_TECH_ESC }, "Steal Chosen Tech...", MENU_CF_NONE, MENU_PRICE_NONE, MENU_OPENS_LIST },
     { { ACTION_SPY_INCITE_CITY, ACTION_SPY_INCITE_CITY_ESC }, "Incite City", MENU_CF_YES, MENU_PRICE_INCITE },
     { { ACTION_SPY_POISON, ACTION_SPY_POISON_ESC }, "Poison City", MENU_CF_YES, MENU_PRICE_NONE },
     { { ACTION_SPY_BRIBE_UNIT, ACTION_NONE }, "Bribe Unit", MENU_CF_YES, MENU_PRICE_BRIBE_UNIT },
@@ -1095,6 +1098,231 @@ static int menu_target_for_action(const struct action *paction,
     return -1;
 }
 
+// The buildings the Spy can choose from. The engine tells a player with a Spy
+// next to the city about all of them, also the hidden ones.
+static int targets_buildings(const struct action *paction, struct city *tcity,
+                             int x, int y, UnitMenuItem *out, int max)
+{
+    int n = 0;
+    city_built_iterate(tcity, pimprove) {
+        if (pimprove->sabotage > 0) {
+            menu_push(out, &n, max, paction->id, tcity->id, improvement_number(pimprove),
+                      x, y, improvement_rule_name(pimprove), "", true);
+        }
+    } city_built_iterate_end;
+    return n;
+}
+
+// Only with an embassy: without one the player doesn't know what they have.
+static int targets_techs(struct player *pov, const struct action *paction, struct city *tcity,
+                         int x, int y, UnitMenuItem *out, int max)
+{
+    struct player *victim = city_owner(tcity);
+    if (!player_has_embassy(pov, victim) && !players_on_same_team(pov, victim)) {
+        return 0;
+    }
+    const struct research *ours = research_get(pov), *theirs = research_get(victim);
+    int n = 0;
+    advance_iterate(padvance) {
+        Tech_type_id tech = advance_number(padvance);
+        if (research_invention_state(theirs, tech) == TECH_KNOWN
+            && research_invention_state(ours, tech) != TECH_KNOWN
+            && research_invention_gettable(ours, tech, game.info.tech_steal_allow_holes)) {
+            menu_push(out, &n, max, paction->id, tcity->id, tech, x, y,
+                      advance_rule_name(padvance), "", true);
+        }
+    } advance_iterate_end;
+    return n;
+}
+
+static bool can_airlift_from_here(struct player *pov, const struct unit *punit)
+{
+    switch (test_unit_can_airlift_to(&(wld.map), pov, punit, NULL)) {
+    case AR_OK:
+    case AR_OK_SRC_UNKNOWN:
+    case AR_OK_DST_UNKNOWN:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool can_airlift_to(struct player *pov, struct unit *punit, struct city *pcity)
+{
+    return pcity != tile_city(unit_tile(punit))
+           && action_prob_possible(action_prob_vs_city(&(wld.map), punit, ACTION_AIRLIFT, pcity));
+}
+
+static bool airlift_has_target(struct player *pov, struct unit *punit)
+{
+    if (!can_airlift_from_here(pov, punit)) {
+        return false;
+    }
+    players_iterate(pplayer) {
+        if (pplayer == pov || pplayers_allied(pov, pplayer)) {
+            city_list_iterate(pplayer->cities, pcity) {
+                if (can_airlift_to(pov, punit, pcity)) {
+                    return true;
+                }
+            } city_list_iterate_end;
+        }
+    } players_iterate_end;
+    return false;
+}
+
+static int targets_cities(struct player *pov, struct unit *punit, UnitMenuItem *out, int max)
+{
+    if (!can_airlift_from_here(pov, punit)) {
+        return 0;
+    }
+    int n = 0;
+    int dist[MAX_UNIT_TARGETS];
+    if (max > MAX_UNIT_TARGETS) max = MAX_UNIT_TARGETS;
+    players_iterate(pplayer) {
+        if (pplayer != pov && !pplayers_allied(pov, pplayer)) {
+            continue;
+        }
+        city_list_iterate(pplayer->cities, pcity) {
+            if (!can_airlift_to(pov, punit, pcity)) {
+                continue;
+            }
+            // Insertion sort. A full list loses its farthest city.
+            int d = real_map_distance(unit_tile(punit), city_tile(pcity));
+            int at = n < max ? n : max;
+            while (at > 0 && dist[at - 1] > d) at--;
+            if (at >= max) {
+                continue;
+            }
+            int last = n < max ? n : max - 1;
+            memmove(&out[at + 1], &out[at], (size_t)(last - at) * sizeof(out[0]));
+            memmove(&dist[at + 1], &dist[at], (size_t)(last - at) * sizeof(dist[0]));
+            if (n < max) n++;
+            dist[at] = d;
+            int x, y, none = 0;
+            index_to_native_pos(&x, &y, tile_index(city_tile(pcity)));
+            char note[sizeof(out[0].note)];
+            fc_snprintf(note, sizeof(note), "%d tile%s", d, d == 1 ? "" : "s");
+            menu_push(&out[at], &none, 1, ACTION_AIRLIFT, pcity->id, -1, x, y,
+                      city_name_get(pcity), note, false);
+        } city_list_iterate_end;
+    } players_iterate_end;
+    return n;
+}
+
+int get_unit_menu_targets(int unit_id, const UnitMenuItem *row, UnitMenuItem *out, int max)
+{
+    struct player *pov = get_pov_player();
+    struct unit *punit = game_unit_by_number(unit_id);
+    if (map_is_empty() || !row || !out || max <= 0 || row->opens != MENU_OPENS_LIST
+        || !pov || !punit || unit_owner(punit) != pov
+        || row->command < 0 || row->command >= ACTION_COUNT || !action_id_exists(row->command)) {
+        return 0;
+    }
+    const struct action *paction = action_by_number(row->command);
+    if (paction->result == ACTRES_AIRLIFT) {
+        return targets_cities(pov, punit, out, max);
+    }
+    struct city *tcity = game_city_by_number(row->target);
+    if (!tcity || !action_prob_possible(action_prob_vs_city(&(wld.map), punit,
+                                                            paction->id, tcity))) {
+        return 0;
+    }
+    switch (paction->result) {
+    case ACTRES_SPY_TARGETED_SABOTAGE_CITY:
+        return targets_buildings(paction, tcity, row->x, row->y, out, max);
+    case ACTRES_SPY_TARGETED_STEAL_TECH:
+        return targets_techs(pov, paction, tcity, row->x, row->y, out, max);
+    default:
+        return 0;
+    }
+}
+
+// The first one that is possible counts. Which ones a ruleset uses differs.
+static const action_id s_paradrop_ids[] = {
+    ACTION_PARADROP_ENTER, ACTION_PARADROP_ENTER_CONQUER, ACTION_PARADROP,
+    ACTION_PARADROP_CONQUER, ACTION_PARADROP_FRIGHTEN, ACTION_PARADROP_FRIGHTEN_CONQUER
+};
+
+static bool can_paradrop_from_here(const struct unit *punit)
+{
+    if (unit_type_get(punit)->paratroopers_range <= 0) {
+        return false;
+    }
+    for (int i = 0; i < ARRAY_SIZE(s_paradrop_ids); i++) {
+        if (action_maybe_possible_actor_unit(&(wld.map), s_paradrop_ids[i], punit)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Under fog of war the engine checks the terrain that the player remembers, and
+// refuses only after the choice. Say it before.
+static bool known_terrain_holds_unit(struct player *pov, const struct unit *punit,
+                                     const struct tile *ptile)
+{
+    const struct player_tile *plrtile = map_get_player_tile(ptile, pov);
+    if (plrtile->site) {
+        return true;
+    }
+    bv_extras extras;
+    dbv_to_bv(extras.vec, &(plrtile->extras));
+    return is_native_to_class(unit_class_get(punit), plrtile->terrain, &extras);
+}
+
+bool get_paradrop_row(int unit_id, int x, int y, UnitMenuItem *out, char *why, size_t whysz)
+{
+    struct player *pov = get_pov_player();
+    struct unit *punit = game_unit_by_number(unit_id);
+    struct tile *ptile = map_is_empty() ? NULL : port_native_tile(x, y);
+    why[0] = '\0';
+    if (!pov || !punit || unit_owner(punit) != pov || !ptile || !can_paradrop_from_here(punit)) {
+        fc_strlcpy(why, "Can't paradrop now", whysz);
+        return false;
+    }
+    int range = unit_type_get(punit)->paratroopers_range;
+    int dist = real_map_distance(unit_tile(punit), ptile);
+    if (dist == 0) {
+        fc_strlcpy(why, "The unit is already there", whysz);
+        return false;
+    }
+    if (dist > range) {
+        fc_snprintf(why, whysz, "Too far: %d tiles, at most %d", dist, range);
+        return false;
+    }
+    if (tile_get_known(ptile, pov) == TILE_UNKNOWN) {
+        fc_strlcpy(why, "That tile is not explored", whysz);
+        return false;
+    }
+    bool seen = can_player_see_tile(pov, ptile);
+    if (seen ? !can_unit_exist_at_tile(&(wld.map), punit, ptile)
+             : !known_terrain_holds_unit(pov, punit, ptile)) {
+        fc_strlcpy(why, "The unit can't land there", whysz);
+        return false;
+    }
+    if (seen) {
+        unit_list_iterate(ptile->units, other) {
+            if (can_player_see_unit(pov, other) && !pplayers_allied(pov, unit_owner(other))) {
+                fc_strlcpy(why, "Units of others are there", whysz);
+                return false;
+            }
+        } unit_list_iterate_end;
+    }
+    for (int i = 0; i < ARRAY_SIZE(s_paradrop_ids); i++) {
+        const struct action *paction = action_by_number(s_paradrop_ids[i]);
+        if (!action_prob_possible(action_prob_unit_vs_tgt(&(wld.map), paction, punit,
+                                                          tile_city(ptile), NULL, ptile, NULL))) {
+            continue;
+        }
+        int n = 0;
+        menu_push(out, &n, 1, paction->id, tile_index(ptile), -1, x, y, "Paradrop here",
+                  seen ? "" : "You can't see that tile", !seen);
+        return n == 1;
+    }
+    fc_strlcpy(why, "Can't paradrop there", whysz);
+    return false;
+}
+
 static void menu_add_action_specs(struct player *pov, struct unit *punit,
                                   struct city *tcity, struct unit *tunit,
                                   struct tile *ptile, int x, int y,
@@ -1130,8 +1358,16 @@ static void menu_add_action_specs(struct player *pov, struct unit *punit,
             char note[sizeof(out[0].note)];
             menu_format_price(pov, punit, tcity, tunit, ptile, act_id,
                               specs[i].price, note, sizeof(note));
+            int before = *n;
             menu_push(out, n, limit, (int)act_id, target, -1, x, y,
                       specs[i].text, note, confirm);
+            if (*n > before && specs[i].opens == MENU_OPENS_LIST) {
+                out[before].opens = MENU_OPENS_LIST;
+                UnitMenuItem first;
+                if (get_unit_menu_targets(punit->id, &out[before], &first, 1) == 0) {
+                    *n = before; // nothing to choose from
+                }
+            }
             break;
         }
     }
@@ -1207,7 +1443,7 @@ static void menu_set_result_notice(struct player *pov, action_id act_id,
                                    int old_gold, int old_shields,
                                    const char *tgt_city_name,
                                    const char *tgt_unit_name,
-                                   const char *extra_name,
+                                   const char *sub_name,
                                    bool ok)
 {
     const struct action *paction = action_by_number(act_id);
@@ -1291,6 +1527,35 @@ static void menu_set_result_notice(struct player *pov, action_id act_id,
         fc_strlcpy(s_action_notice, ok ? "Technology stolen" : "The mission failed",
                    sizeof(s_action_notice));
         break;
+    case ACTRES_SPY_TARGETED_SABOTAGE_CITY:
+        if (ok) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice), "Destroyed: %s", sub_name);
+        } else {
+            fc_strlcpy(s_action_notice, "The mission failed", sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_SPY_TARGETED_STEAL_TECH:
+        if (ok) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice), "Stolen: %s", sub_name);
+        } else {
+            fc_strlcpy(s_action_notice, "The mission failed", sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_AIRLIFT:
+        fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                    ok ? "Airlifted to %s" : "Can't airlift to %s", tgt_city_name);
+        break;
+    case ACTRES_PARADROP:
+    case ACTRES_PARADROP_CONQUER:
+        // do_paradrop() returns TRUE even when the unit dies there.
+        if (ok && !after_unit) {
+            fc_strlcpy(s_action_notice, "The unit was lost at the landing",
+                       sizeof(s_action_notice));
+        } else {
+            fc_strlcpy(s_action_notice, ok ? "The unit has landed" : "Can't land there",
+                       sizeof(s_action_notice));
+        }
+        break;
     case ACTRES_SPY_INCITE_CITY:
         fc_strlcpy(s_action_notice, ok ? "City incited!" : "The mission failed",
                    sizeof(s_action_notice));
@@ -1334,11 +1599,11 @@ static void menu_set_result_notice(struct player *pov, action_id act_id,
     case ACTRES_MINE:
     case ACTRES_BASE:
         fc_snprintf(s_action_notice, sizeof(s_action_notice),
-                    ok ? "Building: %s" : "Can't build %s", extra_name);
+                    ok ? "Building: %s" : "Can't build %s", sub_name);
         break;
     case ACTRES_CLEAN:
         fc_snprintf(s_action_notice, sizeof(s_action_notice),
-                    ok ? "Cleaning: %s" : "Can't clean %s", extra_name);
+                    ok ? "Cleaning: %s" : "Can't clean %s", sub_name);
         break;
     case ACTRES_CULTIVATE:
         fc_strlcpy(s_action_notice, ok ? "Cultivating" : "Can't cultivate here",
@@ -1354,7 +1619,7 @@ static void menu_set_result_notice(struct player *pov, action_id act_id,
         break;
     case ACTRES_PILLAGE:
         fc_snprintf(s_action_notice, sizeof(s_action_notice),
-                    ok ? "Pillaging: %s" : "Can't pillage %s", extra_name);
+                    ok ? "Pillaging: %s" : "Can't pillage %s", sub_name);
         break;
     case ACTRES_UPGRADE_UNIT:
         if (ok && after_unit) {
@@ -1461,8 +1726,33 @@ static void do_unit_menu(struct player *pov, int unit_id, int command,
     case ATK_COUNT:
         return;
     }
-    if (sub_target >= 0 && sub_target < MAX_EXTRA_TYPES) {
-        textra = extra_by_number(sub_target);
+    // The number means something else for each kind. A row that opens a list has none.
+    char sub_name[40] = "";
+    switch (paction->sub_target_kind) {
+    case ASTK_BUILDING: {
+        struct impr_type *pimprove = sub_target >= 0 ? improvement_by_number(sub_target) : NULL;
+        if (!pimprove || !tcity || !city_has_building(tcity, pimprove)) {
+            fc_strlcpy(s_action_notice, "That building is gone", sizeof(s_action_notice));
+            return;
+        }
+        fc_strlcpy(sub_name, improvement_rule_name(pimprove), sizeof(sub_name));
+        break;
+    }
+    case ASTK_TECH: {
+        struct advance *padvance = sub_target >= 0 ? valid_advance_by_number(sub_target) : NULL;
+        if (!padvance || research_invention_state(research_get(pov), sub_target) == TECH_KNOWN) {
+            fc_strlcpy(s_action_notice, "Can't steal that", sizeof(s_action_notice));
+            return;
+        }
+        fc_strlcpy(sub_name, advance_rule_name(padvance), sizeof(sub_name));
+        break;
+    }
+    default:
+        if (sub_target >= 0 && sub_target < MAX_EXTRA_TYPES) {
+            textra = extra_by_number(sub_target);
+            fc_strlcpy(sub_name, extra_rule_name(textra), sizeof(sub_name));
+        }
+        break;
     }
 
     if ((paction->result == ACTRES_TRADE_ROUTE || paction->result == ACTRES_MARKETPLACE)
@@ -1528,10 +1818,8 @@ static void do_unit_menu(struct player *pov, int unit_id, int command,
     int old_shields = tcity ? tcity->shield_stock : 0;
     char tgt_city_name[48];
     char tgt_unit_name[32];
-    char extra_name[32];
     fc_strlcpy(tgt_city_name, tcity ? city_name_get(tcity) : "", sizeof(tgt_city_name));
     fc_strlcpy(tgt_unit_name, tunit ? unit_rule_name(tunit) : "", sizeof(tgt_unit_name));
-    fc_strlcpy(extra_name, textra ? extra_rule_name(textra) : "", sizeof(extra_name));
 
     const char *name = "";
     if (paction->result == ACTRES_FOUND_CITY && ttile) {
@@ -1551,7 +1839,7 @@ static void do_unit_menu(struct player *pov, int unit_id, int command,
     bool ok = unit_perform_action(pov, unit_id, target, sub_id, name,
                                   act_id, ACT_REQ_PLAYER);
     menu_set_result_notice(pov, act_id, unit_id, old_city_id, old_gold, old_shields,
-                           tgt_city_name, tgt_unit_name, extra_name, ok);
+                           tgt_city_name, tgt_unit_name, sub_name, ok);
 }
 
 // Resolve "move punit onto dst" into attack/conquer-city/capture if dst is
@@ -1805,6 +2093,20 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
                           out, &n, limit);
 
     if (same_tile) {
+        if (airlift_has_target(pov, punit)) {
+            int row = n;
+            menu_push(out, &n, limit, ACTION_AIRLIFT, -1, -1, x, y, "Airlift to...", "", false);
+            if (n > row) out[row].opens = MENU_OPENS_LIST;
+        }
+        if (can_paradrop_from_here(punit)) {
+            char note[sizeof(out[0].note)];
+            fc_snprintf(note, sizeof(note), "up to %d tiles",
+                        unit_type_get(punit)->paratroopers_range);
+            int row = n;
+            menu_push(out, &n, limit, ACTION_PARADROP_ENTER, -1, -1, x, y, "Paradrop...",
+                      note, false);
+            if (n > row) out[row].opens = MENU_OPENS_MAP;
+        }
         action_id ship_act;
         const char *label;
         struct unit *ptrans = ship_action_target(punit, &ship_act, &label, NULL);

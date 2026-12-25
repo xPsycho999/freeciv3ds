@@ -693,19 +693,29 @@ bool freeciv_take_action_notice(char *buf, size_t bufsz);
 
 // --- The unit menu: everything a unit can do on a tile, chosen from a list ---
 
+// Some actions need a second choice. Their row does nothing by itself.
+typedef enum {
+    MENU_OPENS_NOTHING, // the row is the whole choice
+    MENU_OPENS_LIST,    // the rows of get_unit_menu_targets() come next
+    MENU_OPENS_MAP      // a tap on the map picks the tile, for get_paradrop_row()
+} MenuOpens;
+
 // One row. The first four fields say what to do, and the UI passes them back
-// unchanged. Only text, note and confirm are for the UI.
+// unchanged. The rest is for the UI.
 typedef struct {
     int  command;    // game_loop.c's own number
     int  target;     // id of a unit, a city or a tile, by command
-    int  sub_target; // id of an extra, or -1
+    int  sub_target; // id of an extra, a building or a technology, or -1
     int  x, y;       // the tile the action is aimed at
     char text[40];   // "Build Road", "Establish Embassy"
     char note[24];   // "120 gold", or empty
     bool confirm;    // ask before doing it: it can't be undone, or it starts a war
+    MenuOpens opens;
 } UnitMenuItem;
 
 #define MAX_UNIT_MENU 24
+// There are 87 technologies. An airlift offers the nearest cities.
+#define MAX_UNIT_TARGETS 96
 
 // Fill out[0..return) with what the unit can do at tile (x, y): its own tile,
 // or one next to it, such as a foreign city for a Diplomat. The most useful
@@ -713,6 +723,17 @@ typedef struct {
 // Fortify, sentry, moves and Goto have their own buttons and are not listed.
 // !busy only.
 int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max);
+
+// The second choice of a MENU_OPENS_LIST row: the buildings a Spy can sabotage,
+// the technologies it can steal, or the cities a unit can be airlifted to, the
+// nearest first. Pass the rows to freeciv_request_unit_menu(). !busy only.
+int get_unit_menu_targets(int unit_id, const UnitMenuItem *row, UnitMenuItem *out, int max);
+
+// The row that drops the unit onto tile (x, y). False if the unit can't land
+// there, with the reason in why. It only uses what the player knows: a tile
+// under fog of war can hold enemies that kill the unit, so its row asks first.
+// !busy only.
+bool get_paradrop_row(int unit_id, int x, int y, UnitMenuItem *out, char *why, size_t whysz);
 
 // Queue a row of get_unit_menu(). The engine checks again whether it is still
 // possible. Leaves a message for freeciv_take_action_notice().

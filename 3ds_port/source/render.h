@@ -24,10 +24,9 @@ void render_forget_map(void);
 // to be listed first at the tile (may differ, e.g. after the armed unit is
 // consumed by an action but another of the player's units remains there).
 // touch_px/touch_py is the last raw touch position (-1 if none) for debugging.
-// goto_armed is true while ui_map.c is waiting for the next map tap to supply
-// a goto destination - swaps the control hint accordingly.
+// tap is a MapTap: while the next map tap picks a tile, the control hint says so.
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
-                       int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y);
+                       int touch_px, int touch_py, int tap, int cam_x, int cam_y);
 // Redraws the last frame rendered by render_top_screen() without reading game state.
 void render_top_screen_cached(void);
 
@@ -364,7 +363,7 @@ void render_options_panel(const OptionLine *lines, int n, int selected, bool in_
 // ---- Unit action menu (bottom screen, PANEL_* list layout) ----
 // Top screen reuses map_draw_top().
 void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,
-                            int scroll, int selected);
+                            int scroll, int selected, bool is_sublist);
 // Shares the diplomacy stage-3 Yes/No layout (DIPLO_YESNO_*).
 void render_unit_menu_ask(const char *question, const char *note);
 

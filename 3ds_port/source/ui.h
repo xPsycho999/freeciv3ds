@@ -4,6 +4,7 @@
 #include <3ds.h>
 
 #include "audio.h"
+#include "game_loop.h"
 
 // The client's screens. main.c runs these in a fixed order each frame:
 //   keys -> server step -> touch -> refresh -> draw
@@ -13,6 +14,9 @@
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
                UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES, UI_SPACESHIP } UiMode;
 
+// What the next tap on the map does.
+typedef enum { TAP_SELECTS, TAP_GOTO, TAP_PARADROP } MapTap;
+
 // What the map and the panels share. Everything else is private to its file.
 typedef struct {
     UiMode mode;
@@ -20,7 +24,7 @@ typedef struct {
     int  cam_x, cam_y; // world pixel at the bottom screen's top left corner
     int  sel_x, sel_y; // selected tile, -1 if none
     int  unit_id;      // own unit the D-Pad and buttons control, -1 if none
-    bool goto_armed;   // the next map tap is unit_id's destination
+    MapTap tap;        // other than TAP_SELECTS: it picks a tile for unit_id
     bool saving;       // the server's current step is a save
     bool leave;        // go back to the start menu
 } UiState;
@@ -42,6 +46,8 @@ void map_toast(const char *text); // shows a short banner on the bottom screen
 void map_draw_toast(void);       // draws the banner if active (for panels too)
 void map_touch(u32 kDown);
 void map_ignore_touch(void); // until the stylus goes down again
+void map_ask_paradrop(void); // the next tap picks the tile to land on
+void map_look_at(int x, int y); // moves the camera if the tile is off the screen
 void map_refresh(void);
 void map_draw_top(void);
 void map_draw_bottom(void);
@@ -73,6 +79,7 @@ void open_panel(UiMode mode);
 void open_unit_menu(int unit_id, int x, int y, bool from_request);
 // Asks to confirm the Disband row (the last row on the unit's own tile).
 void open_unit_disband(int unit_id, int x, int y);
+void open_unit_paradrop(int unit_id, const UnitMenuItem *row); // only the question
 // The options panel. in_game is false in the start menu, which has no camera
 // yet and may not read game state.
 void panel_open_options(bool in_game);

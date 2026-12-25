@@ -9,6 +9,7 @@
 #include "render_anim.h"
 #include "render_iso.h"
 #include "sprites.h"
+#include "ui.h"
 #include "ui_anim.h"
 #include "view.h"
 #include <citro2d.h>
@@ -48,6 +49,7 @@ static C2D_Text s_txt_selected_actions_hint;
 static C2D_Text s_txt_goto_button_hint;
 static C2D_Text s_txt_goto_destination_hint;
 static C2D_Text s_txt_goto_cancel_hint;
+static C2D_Text s_txt_paradrop_hint;
 static C2D_Text s_txt_controls_hint_1;
 static C2D_Text s_txt_controls_hint_2;
 static C2D_Text s_txt_close;
@@ -209,6 +211,7 @@ void render_init(void)
     C2D_TextParse(&s_txt_goto_button_hint, s_staticTextBuf, "Y: Disband  GOTO: multi-turn");
     C2D_TextParse(&s_txt_goto_destination_hint, s_staticTextBuf, "Goto: tap the destination tile");
     C2D_TextParse(&s_txt_goto_cancel_hint, s_staticTextBuf, "B, or tap the unit again: cancel");
+    C2D_TextParse(&s_txt_paradrop_hint, s_staticTextBuf, "Paradrop: tap the tile to land on");
     C2D_TextParse(&s_txt_controls_hint_1, s_staticTextBuf, "Pan: D-Pad/Circle   SELECT: find units");
     C2D_TextParse(&s_txt_controls_hint_2, s_staticTextBuf, "A: End Turn  L: Research  R: Rates");
     C2D_TextParse(&s_txt_close, s_staticTextBuf, "Close");
@@ -241,6 +244,7 @@ void render_init(void)
     C2D_TextOptimize(&s_txt_goto_button_hint);
     C2D_TextOptimize(&s_txt_goto_destination_hint);
     C2D_TextOptimize(&s_txt_goto_cancel_hint);
+    C2D_TextOptimize(&s_txt_paradrop_hint);
     C2D_TextOptimize(&s_txt_controls_hint_1);
     C2D_TextOptimize(&s_txt_controls_hint_2);
     C2D_TextOptimize(&s_txt_close);
@@ -527,7 +531,8 @@ typedef struct {
     TileInfo sel;
     HudInfo hud;
     int sel_x, sel_y, armed_unit_id, cam_x, cam_y, turn;
-    bool goto_armed, wraps_x, wraps_y;
+    int tap;
+    bool wraps_x, wraps_y;
 } TopCache;
 
 static OverheadCache s_oh_cache;
@@ -649,7 +654,7 @@ static void draw_iso_frame(float dest_x, float dest_y, float S, int cam_x, int c
 }
 
 static void render_top_screen_impl(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y,
-                                   int armed_unit_id, bool goto_armed, int cam_x, int cam_y,
+                                   int armed_unit_id, int tap, int cam_x, int cam_y,
                                    int turn, bool wraps_x, bool wraps_y)
 {
     C2D_TextBufClear(g_textBuf);
@@ -742,13 +747,13 @@ static void render_top_screen_impl(const TileInfo *sel, const HudInfo *hud, int 
         C2D_DrawText(&s_txt_tap_map_hint, C2D_WithColor, 8, 76, 0.0f, 0.55f, 0.55f, label);
     }
 
-    // --- Bottom strip: goto prompt, else messages, else the controls ---
+    // --- Bottom strip: goto or paradrop prompt, else messages, else the controls ---
     C2D_DrawRectSolid(0, 198, 0.0f, 400, 1, C2D_Color32(0x40, 0x58, 0x74, 0xFF));
-    if (goto_armed) {
+    if (tap != TAP_SELECTS) {
         // Overrides the strip entirely while armed -
         // this is the only input that matters until the next map tap lands.
         u32 warn = C2D_Color32(0xFF, 0xD0, 0x40, 0xFF);
-        C2D_DrawText(&s_txt_goto_destination_hint, C2D_WithColor, 8, 202, 0.0f, 0.55f, 0.55f, warn);
+        C2D_DrawText(tap == TAP_GOTO ? &s_txt_goto_destination_hint : &s_txt_paradrop_hint, C2D_WithColor, 8, 202, 0.0f, 0.55f, 0.55f, warn);
         C2D_DrawText(&s_txt_goto_cancel_hint, C2D_WithColor, 8, 220, 0.0f, 0.5f, 0.5f, warn);
     } else if (hud->message_count > 0) {
         for (int i = 0; i < hud->message_count; i++) {
@@ -809,7 +814,7 @@ static void render_top_screen_impl(const TileInfo *sel, const HudInfo *hud, int 
 }
 
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
-                       int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y)
+                       int touch_px, int touch_py, int tap, int cam_x, int cam_y)
 {
     int turn = get_game_turn();
     bool wraps_x = map_wraps_x();
@@ -823,7 +828,7 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int s
     s_top_cache.sel_x = sel_x;
     s_top_cache.sel_y = sel_y;
     s_top_cache.armed_unit_id = armed_unit_id;
-    s_top_cache.goto_armed = goto_armed;
+    s_top_cache.tap = tap;
     s_top_cache.cam_x = cam_x;
     s_top_cache.cam_y = cam_y;
     s_top_cache.turn = turn;
@@ -831,7 +836,7 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int s
     s_top_cache.wraps_y = wraps_y;
 
     render_top_screen_impl(sel, hud, sel_x, sel_y, armed_unit_id,
-                           goto_armed, cam_x, cam_y, turn, wraps_x, wraps_y);
+                           tap, cam_x, cam_y, turn, wraps_x, wraps_y);
     (void)touch_px; (void)touch_py;
 }
 
@@ -842,7 +847,7 @@ void render_top_screen_cached(void)
     }
     render_top_screen_impl(s_top_cache.has_sel ? &s_top_cache.sel : NULL,
                            &s_top_cache.hud, s_top_cache.sel_x, s_top_cache.sel_y,
-                           s_top_cache.armed_unit_id, s_top_cache.goto_armed,
+                           s_top_cache.armed_unit_id, s_top_cache.tap,
                            s_top_cache.cam_x, s_top_cache.cam_y,
                            s_top_cache.turn, s_top_cache.wraps_x, s_top_cache.wraps_y);
 }
@@ -2541,7 +2546,7 @@ void render_options_panel(const OptionLine *lines, int n, int selected, bool in_
 }
 
 void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,
-                            int scroll, int selected)
+                            int scroll, int selected, bool is_sublist)
 {
     C2D_TextBufClear(g_textBuf);
 
@@ -2614,8 +2619,12 @@ void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n
     }
 
     p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    p_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
-    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
+    p_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, is_sublist ? "B: Back" : "B: Close");
+    if (is_sublist) {
+        p_text_fit(200, PANEL_FOOTER_Y + 6, 0.55f, 112.0f, white, "Back");
+    } else {
+        p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
+    }
 }
 
 void render_unit_menu_ask(const char *question, const char *note)
