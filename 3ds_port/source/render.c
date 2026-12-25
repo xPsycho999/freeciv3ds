@@ -1872,8 +1872,12 @@ void render_options_panel(const OptionLine *lines, int n)
     draw_text(8, 5, 0.6f, white, "Options");
 
     for (int i = 0; i < n && i < PANEL_ROWS_VISIBLE; i++) {
-        draw_text(8, PANEL_LIST_Y + i * PANEL_ROW_H + 2, 0.45f,
-                  lines[i].available ? white : grey, lines[i].text);
+        float y = PANEL_LIST_Y + i * PANEL_ROW_H;
+        if (lines[i].available) { // looks like a button, because it is one
+            C2D_DrawRectSolid(4, y, 0.0f, 312, PANEL_ROW_H - 2, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+            draw_text(250, y + 2, 0.45f, white, "Change");
+        }
+        draw_text(10, y + 2, 0.45f, lines[i].available ? white : grey, lines[i].text);
     }
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));

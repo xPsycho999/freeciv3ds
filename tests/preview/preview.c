@@ -126,7 +126,7 @@ static bool panel_picture(const char *panel)
     static const struct { const char *name; UiMode mode; } PANELS[] = {
         { "research", UI_RESEARCH }, { "techtree", UI_RESEARCH }, { "rates", UI_RATES },
         { "government", UI_GOVERNMENT }, { "diplomacy", UI_DIPLOMACY },
-        { "messages", UI_MESSAGES },
+        { "messages", UI_MESSAGES }, { "options", UI_OPTIONS },
     };
     if (!strcmp(panel, "menu") || !strcmp(panel, "load")) {
         menu_input(KEY_B, 0); // leave the load list
@@ -280,7 +280,7 @@ static void usage(void)
          "  --reveal         reveal the whole map (still fogged outside your sight)\n"
          "  --showcase       edit the game so that three screens show nearly everything\n"
          "  --panel NAME     also draw city, research, techtree, rates, government,\n"
-         "                   diplomacy, messages, menu or load; can be repeated\n"
+         "                   diplomacy, messages, options, menu or load; can be repeated\n"
          "  --out PREFIX     start of the file names, in tests/build/preview/\n"
          "  --scale N        enlarge the PNGs N times\n"
          "  --seed N         map and game seed (1; 0 picks a random one)\n"
