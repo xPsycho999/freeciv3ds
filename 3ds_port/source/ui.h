@@ -11,7 +11,7 @@
 // server is parked. Drawing uses what the last refresh saved.
 
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
-               UI_MESSAGES } UiMode;
+               UI_MESSAGES, UI_OPTIONS } UiMode;
 
 // What the map and the panels share. Everything else is private to its file.
 typedef struct {
@@ -44,6 +44,9 @@ void map_draw_bottom(void);
 // --- ui_panels.c: every other mode ---
 void open_city(int city_id);
 void open_panel(UiMode mode);
+// The options panel. in_game is false in the start menu, which has no camera
+// yet and may not read game state.
+void panel_open_options(bool in_game);
 void panel_keys(u32 kDown);
 void panel_touch(void); // call only on the frame the stylus goes down
 void panel_refresh(void);

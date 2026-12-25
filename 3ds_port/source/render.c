@@ -1585,7 +1585,7 @@ void render_action_bar(void)
     // the same z, so draw_text_z(), not draw_text().
     const float Z = 0.9f;
     static const char *const LABELS[ACTIONBAR_COUNT] = {
-        "RES", "TAX", "GOV", "DIP", "MSG", "SAV", "GOTO"
+        "RES", "TAX", "GOV", "DIP", "MSG", "SAV", "OPT", "GOTO"
     };
     for (int i = 0; i < ACTIONBAR_COUNT; i++) {
         float y = ACTIONBAR_Y(i);
@@ -1752,6 +1752,10 @@ void render_start_menu(void)
     C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_LOAD_Y, 0.0f, STARTMENU_BTN_W, 2, border);
     draw_text(STARTMENU_BTN_X + 16, STARTMENU_LOAD_Y + 12, 0.6f, white, "Load Game");
 
+    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_OPT_Y, 0.0f, STARTMENU_BTN_W, STARTMENU_BTN_H, bg);
+    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_OPT_Y, 0.0f, STARTMENU_BTN_W, 2, border);
+    draw_text(STARTMENU_BTN_X + 16, STARTMENU_OPT_Y + 12, 0.6f, white, "Options");
+
     draw_text(8, 220, 0.45f, dim, "Tap to choose");
 }
 
@@ -1805,4 +1809,39 @@ void render_load_picker(const SaveFile *files, int n, int scroll)
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
+}
+
+void render_options_top(void)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 dim   = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+    draw_text(8, 5, 0.85f, white, "Options");
+    draw_text(8, 40, 0.5f, dim, "Tap a row to change it. Changes are saved at once.");
+    draw_text(8, 56, 0.5f, dim, "File: sdmc:/3ds/freeciv/options.txt");
+}
+
+void render_options_panel(const OptionLine *lines, int n)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
+    u32 grey  = C2D_Color32(0x60, 0x60, 0x60, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    draw_text(8, 5, 0.6f, white, "Options");
+
+    for (int i = 0; i < n && i < PANEL_ROWS_VISIBLE; i++) {
+        draw_text(8, PANEL_LIST_Y + i * PANEL_ROW_H + 2, 0.45f,
+                  lines[i].available ? white : grey, lines[i].text);
+    }
+
+    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    draw_text(12, PANEL_FOOTER_Y + 8, 0.38f, dim, "Grey: not available. B: back");
+    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
 }

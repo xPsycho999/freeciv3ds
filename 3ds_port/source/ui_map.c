@@ -174,6 +174,7 @@ static void action_bar_tap(int py)
         }
         break;
     }
+    case ACTIONBAR_OPT: panel_open_options(true); break;
     case ACTIONBAR_GOTO:
         if (ui.unit_id >= 0) ui.goto_armed = true;
         break;
