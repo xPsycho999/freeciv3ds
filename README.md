@@ -22,8 +22,7 @@ tested on a New 3DS — see [Hardware](#hardware)).
   <img src="docs/screenshots/diplomacy.png" width="24%" alt="A ceasefire treaty with another nation">
 </p>
 
-This page describes the current source. The latest release is v0.3.0. What is new since then is under
-"Unreleased" in the [CHANGELOG](CHANGELOG.md), such as the isometric map.
+The latest release is v0.4.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
 
