@@ -47,6 +47,24 @@ static void p_text_fit(float x, float y, float scale, float max_w, u32 color, co
     draw_text_fit(x + slide_x(), y, scale, max_w, color, str);
 }
 
+static void p_text_vcenter(float x, float y, float h, float scale, float max_w, u32 color, const char *str)
+{
+    if (!str || !str[0]) {
+        return;
+    }
+    C2D_Text txt;
+    float tw = 0.0f, th = 0.0f;
+    C2D_TextParse(&txt, s_textBuf, str);
+    C2D_TextOptimize(&txt);
+    C2D_TextGetDimensions(&txt, scale, scale, &tw, &th);
+    if (max_w > 0.0f && tw > max_w) {
+        float k = max_w / tw;
+        scale *= k;
+        th *= k;
+    }
+    C2D_DrawText(&txt, C2D_WithColor, x + slide_x(), y + (h - th) * 0.5f, 0.0f, scale, scale, color);
+}
+
 static void p_text_center(float x, float y, float w, float h, float scale, u32 color, const char *str)
 {
     if (!str || !str[0]) {
@@ -321,8 +339,8 @@ static void draw_treaty_editor(const TreatyView *v)
 
         rect(4, y, row_w, TREATY_ROW_H - 2, row_bg);
         rect(4, y, 3, TREATY_ROW_H - 2, tag_col);
-        p_text_fit(11, y + 4, 0.43f, 36.0f, tag_col, tag);
-        p_text_fit(50, y + 4, 0.47f, row_w - 72.0f, white, c->desc);
+        p_text_vcenter(11, y, TREATY_ROW_H - 2, 0.43f, 36.0f, tag_col, tag);
+        p_text_vcenter(50, y, TREATY_ROW_H - 2, 0.47f, row_w - 72.0f, white, c->desc);
         p_text_center(4 + row_w - 20.0f, y, 18.0f, TREATY_ROW_H - 2, 0.48f, red_tx, "x");
     }
     if (d->clause_count == 0) {
@@ -367,13 +385,13 @@ static void draw_add_list(const TreatyView *v)
     const char *hdr = (v->add_giver == CLAUSE_FROM_OTHER) ? "They give..." : "You give...";
     p_text_fit(8, 5, 0.6f, 304.0f, white, hdr);
 
-    p_text_fit(8, 32, 0.42f, 200.0f, dim, "Tap or D-Pad + A");
+    p_text_fit(8, 32, 0.42f, 200.0f, C2D_Color32(0xA8, 0xB6, 0xC4, 0xFF), "Tap or D-Pad + A");
     if (v->option_count > TREATY_OPT_ROWS) {
         int last = v->option_scroll + TREATY_OPT_ROWS;
         if (last > v->option_count) last = v->option_count;
         char range[48];
         snprintf(range, sizeof(range), "%d-%d of %d", v->option_scroll + 1, last, v->option_count);
-        p_text_fit(220, 32, 0.42f, 92.0f, dim, range);
+        p_text_fit(228, 32, 0.42f, 84.0f, C2D_Color32(0xA8, 0xB6, 0xC4, 0xFF), range);
     }
 
     for (int i = 0; i < TREATY_OPT_ROWS; i++) {
@@ -389,10 +407,10 @@ static void draw_add_list(const TreatyView *v)
             rect(4, y, 3, TREATY_ROW_H - 2, accent);
         }
         if (opt->note[0]) {
-            p_text_fit(12, y + 4, 0.48f, 218.0f, opt->selectable ? white : grey, opt->text);
-            p_text_fit(236, y + 5, 0.42f, 76.0f, dim, opt->note);
+            p_text_vcenter(12, y, TREATY_ROW_H - 2, 0.48f, 218.0f, opt->selectable ? white : grey, opt->text);
+            p_text_vcenter(236, y, TREATY_ROW_H - 2, 0.42f, 74.0f, dim, opt->note);
         } else {
-            p_text_fit(12, y + 4, 0.48f, 296.0f, opt->selectable ? white : grey, opt->text);
+            p_text_vcenter(12, y, TREATY_ROW_H - 2, 0.48f, 296.0f, opt->selectable ? white : grey, opt->text);
         }
     }
     if (v->option_count == 0) {

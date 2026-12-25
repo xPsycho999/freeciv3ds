@@ -45,16 +45,16 @@
 #define TREATY_GOLD_ROW1_Y    94
 #define TREATY_GOLD_ROW2_Y    138
 #define TREATY_GOLD_BTN_H     36
-#define TREATY_GOLD_R1_X0     5
-#define TREATY_GOLD_R1_W      74
-#define TREATY_GOLD_R1_GAP    5
-#define TREATY_GOLD_R2_X0     5
-#define TREATY_GOLD_R2_W      99
-#define TREATY_GOLD_R2_GAP    6
-#define TREATY_GOLD_ADD_X     4
-#define TREATY_GOLD_ADD_W     194
+#define TREATY_GOLD_R1_X0     8
+#define TREATY_GOLD_R1_W      73
+#define TREATY_GOLD_R1_GAP    4
+#define TREATY_GOLD_R2_X0     8
+#define TREATY_GOLD_R2_W      98
+#define TREATY_GOLD_R2_GAP    5
+#define TREATY_GOLD_ADD_X     8
+#define TREATY_GOLD_ADD_W     192
 #define TREATY_GOLD_BACK_X    206
-#define TREATY_GOLD_BACK_W    110
+#define TREATY_GOLD_BACK_W    106
 
 // Shared treaty panel snapshot for render_treaty_panel() and render_treaty_top().
 typedef struct {
