@@ -1,14 +1,14 @@
 #include "ui.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "fc3ds_server.h"
 #include "game_loop.h"
 #include "render.h"
+#include "render_iso.h"
+#include "view.h"
 
-#define TILE_PX      30
 #define TOAST_FRAMES 90 // 1.5s
 
 #define SAVE_NAME_BUF (SAVE_NAME_MAX * 3 + 1) // UTF-8 from the keyboard
@@ -29,8 +29,12 @@ static int      s_goto_x = -1, s_goto_y = -1; // unit_id's destination, -1 if no
 
 static void center_camera(int x, int y)
 {
-    ui.cam_x = x * TILE_PX + TILE_PX / 2 - 160;
-    ui.cam_y = y * TILE_PX + TILE_PX / 2 - 120;
+    view_center_camera(x, y, &ui.cam_x, &ui.cam_y);
+}
+
+static void request_move(MoveDir screen_dir)
+{
+    freeciv_request_unit_move(ui.unit_id, view_screen_to_map_dir(screen_dir));
 }
 
 // Prefilled with the automatic "3ds-T<turn>" name. Returns false if the player
@@ -86,9 +90,8 @@ static void move_unit(u32 kDown)
 
     if (up || down) {
         if (horiz_pending > 0) {
-            freeciv_request_unit_move(ui.unit_id,
-                up ? (horiz_is_right ? MOVE_DIR_NORTHEAST : MOVE_DIR_NORTHWEST)
-                   : (horiz_is_right ? MOVE_DIR_SOUTHEAST : MOVE_DIR_SOUTHWEST));
+            request_move(up ? (horiz_is_right ? MOVE_DIR_NORTHEAST : MOVE_DIR_NORTHWEST)
+                            : (horiz_is_right ? MOVE_DIR_SOUTHEAST : MOVE_DIR_SOUTHWEST));
             horiz_pending = 0;
         } else {
             vert_pending = DIAG_WINDOW_FRAMES;
@@ -97,9 +100,8 @@ static void move_unit(u32 kDown)
     }
     if (left || right) {
         if (vert_pending > 0) {
-            freeciv_request_unit_move(ui.unit_id,
-                right ? (vert_is_up ? MOVE_DIR_NORTHEAST : MOVE_DIR_SOUTHEAST)
-                      : (vert_is_up ? MOVE_DIR_NORTHWEST : MOVE_DIR_SOUTHWEST));
+            request_move(right ? (vert_is_up ? MOVE_DIR_NORTHEAST : MOVE_DIR_SOUTHEAST)
+                               : (vert_is_up ? MOVE_DIR_NORTHWEST : MOVE_DIR_SOUTHWEST));
             vert_pending = 0;
         } else {
             horiz_pending = DIAG_WINDOW_FRAMES;
@@ -107,10 +109,10 @@ static void move_unit(u32 kDown)
         }
     }
     if (vert_pending > 0 && --vert_pending == 0) {
-        freeciv_request_unit_move(ui.unit_id, vert_is_up ? MOVE_DIR_NORTH : MOVE_DIR_SOUTH);
+        request_move(vert_is_up ? MOVE_DIR_NORTH : MOVE_DIR_SOUTH);
     }
     if (horiz_pending > 0 && --horiz_pending == 0) {
-        freeciv_request_unit_move(ui.unit_id, horiz_is_right ? MOVE_DIR_EAST : MOVE_DIR_WEST);
+        request_move(horiz_is_right ? MOVE_DIR_EAST : MOVE_DIR_WEST);
     }
 }
 
@@ -183,15 +185,12 @@ static void action_bar_tap(int py)
 // The map tile under a bottom-screen position, or false if it is off the map.
 static bool tile_at(int px, int py, int *x, int *y)
 {
-    int tx = (int)floorf((px + ui.cam_x) / (float)TILE_PX);
-    int ty = (int)floorf((py + ui.cam_y) / (float)TILE_PX);
     int w = 40, h = 40;
     get_map_dimensions(&w, &h);
-    if (map_wraps_x()) tx = ((tx % w) + w) % w;
-    if (map_wraps_y()) ty = ((ty % h) + h) % h;
-    *x = tx;
-    *y = ty;
-    return tx >= 0 && ty >= 0 && tx < w && ty < h;
+    view_world_to_tile(px + ui.cam_x, py + ui.cam_y, x, y);
+    bool on_x = view_wrap(x, w, map_wraps_x());
+    bool on_y = view_wrap(y, h, map_wraps_y());
+    return on_x && on_y;
 }
 
 static void set_goto(int x, int y)
@@ -320,8 +319,12 @@ void map_draw_top(void)
 
 void map_draw_bottom(void)
 {
-    render_bottom_screen(ui.cam_x, ui.cam_y, ui.sel_x, ui.sel_y, ui.unit_id,
-                         s_touch_px, s_touch_py, s_goto_x, s_goto_y);
+    if (g_view == VIEW_ISO && render_iso_ready() && get_game_turn() > 0) {
+        render_iso_map(ui.cam_x, ui.cam_y, ui.sel_x, ui.sel_y, ui.unit_id, s_goto_x, s_goto_y);
+    } else {
+        render_bottom_screen(ui.cam_x, ui.cam_y, ui.sel_x, ui.sel_y, ui.unit_id,
+                             s_touch_px, s_touch_py, s_goto_x, s_goto_y);
+    }
     render_action_bar();
     if (s_toast_frames > 0) render_toast(s_toast_text);
 }

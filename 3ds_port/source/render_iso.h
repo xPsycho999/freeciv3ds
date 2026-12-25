@@ -1,0 +1,49 @@
+#ifndef RENDER_ISO_H
+#define RENDER_ISO_H
+
+#include <citro2d.h>
+#include <stdbool.h>
+
+#include "game_loop.h"
+
+// The isometric map, drawn with sprites from Freeciv's amplio2 tileset.
+// view.h says where the tiles are.
+//
+// render_iso.c collects the visible tiles once a frame and hands the same list
+// to each layer. Everything is drawn at ISO_Z: the depth test lets a later
+// sprite cover an earlier one, so the order of the calls is the only thing that
+// decides what is on top.
+
+#define ISO_Z 0.5f
+
+typedef struct {
+    int x, y;      // map tile, already wrapped
+    int sx, sy;    // top left corner of its 64x32 box on the screen
+    TileInfo info; // info.visibility is never 0: unknown tiles are left out
+} IsoTile;
+
+#define ISO_MAX_TILES 180
+
+extern C2D_SpriteSheet g_isoTerrain; // gfx/iso_terrain.t3s
+extern C2D_SpriteSheet g_isoObjects; // gfx/iso_objects.t3s
+
+// Loads the sprites. Returns false if they are missing.
+bool render_iso_init(void);
+bool render_iso_ready(void);
+void render_iso_deinit(void);
+
+void render_iso_map(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_id,
+                    int goto_x, int goto_y);
+
+// --- The layers, in drawing order. Tiles are in back to front order. ---
+
+// render_iso_terrain.c: ocean, land with soft edges, rivers, hills, mountains,
+// forest, jungle.
+void iso_draw_terrain(const IsoTile *tiles, int n);
+// render_iso_objects.c: irrigation, roads, mines, resources, huts, pollution,
+// borders, fog, the edge to unknown tiles.
+void iso_draw_extras(const IsoTile *tiles, int n);
+// render_iso_objects.c: cities, units, the selection and the goto marker.
+void iso_draw_pieces(const IsoTile *tiles, int n, int sel_x, int sel_y, int goto_x, int goto_y);
+
+#endif // RENDER_ISO_H

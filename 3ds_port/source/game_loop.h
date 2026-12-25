@@ -57,6 +57,10 @@ typedef struct {
     char unit_name[48];
     char unit_activity[32]; // set by tile_info_show_unit() only; empty if idle
     char city_name[48];
+    char city_style[32]; // ruleset graphic tag, such as "city.classical"
+    int  city_image;     // 0 to 4, grows with the city
+    bool city_walls;
+    bool city_occupied;  // has units in it
 
     // Extras/Overlays
     bool has_river;
@@ -69,6 +73,11 @@ typedef struct {
     bool has_village;   // goody hut
     bool has_pollution;
     bool has_fallout;
+    bool has_oil_well;
+    bool has_fortress;
+    bool has_airbase;
+    bool has_buoy;
+    bool has_ruins;
 
     char resource_tag[48]; // ruleset graphic tag for resource, empty if none
 
@@ -301,6 +310,11 @@ int get_game_turn(void);
 
 // Terrain mock logic for the initial UI
 TerrainType get_tile_type(int x, int y);
+
+// How deep the water is, for the ocean sprites. Lakes and tiles off the map
+// count as shallow.
+typedef enum { WATER_NONE, WATER_SHALLOW, WATER_DEEP } WaterDepth;
+WaterDepth get_tile_water(int x, int y);
 
 // Fill *out with the terrain/unit/city state of tile (x, y).
 void get_tile_info(int x, int y, TileInfo *out);

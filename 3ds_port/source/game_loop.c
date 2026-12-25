@@ -160,6 +160,18 @@ static struct tile *port_native_tile(int nx, int ny)
     return native_pos_to_tile(&(wld.map), nx, ny);
 }
 
+WaterDepth get_tile_water(int x, int y)
+{
+    struct tile *ptile = map_is_empty() ? NULL : port_native_tile(x, y);
+    if (!ptile || !ptile->terrain) {
+        return WATER_SHALLOW;
+    }
+    if (get_tile_type(x, y) != TERRAIN_OCEAN) {
+        return WATER_NONE;
+    }
+    return strcmp(ptile->terrain->graphic_str, "floor") == 0 ? WATER_DEEP : WATER_SHALLOW;
+}
+
 TerrainType get_tile_type(int x, int y)
 {
     // Check if the game has started and the map is initialized
@@ -858,6 +870,13 @@ void get_tile_info(int x, int y, TileInfo *out)
         out->city_owner = player_index(city_owner(pcity));
         out->city_id = pcity->id;
         out->city_size = city_size_get(pcity);
+        if (city_styles && pcity->style >= 0) {
+            fc_strlcpy(out->city_style, city_styles[pcity->style].graphic,
+                       sizeof(out->city_style));
+        }
+        out->city_image = get_city_bonus(pcity, EFT_CITY_IMAGE);
+        out->city_walls = get_city_bonus(pcity, EFT_VISIBLE_WALLS) > 0;
+        out->city_occupied = unit_list_size(ptile->units) > 0;
         const char *cname = city_name_get(pcity);
         if (cname) {
             fc_strlcpy(out->city_name, cname, sizeof(out->city_name));
@@ -893,6 +912,11 @@ void get_tile_info(int x, int y, TileInfo *out)
             else if (strcasecmp(rname, "Hut") == 0) out->has_village = true;
             else if (strcasecmp(rname, "Pollution") == 0) out->has_pollution = true;
             else if (strcasecmp(rname, "Fallout") == 0) out->has_fallout = true;
+            else if (strcasecmp(rname, "Oil Well") == 0) out->has_oil_well = true;
+            else if (strcasecmp(rname, "Fortress") == 0) out->has_fortress = true;
+            else if (strcasecmp(rname, "Airbase") == 0) out->has_airbase = true;
+            else if (strcasecmp(rname, "Buoy") == 0) out->has_buoy = true;
+            else if (strcasecmp(rname, "Ruins") == 0) out->has_ruins = true;
         }
     } extra_type_iterate_end;
 

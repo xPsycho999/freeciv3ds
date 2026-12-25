@@ -8,6 +8,8 @@
 #include "game_loop.h"
 #include "fc3ds_server.h"
 #include "render.h"
+#include "render_iso.h"
+#include "view.h"
 #include "audio.h"
 #include "ui.h"
 
@@ -199,6 +201,11 @@ int main(int argc, char* argv[])
         }
     }
 
+    // Without its sprites there is no isometric map, so use the overhead one.
+    if (!render_iso_init()) {
+        g_view = VIEW_OVERHEAD;
+    }
+
     // Create screens
     C3D_RenderTarget* top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
     C3D_RenderTarget* bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
@@ -235,6 +242,7 @@ int main(int argc, char* argv[])
     fc3ds_server_shutdown();
 
     render_deinit();
+    render_iso_deinit();
     audio_exit();
 
 

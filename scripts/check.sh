@@ -24,6 +24,7 @@ done
 CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST $INC"
 $CC -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
+$CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
 # These two replace the library's copies, which were built without the hooks.
 $CC -c "$FC/server/sernet.c" -o "$OUT/sernet.o"
@@ -34,6 +35,8 @@ $CC -c "$FC/server/notify.c" -o "$OUT/notify.o"
 
 export FREECIV_DATA_PATH=$FC/data HOME=$OUT
 status=0
+echo "== view: $("$OUT/test_view" | tail -3 | tr '\n' ' ')"
+"$OUT/test_view" > /dev/null || status=1
 run() { # <name> <serv file> <turns>
   # The 3DS build only has gzip. rulesetdir resets this, so set it afterwards.
   sed 's/^start$/set compresstype LIBZ\nstart/' "3ds_port/romfs/$2" > "$OUT/$1.serv"
