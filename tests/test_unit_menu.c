@@ -153,6 +153,11 @@ void freeciv_request_set_government(int government) {}
 int get_other_players(PlayerOption *out, int max) { return 0; }
 void get_diplo_info(int cid, DiploInfo *out) { memset(out, 0, sizeof(*out)); }
 void get_diplo_state(int cid, DiploState *out) { memset(out, 0, sizeof(*out)); }
+void get_spaceship(int player_id, SpaceshipInfo *out) { memset(out, 0, sizeof(*out)); out->player_id = -1; out->turns_left = -1; }
+int get_spaceship_players(int *out_ids, int max) { return 0; }
+void freeciv_request_spaceship_launch(void) {}
+void render_spaceship_top(const SpaceshipInfo *ship, int idx, int count) {}
+void render_spaceship_panel(const SpaceshipInfo *ship, int idx, int count, bool asking) {}
 void freeciv_request_diplomacy_init(int cid) {}
 void freeciv_request_diplomacy_cancel(int cid) {}
 void freeciv_request_diplomacy_add_clause(int cid, int type, int val) {}

@@ -36,6 +36,8 @@
 #include "player.h"
 #include "plrhand.h"
 #include "research.h"
+#include "spacerace.h"
+#include "spaceship.h"
 #include "specialist.h"
 #include "srv_main.h"
 #include "terrain.h"
@@ -2123,7 +2125,248 @@ static void finish(void)
 
 // The engine calls this when a victory or a defeat ends the game.
 static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN,
-    MODE_END_LOSE } s_mode = MODE_NORMAL;
+    MODE_END_LOSE, MODE_SPACESHIP_WIN, MODE_SPACESHIP_AI_WIN } s_mode = MODE_NORMAL;
+
+static void check_spaceship_end_result(bool expect_win)
+{
+    GameResult r;
+    get_game_result(&r);
+    CHECK(r.state == (expect_win ? GAME_WON : GAME_LOST),
+          "spaceship end state=%d expected=%d", r.state, expect_win ? GAME_WON : GAME_LOST);
+    CHECK(strcmp(r.reason, "Spaceship") == 0,
+          "spaceship end reason='%s'", r.reason);
+    bool found_human = false, found_ai = false;
+    for (int i = 0; i < r.player_count; i++) {
+        if (r.players[i].is_human) {
+            found_human = true;
+            CHECK(r.players[i].winner == expect_win,
+                  "human winner=%d expected=%d", r.players[i].winner, expect_win);
+        } else {
+            found_ai = true;
+            CHECK(r.players[i].winner == !expect_win,
+                  "ai winner=%d expected=%d", r.players[i].winner, !expect_win);
+        }
+    }
+    CHECK(found_human && found_ai, "missing human=%d ai=%d", found_human, found_ai);
+}
+
+static void give_ready_spaceship(struct player *pplayer)
+{
+    struct player_spaceship *ship = &pplayer->spaceship;
+    spaceship_init(ship);
+    ship->state = SSHIP_STARTED;
+    ship->structurals = 12;
+    ship->components = 4;
+    ship->modules = 3;
+    // Place parts for AI (human parts are auto-placed by client_process_pending_actions()).
+    if (pplayer != get_pov_player()) {
+        struct spaceship_component place;
+        while (next_spaceship_component(pplayer, ship, &place)) {
+            if (!do_spaceship_place(pplayer, ACT_REQ_SS_AGENT, place.type, place.num)) {
+                break;
+            }
+        }
+    }
+}
+
+static struct city *find_or_make_capital(struct player *pplayer)
+{
+    struct city *cap = player_primary_capital(pplayer);
+    if (cap) {
+        return cap;
+    }
+    if (city_list_size(pplayer->cities) > 0) {
+        cap = city_list_get(pplayer->cities, 0);
+    } else if (unit_list_size(pplayer->units) > 0) {
+        struct tile *ptile = unit_tile(unit_list_get(pplayer->units, 0));
+        create_city(pplayer, ptile, "SpaceTestCap", NULL);
+        cap = tile_city(ptile);
+    }
+    if (cap && !player_primary_capital(pplayer)) {
+        struct impr_type *palace = improvement_by_rule_name("Palace");
+        if (palace) {
+            city_add_improvement(cap, palace);
+            update_capital(pplayer);
+        }
+    }
+    return cap;
+}
+
+static void test_spaceship(struct player *pov)
+{
+    SpaceshipInfo info;
+    struct player *ai = NULL;
+    players_iterate(p) {
+        if (p != pov && !is_barbarian(p)) {
+            ai = p;
+            break;
+        }
+    } players_iterate_end;
+    CHECK(ai != NULL, "spaceship: no AI player");
+    if (!ai) {
+        return;
+    }
+
+    int pov_id = player_number(pov);
+    int ai_id = player_number(ai);
+    int had_cities = city_list_size(pov->cities);
+    bool made_city = (had_cities == 0);
+    struct city *cap = find_or_make_capital(pov);
+    CHECK(cap != NULL && player_primary_capital(pov) == cap, "spaceship: no capital");
+    if (!cap) {
+        return;
+    }
+
+    // Initial state: no ship.
+    get_spaceship(pov_id, &info);
+    CHECK(info.state == SPACESHIP_NONE, "initial state=%d", info.state);
+    CHECK(info.is_self && info.has_capital && info.spacerace_enabled,
+          "initial flags self=%d cap=%d race=%d",
+          info.is_self, info.has_capital, info.spacerace_enabled);
+    CHECK(!info.can_launch, "can launch with no ship");
+    CHECK(info.max_structurals == NUM_SS_STRUCTURALS
+          && info.max_components == NUM_SS_COMPONENTS
+          && info.max_modules == NUM_SS_MODULES
+          && info.max_fuel == NUM_SS_COMPONENTS / 2
+          && info.max_propulsion == NUM_SS_COMPONENTS / 2
+          && info.max_habitation == NUM_SS_MODULES / 3
+          && info.max_life_support == NUM_SS_MODULES / 3
+          && info.max_solar_panels == NUM_SS_MODULES / 3,
+          "wrong max part counts");
+
+    int ids[SPACESHIP_MAX_PLAYERS];
+    int nids = get_spaceship_players(ids, SPACESHIP_MAX_PLAYERS);
+    CHECK(nids == 1 && ids[0] == pov_id, "initial spaceship players n=%d id0=%d", nids, nids ? ids[0] : -1);
+
+    // Launch refused before ready.
+    char notice[64];
+    freeciv_take_action_notice(notice, sizeof(notice));
+    freeciv_request_spaceship_launch();
+    client_process_pending_actions();
+    CHECK(pov->spaceship.state == SSHIP_NONE, "launch succeeded with no ship");
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && notice[0] != '\0',
+          "refused launch gave no notice");
+
+    // Partial ship (structurals only): auto-placed, still cannot launch.
+    pov->spaceship.state = SSHIP_STARTED;
+    pov->spaceship.structurals = 6;
+    client_process_pending_actions();
+    get_spaceship(pov_id, &info);
+    CHECK(info.state == SPACESHIP_BUILDING, "partial state=%d", info.state);
+    CHECK(info.structurals == 6 && info.structurals_built == 6,
+          "structurals placed=%d built=%d", info.structurals, info.structurals_built);
+    CHECK(info.structure_mask != 0 && !info.can_launch, "partial mask=%u launch=%d",
+          info.structure_mask, info.can_launch);
+
+    freeciv_request_spaceship_launch();
+    client_process_pending_actions();
+    CHECK(pov->spaceship.state == SSHIP_STARTED, "launch succeeded before ready");
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && notice[0] != '\0',
+          "early launch gave no notice");
+
+    // Full enough ship: parts auto-placed, derived numbers match engine.
+    give_ready_spaceship(pov);
+    client_process_pending_actions();
+    struct player_spaceship expected = pov->spaceship;
+    spaceship_calc_derived(&expected);
+    get_spaceship(pov_id, &info);
+    CHECK(info.structurals == 12 && info.fuel == 2 && info.propulsion == 2
+          && info.habitation == 1 && info.life_support == 1 && info.solar_panels == 1,
+          "unexpected counts s=%d f=%d p=%d h=%d l=%d sol=%d",
+          info.structurals, info.fuel, info.propulsion,
+          info.habitation, info.life_support, info.solar_panels);
+    CHECK(info.population == expected.population
+          && info.mass == expected.mass
+          && info.support_pct == (int)(expected.support_rate * 100.0)
+          && info.energy_pct == (int)(expected.energy_rate * 100.0)
+          && info.success_pct == (int)(expected.success_rate * 100.0)
+          && fabs(info.travel_time - expected.travel_time) < 1e-6,
+          "derived mismatch pop=%d/%d mass=%d/%d succ=%d/%d time=%f/%f",
+          info.population, expected.population, info.mass, expected.mass,
+          info.success_pct, (int)(expected.success_rate * 100.0),
+          info.travel_time, expected.travel_time);
+    CHECK(info.can_launch && info.arrival_text[0] != '\0',
+          "ready ship can_launch=%d arr='%s'", info.can_launch, info.arrival_text);
+
+    // Other player with a ship: own comes first, AI ship visible.
+    give_ready_spaceship(ai);
+    nids = get_spaceship_players(ids, SPACESHIP_MAX_PLAYERS);
+    CHECK(nids == 2 && ids[0] == pov_id && ids[1] == ai_id,
+          "players n=%d ids=%d,%d", nids, nids > 0 ? ids[0] : -1, nids > 1 ? ids[1] : -1);
+    SpaceshipInfo ai_info;
+    get_spaceship(ai_id, &ai_info);
+    CHECK(!ai_info.is_self && !ai_info.can_launch && ai_info.state == SPACESHIP_BUILDING
+          && ai_info.habitation == 1 && ai_info.fuel == 2,
+          "ai ship mismatch self=%d launch=%d state=%d", ai_info.is_self, ai_info.can_launch, ai_info.state);
+
+    // Launch succeeds.
+    freeciv_request_spaceship_launch();
+    client_process_pending_actions();
+    get_spaceship(pov_id, &info);
+    CHECK(info.state == SPACESHIP_LAUNCHED && !info.can_launch && info.turns_left > 0,
+          "after launch state=%d can=%d turns=%d", info.state, info.can_launch, info.turns_left);
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && strcmp(notice, "Spaceship launched!") == 0,
+          "launch notice='%s'", notice);
+
+    // Losing the capital destroys the ship (via engine's unit_conquer_city()).
+    struct tile *tmp_tile = NULL;
+    whole_map_iterate(&(wld.map), pt) {
+        if (!is_ocean_tile(pt) && !tile_city(pt) && unit_list_size(pt->units) == 0
+            && !citymindist_prevents_city_on_tile(&(wld.map), pt)) {
+            tmp_tile = pt;
+            break;
+        }
+    } whole_map_iterate_end;
+    struct impr_type *palace = improvement_by_rule_name("Palace");
+    CHECK(tmp_tile != NULL && palace != NULL, "no tile or Palace for capture test");
+    if (tmp_tile && palace) {
+        bool orig_had_palace = city_has_building(cap, palace);
+        if (orig_had_palace) {
+            city_remove_improvement(cap, palace);
+        }
+        create_city(pov, tmp_tile, "SpaceTmpCap", NULL);
+        struct city *tmp_cap = tile_city(tmp_tile);
+        city_size_set(tmp_cap, 2);
+        city_add_improvement(tmp_cap, palace);
+        update_capital(pov);
+        CHECK(player_primary_capital(pov) == tmp_cap, "tmp capital not primary");
+
+        struct player_diplstate *ds1 = player_diplstate_get(pov, ai);
+        struct player_diplstate *ds2 = player_diplstate_get(ai, pov);
+        enum diplstate_type old1 = ds1->type, old2 = ds2->type;
+        ds1->type = DS_WAR;
+        ds2->type = DS_WAR;
+
+        struct unit *invader = create_unit(ai, tmp_tile, unit_type_by_rule_name("Warriors"), 0, 0, -1);
+        unit_conquer_city(invader, tmp_cap);
+        get_spaceship(pov_id, &info);
+        CHECK(info.state == SPACESHIP_NONE && info.structurals == 0 && info.fuel == 0,
+              "capital loss did not destroy ship: state=%d s=%d f=%d",
+              info.state, info.structurals, info.fuel);
+
+        // Clean up temporary city, unit, capital and diplomatic state.
+        if (tile_city(tmp_tile)) {
+            remove_city(tile_city(tmp_tile));
+        }
+        unit_list_iterate_safe(tmp_tile->units, u) {
+            wipe_unit(u, ULR_EDITOR, NULL);
+        } unit_list_iterate_safe_end;
+        ds1->type = old1;
+        ds2->type = old2;
+        if (orig_had_palace) {
+            city_add_improvement(cap, palace);
+            update_capital(pov);
+        }
+    }
+
+    // Restore state for subsequent tests.
+    spaceship_init(&pov->spaceship);
+    spaceship_init(&ai->spaceship);
+    if (made_city) {
+        remove_city(cap);
+    }
+    freeciv_take_action_notice(notice, sizeof(notice));
+}
 
 static void check_end_win_result(void)
 {
@@ -2182,6 +2425,14 @@ void freeciv3ds_game_over(void)
     }
     if (s_mode == MODE_END_LOSE) {
         check_end_lose_result();
+        finish();
+    }
+    if (s_mode == MODE_SPACESHIP_WIN) {
+        check_spaceship_end_result(true);
+        finish();
+    }
+    if (s_mode == MODE_SPACESHIP_AI_WIN) {
+        check_spaceship_end_result(false);
         finish();
     }
     if (s_mode == MODE_AGAIN) {
@@ -2397,6 +2648,28 @@ static void run_end_mode_turn(struct player *pov, int turn)
                     kill_player(p);
                 }
             } players_iterate_end;
+        } else if (s_mode == MODE_SPACESHIP_WIN || s_mode == MODE_SPACESHIP_AI_WIN) {
+            struct player *racer = pov;
+            if (s_mode == MODE_SPACESHIP_AI_WIN) {
+                players_iterate(p) {
+                    if (p != pov && !is_barbarian(p)) {
+                        racer = p;
+                        break;
+                    }
+                } players_iterate_end;
+            }
+            CHECK(find_or_make_capital(racer) != NULL, "spaceship win: no capital");
+            give_ready_spaceship(racer);
+            if (racer == pov) {
+                freeciv_request_spaceship_launch();
+                client_process_pending_actions();
+            } else {
+                handle_spaceship_launch(racer);
+            }
+            CHECK(racer->spaceship.state == SSHIP_LAUNCHED,
+                  "spaceship win: launch failed state=%d", racer->spaceship.state);
+            // Jump to the year before arrival so the next turn triggers arrival.
+            game.info.year = racer->spaceship.launch_year + (int)racer->spaceship.travel_time - 1;
         } else {
             kill_player(pov);
         }
@@ -2479,6 +2752,7 @@ void freeciv3ds_process_pending_actions(void)
         test_move_busy_units(pov);
         test_ships(pov);
         test_declare_war(pov);
+        test_spaceship(pov);
         test_unit_menu(pov);
         test_water();
         test_save_names();
@@ -2506,6 +2780,8 @@ int main(int argc, char **argv)
         if (strcmp(argv[3], "end-win") == 0)         s_mode = MODE_END_WIN;
         else if (strcmp(argv[3], "end-defeat") == 0) s_mode = MODE_END_DEFEAT;
         else if (strcmp(argv[3], "end-lose") == 0)   s_mode = MODE_END_LOSE;
+        else if (strcmp(argv[3], "spaceship-win") == 0)    s_mode = MODE_SPACESHIP_WIN;
+        else if (strcmp(argv[3], "spaceship-ai-win") == 0) s_mode = MODE_SPACESHIP_AI_WIN;
         else if (strcmp(argv[3], "again") == 0)      s_mode = MODE_AGAIN;
     }
     s_first_script = argv[1];

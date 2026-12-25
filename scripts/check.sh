@@ -28,11 +28,13 @@ $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \
     3ds_port/source/ui_map.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_unit_menu.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
+    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/ui_spaceship.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_newgame.c \
     3ds_port/source/ui_menu.c 3ds_port/source/newgame.c -o "$OUT/test_newgame"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_scores.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/view.c -o "$OUT/test_scores"
+    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/ui_spaceship.c 3ds_port/source/view.c -o "$OUT/test_scores"
+gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_spaceship.c \
+    3ds_port/source/ui_map.c 3ds_port/source/ui_panels.c 3ds_port/source/ui_spaceship.c 3ds_port/source/view.c -o "$OUT/test_spaceship"
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c 3ds_port/source/newgame.c -o "$OUT/newgame.o"
@@ -57,6 +59,8 @@ echo "== new game: $("$OUT/test_newgame" | tail -3 | tr '\n' ' ')"
 "$OUT/test_newgame" > /dev/null || status=1
 echo "== scores: $("$OUT/test_scores" | tail -3 | tr '\n' ' ')"
 "$OUT/test_scores" > /dev/null || status=1
+echo "== spaceship: $("$OUT/test_spaceship" | tail -3 | tr '\n' ' ')"
+"$OUT/test_spaceship" > /dev/null || status=1
 run() { # <name> <serv file> <turns> [mode]
   # The 3DS build only has gzip. rulesetdir resets this, so set it afterwards.
   sed 's/^start$/set compresstype LIBZ\nstart/' "3ds_port/romfs/$2" > "$OUT/$1.serv"
@@ -71,6 +75,8 @@ export FC3DS_ROOT=$ROOT
 run again start.serv 0 again
 run end-win dev.serv 5 end-win
 run end-lose dev.serv 5 end-lose
+run spaceship-win dev.serv 5 spaceship-win
+run spaceship-ai-win dev.serv 5 spaceship-ai-win
 sed 's/^set aifill 2/set aifill 3/' 3ds_port/romfs/dev.serv > "$OUT/dev3.serv"
 sed 's/^start$/set compresstype LIBZ\nstart/' "$OUT/dev3.serv" > "$OUT/end-defeat.serv"
 (cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 60 "$OUT/test_client" "$OUT/end-defeat.serv" 5 end-defeat \

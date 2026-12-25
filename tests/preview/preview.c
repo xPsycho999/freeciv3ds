@@ -23,6 +23,9 @@
 #include "government.h"
 #include "render.h"
 #include "render_iso.h"
+#include "render_spaceship.h"
+#include "spacerace.h"
+#include "spaceship.h"
 #include "ui.h"
 #include "view.h"
 
@@ -261,6 +264,59 @@ static void fill_sample_scores(GameEndState state, const char *reason)
 static void draw_scores_top(void) { render_scores_top(&s_sample_result); }
 static void draw_scores_bot(void) { render_scores_panel(&s_sample_result); }
 
+static SpaceshipInfo s_sample_ship;
+static int s_sample_ship_idx, s_sample_ship_count;
+static bool s_sample_ship_ask;
+static void draw_ship_top(void) { render_spaceship_top(&s_sample_ship, s_sample_ship_idx, s_sample_ship_count); }
+static void draw_ship_bot(void) { render_spaceship_panel(&s_sample_ship, s_sample_ship_idx, s_sample_ship_count, s_sample_ship_ask); }
+
+static void spaceship_pictures(void)
+{
+    struct player *pov = get_pov_player();
+    struct player_spaceship saved = pov->spaceship;
+    int pov_id = player_number(pov);
+
+    // Empty ship.
+    spaceship_init(&pov->spaceship);
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_idx = 0; s_sample_ship_count = 1; s_sample_ship_ask = false;
+    picture("spaceship-empty", draw_ship_top, draw_ship_bot);
+
+    // Half-built ship.
+    spaceship_init(&pov->spaceship);
+    pov->spaceship.state = SSHIP_STARTED;
+    pov->spaceship.structurals = 16;
+    pov->spaceship.components = 6;
+    pov->spaceship.modules = 4;
+    client_process_pending_actions();
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_idx = 0; s_sample_ship_count = 2; s_sample_ship_ask = false;
+    picture("spaceship-half", draw_ship_top, draw_ship_bot);
+
+    // Full ship + launch confirmation question.
+    spaceship_init(&pov->spaceship);
+    pov->spaceship.state = SSHIP_STARTED;
+    pov->spaceship.structurals = NUM_SS_STRUCTURALS;
+    pov->spaceship.components = NUM_SS_COMPONENTS;
+    pov->spaceship.modules = NUM_SS_MODULES;
+    client_process_pending_actions();
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_idx = 0; s_sample_ship_count = 2; s_sample_ship_ask = false;
+    picture("spaceship-full", draw_ship_top, draw_ship_bot);
+
+    s_sample_ship_ask = true;
+    picture("spaceship-ask", draw_ship_top, draw_ship_bot);
+
+    // Launched ship with exhaust plumes and turns left.
+    pov->spaceship.state = SSHIP_LAUNCHED;
+    pov->spaceship.launch_year = game.info.year;
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_ask = false;
+    picture("spaceship-launched", draw_ship_top, draw_ship_bot);
+
+    pov->spaceship = saved;
+}
+
 static bool panel_picture(const char *panel)
 {
     if (!strcmp(panel, "victory")) {
@@ -276,6 +332,10 @@ static bool panel_picture(const char *panel)
     if (!strcmp(panel, "scores")) {
         fill_sample_scores(GAME_RUNNING, "");
         picture("scores", draw_scores_top, draw_scores_bot);
+        return true;
+    }
+    if (!strcmp(panel, "spaceship")) {
+        spaceship_pictures();
         return true;
     }
     if (!strcmp(panel, "unitmenu")) {
@@ -468,8 +528,8 @@ static void usage(void)
          "  --showcase       edit the game so that three screens show nearly everything\n"
          "  --panel NAME     also draw city, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
-         "                   unitmenu, unitask, victory, defeat, scores, menu, load, newgame or\n"
-         "                   nations; can be repeated.\n"
+         "                   unitmenu, unitask, victory, defeat, scores, spaceship, menu, load,\n"
+         "                   newgame or nations; can be repeated.\n"
          "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"
          "                   question open; treaty-senate has a senate that blocks the cancel\n"

@@ -7,6 +7,8 @@
 #include "options.h"
 #include "render.h"
 #include "render_iso.h"
+#include "render_spaceship.h"
+#include "ui_spaceship.h"
 #include "view.h"
 
 // Each panel has its own section below: its data, saved by refresh() for
@@ -959,6 +961,11 @@ static void scores_keys(u32 kDown)
 
 static void scores_touch(int px, int py)
 {
+    if (py < PANEL_HEADER_H
+        && px >= SCORES_SHIP_BTN_X && px < SCORES_SHIP_BTN_X + SCORES_SHIP_BTN_W) {
+        open_panel(UI_SPACESHIP);
+        return;
+    }
     if (py < PANEL_FOOTER_Y) return;
     bool over = s_scores.state == GAME_WON || s_scores.state == GAME_LOST;
     if (over && px < SCORES_MENU_W) {
@@ -1009,6 +1016,8 @@ static const Panel PANELS[] = {
                         unit_menu_draw_top, unit_menu_draw_bottom },
     [UI_SCORES]     = { scores_keys, scores_touch, scores_refresh,
                         scores_draw_top, scores_draw_bottom },
+    [UI_SPACESHIP]  = { spaceship_keys, spaceship_touch, spaceship_refresh,
+                        spaceship_draw_top, spaceship_draw_bottom },
 };
 
 void open_panel(UiMode mode)
@@ -1018,6 +1027,7 @@ void open_panel(UiMode mode)
     ui.scroll = mode == UI_MESSAGES ? MESSAGE_LOG_LINES : 0;
     if (mode == UI_RESEARCH)  s_tree_view = false;
     if (mode == UI_DIPLOMACY) s_dipl_stage = 1;
+    if (mode == UI_SPACESHIP) spaceship_open();
 }
 
 void panel_keys(u32 kDown)
