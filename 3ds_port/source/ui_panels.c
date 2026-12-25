@@ -473,6 +473,8 @@ static void messages_touch(int px, int py)
             ui.scroll -= MESSAGES_ROWS_VISIBLE;
         } else if (py >= MESSAGES_NEWER_Y && py < MESSAGES_NEWER_Y + MESSAGES_BTN_H) {
             ui.scroll += MESSAGES_ROWS_VISIBLE;
+        } else if (py >= MESSAGES_SCORES_Y && py < MESSAGES_SCORES_Y + MESSAGES_BTN_H) {
+            open_panel(UI_SCORES);
         }
     }
 }
@@ -897,6 +899,35 @@ static void unit_menu_draw_bottom(void)
     render_unit_menu_panel(s_menu_header, s_menu_items, s_menu_count, ui.scroll, s_menu_sel);
 }
 
+// --- Scores / Game End ------------------------------------------------------
+static GameResult s_scores;
+
+static void scores_keys(u32 kDown)
+{
+    if (kDown & KEY_B) close_panel();
+}
+
+static void scores_touch(int px, int py)
+{
+    (void)px;
+    if (py >= PANEL_FOOTER_Y) close_panel();
+}
+
+static void scores_refresh(void)
+{
+    get_game_result(&s_scores);
+}
+
+static void scores_draw_top(void)
+{
+    render_scores_top(&s_scores);
+}
+
+static void scores_draw_bottom(void)
+{
+    render_scores_panel(&s_scores);
+}
+
 // ----------------------------------------------------------------------------
 typedef struct {
     void (*keys)(u32 kDown);
@@ -921,6 +952,8 @@ static const Panel PANELS[] = {
                         options_draw_top, options_draw_bottom },
     [UI_UNIT_MENU]  = { unit_menu_keys, unit_menu_touch, unit_menu_refresh,
                         unit_menu_draw_top, unit_menu_draw_bottom },
+    [UI_SCORES]     = { scores_keys, scores_touch, scores_refresh,
+                        scores_draw_top, scores_draw_bottom },
 };
 
 void open_panel(UiMode mode)

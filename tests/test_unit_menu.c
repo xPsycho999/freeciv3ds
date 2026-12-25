@@ -64,6 +64,7 @@ void get_map_dimensions(int *w, int *h) { *w = 40; *h = 40; }
 bool map_wraps_x(void) { return true; }
 bool map_wraps_y(void) { return true; }
 int get_game_turn(void) { return 1; }
+void get_game_result(GameResult *out) { memset(out, 0, sizeof(*out)); }
 bool find_pov_unit_tile(int *x, int *y) { return false; }
 bool find_unit_tile_by_id(int unit_id, int *x, int *y)
 {
@@ -183,6 +184,8 @@ void render_messages_top(const MessageLine *l, int n, int s) {}
 void render_messages_panel(int n, int s) {}
 void render_options_top(void) {}
 void render_options_panel(const OptionLine *l, int n) {}
+void render_scores_top(const GameResult *res) {}
+void render_scores_panel(const GameResult *res) {}
 
 void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,
                             int scroll, int selected)

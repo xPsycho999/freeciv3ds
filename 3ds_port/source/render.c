@@ -1606,9 +1606,11 @@ void render_messages_panel(int n, int scroll)
     draw_text(8, 5, 0.6f, white, "Messages");
 
     C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_OLDER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, older ? bg : bg_off);
-    draw_text(MESSAGES_BTN_X + 16, MESSAGES_OLDER_Y + 11, 0.6f, older ? white : grey, "Older");
+    draw_text(MESSAGES_BTN_X + 16, MESSAGES_OLDER_Y + 9, 0.6f, older ? white : grey, "Older");
     C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_NEWER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, newer ? bg : bg_off);
-    draw_text(MESSAGES_BTN_X + 16, MESSAGES_NEWER_Y + 11, 0.6f, newer ? white : grey, "Newer");
+    draw_text(MESSAGES_BTN_X + 16, MESSAGES_NEWER_Y + 9, 0.6f, newer ? white : grey, "Newer");
+    C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_SCORES_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, bg);
+    draw_text(MESSAGES_BTN_X + 16, MESSAGES_SCORES_Y + 9, 0.6f, white, "Scores");
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     draw_text(8, PANEL_FOOTER_Y + 8, 0.42f, dim, "D-Pad: scroll  L/R: page");
@@ -2207,4 +2209,150 @@ void render_unit_menu_ask(const char *question, const char *note)
 {
     C2D_TextBufClear(g_textBuf);
     draw_yesno_panel(question, note);
+}
+
+void render_scores_top(const GameResult *res)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 dim   = C2D_Color32(0xB0, 0xB8, 0xC4, 0xFF);
+    u32 gold  = C2D_Color32(0xFF, 0xD8, 0x58, 0xFF);
+    u32 red   = C2D_Color32(0xE8, 0x70, 0x70, 0xFF);
+
+    const char *title = "Scores";
+    u32 hdr = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+    u32 bar = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+    u32 title_col = white;
+    if (res->state == GAME_WON) {
+        title = "Victory!";
+        hdr = C2D_Color32(0x24, 0x58, 0x34, 0xFF);
+        bar = gold;
+        title_col = gold;
+    } else if (res->state == GAME_LOST) {
+        title = "The game is over";
+        hdr = C2D_Color32(0x68, 0x24, 0x24, 0xFF);
+        bar = red;
+    } else if (res->state == GAME_DEFEATED) {
+        title = "You are defeated";
+        hdr = C2D_Color32(0x68, 0x24, 0x24, 0xFF);
+        bar = red;
+    }
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 400, 34, hdr);
+    C2D_DrawRectSolid(0, 34, 0.0f, 400, 2, bar);
+    draw_text_fit(12, 6, 0.72f, 376.0f, title_col, title);
+
+    float y = 52.0f;
+    if (res->reason[0]) {
+        draw_text_fit(12, y, 0.65f, 376.0f, white, res->reason);
+        y += 36.0f;
+    }
+    if (res->turn > 0) {
+        char line[64];
+        if (res->year[0]) {
+            snprintf(line, sizeof(line), "Turn %d  (%s)", res->turn, res->year);
+        } else {
+            snprintf(line, sizeof(line), "Turn %d", res->turn);
+        }
+        draw_text_fit(12, y, 0.55f, 376.0f, dim, line);
+        y += 34.0f;
+    }
+
+    if (res->state == GAME_WON || res->state == GAME_LOST) {
+        char winners[160] = "";
+        int nwin = 0;
+        for (int i = 0; i < res->player_count; i++) {
+            if (!res->players[i].winner) continue;
+            size_t len = strlen(winners);
+            snprintf(winners + len, sizeof(winners) - len, "%s%s",
+                     nwin ? ", " : "", res->players[i].name);
+            nwin++;
+        }
+        char line[192];
+        if (nwin == 0) {
+            snprintf(line, sizeof(line), "No winner");
+        } else if (nwin == 1) {
+            snprintf(line, sizeof(line), "Winner: %s", winners);
+        } else {
+            snprintf(line, sizeof(line), "Winners: %s", winners);
+        }
+        draw_text_fit(12, y, 0.50f, 376.0f, nwin ? gold : dim, line);
+        y += 32.0f;
+    } else if (res->state == GAME_RUNNING) {
+        draw_text_fit(12, y, 0.44f, 376.0f, dim,
+                      "Opponent scores show only with an embassy.");
+        y += 30.0f;
+    }
+
+    for (int i = 0; i < res->player_count; i++) {
+        if (res->players[i].is_human && res->players[i].score_known) {
+            char line[64];
+            snprintf(line, sizeof(line), "Your score: %d", res->players[i].score);
+            draw_text_fit(12, y + 6.0f, 0.55f, 376.0f, white, line);
+            break;
+        }
+    }
+}
+
+void render_scores_panel(const GameResult *res)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA8, 0xB4, 0xFF);
+    u32 grey   = C2D_Color32(0x70, 0x74, 0x7C, 0xFF);
+    u32 gold   = C2D_Color32(0xFF, 0xD8, 0x58, 0xFF);
+    u32 cyan   = C2D_Color32(0x70, 0xD0, 0xFF, 0xFF);
+    u32 row_me = C2D_Color32(0x20, 0x38, 0x58, 0xFF);
+    u32 row_bg = C2D_Color32(0x18, 0x1C, 0x24, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    draw_text(8, 5, 0.6f, white, "Scores");
+
+    draw_text(12, 33, 0.36f, dim, "Player / Nation");
+    draw_text(210, 33, 0.36f, dim, "Score");
+    draw_text(258, 33, 0.36f, dim, "Status");
+
+    int count = res->player_count;
+    if (count > GAME_RESULT_MAX_PLAYERS) count = GAME_RESULT_MAX_PLAYERS;
+    for (int i = 0; i < count; i++) {
+        const ScoreLine *p = &res->players[i];
+        float ry = 48.0f + i * 26.0f;
+        C2D_DrawRectSolid(2, ry, 0.0f, 316, 24, p->is_human ? row_me : row_bg);
+        C2D_DrawRectSolid(4, ry + 3, 0.0f, 4, 18, owner_color(p->player_id));
+
+        u32 name_col = p->winner ? gold : (p->alive ? white : grey);
+        draw_text_fit(12, ry + 1, 0.42f, 188.0f, name_col, p->name);
+        draw_text_fit(12, ry + 13, 0.34f, 188.0f, p->alive ? dim : grey, p->nation);
+
+        char score_buf[24];
+        if (p->score_known) {
+            snprintf(score_buf, sizeof(score_buf), "%d", p->score);
+        } else {
+            snprintf(score_buf, sizeof(score_buf), "?");
+        }
+        u32 score_col = !p->score_known ? grey : (p->winner ? gold : (p->alive ? white : grey));
+        draw_text_fit(210, ry + 5, 0.46f, 44.0f, score_col, score_buf);
+
+        if (p->winner) {
+            draw_text_fit(258, ry + 1, 0.38f, 56.0f, gold, "WIN");
+            if (!p->alive) {
+                draw_text_fit(258, ry + 12, 0.32f, 56.0f, grey, "DEAD");
+            } else if (p->is_human) {
+                draw_text_fit(258, ry + 12, 0.32f, 56.0f, cyan, "YOU");
+            }
+        } else if (!p->alive) {
+            draw_text_fit(258, ry + 1, 0.38f, 56.0f, grey, "DEAD");
+            if (p->is_human) {
+                draw_text_fit(258, ry + 12, 0.32f, 56.0f, cyan, "YOU");
+            }
+        } else if (p->is_human) {
+            draw_text_fit(258, ry + 6, 0.36f, 56.0f, cyan, "YOU");
+        }
+    }
+
+    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
+    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }
