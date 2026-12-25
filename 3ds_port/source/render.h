@@ -7,6 +7,9 @@
 
 extern C2D_SpriteSheet g_spriteSheet;
 
+// The colour of a player, by index. -1 gives neutral gray.
+u32 owner_color(int idx);
+
 // Must be called once after C2D_Prepare().
 void render_init(void);
 void render_deinit(void);

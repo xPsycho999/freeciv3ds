@@ -235,7 +235,7 @@ void render_init(void)
 }
 
 // Distinct per-player colors (index 0..). -1 -> neutral gray.
-static u32 owner_color(int idx)
+u32 owner_color(int idx)
 {
     static const u32 pal[] = {
         0xFFF08040, // blue-ish (ABGR)
