@@ -46,8 +46,15 @@ void map_draw_top(void);
 void map_draw_bottom(void);
 void map_reset(void); // forget the last game
 
-// --- ui_panels.c: every other mode ---
+// --- ui_city.c: city panel (UI_CITY) ---
 void open_city(int city_id);
+void city_panel_keys(u32 kDown);
+void city_panel_touch(int px, int py);
+void city_panel_refresh(void);
+void city_panel_draw_top(void);
+void city_panel_draw_bottom(void);
+
+// --- ui_panels.c: every other mode ---
 void open_panel(UiMode mode);
 // Opens the unit menu for unit_id on tile (x, y). from_request is true for an
 // engine request (targets another tile, always opens the list); false for X

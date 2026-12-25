@@ -110,6 +110,13 @@ typedef struct {
     u32  color;
 } ScrollRow;
 
+// Shared text and rect helpers for render_city.c.
+void render_clear_text(void);
+void render_draw_text(float x, float y, float scale, u32 color, const char *str);
+void render_draw_text_z(float x, float y, float z, float scale, u32 color, const char *str);
+void render_draw_text_fit(float x, float y, float scale, float max_w, u32 color, const char *str);
+void render_draw_hollow_rect(float x, float y, float w, float h, float thickness, u32 color);
+
 // Draws rows[0..count) at (x, PANEL_LIST_Y), one per PANEL_ROW_H, top to
 // bottom. count must already be <= PANEL_ROWS_VISIBLE (the caller's slice).
 // x lets a panel place more than one column of rows side by side (see the
