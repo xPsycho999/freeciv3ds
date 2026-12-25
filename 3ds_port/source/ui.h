@@ -39,6 +39,7 @@ void map_keys(u32 kDown, u32 kHeld);
 void map_pan(void);
 void map_tick(bool busy); // counts down the toast, polls notices and menu requests
 void map_toast(const char *text); // shows a short banner on the bottom screen
+void map_draw_toast(void);       // draws the banner if active (for panels too)
 void map_touch(u32 kDown);
 void map_ignore_touch(void); // until the stylus goes down again
 void map_refresh(void);
@@ -47,7 +48,15 @@ void map_draw_bottom(void);
 void map_reset(void); // forget the last game
 
 // --- ui_city.c: city panel (UI_CITY) ---
+typedef enum {
+    CITY_PAGE_BUILD = 0,
+    CITY_PAGE_CITIZENS,
+    CITY_PAGE_BUILDINGS,
+    CITY_PAGE_COUNT
+} CityPage;
+
 void open_city(int city_id);
+void city_panel_reset(void); // forget page and prompts between games
 void city_panel_keys(u32 kDown);
 void city_panel_touch(int px, int py);
 void city_panel_refresh(void);

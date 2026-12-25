@@ -1160,6 +1160,31 @@ void render_draw_hollow_rect(float x, float y, float w, float h, float thickness
     draw_hollow_rect(x, y, w, h, thickness, color);
 }
 
+void render_draw_overhead_terrain(TerrainType t, int draw_x, int draw_y, float z,
+                                  const C2D_ImageTint *tint)
+{
+    if (!g_spriteSheet) {
+        return;
+    }
+    if (t == TERRAIN_OCEAN) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_u000_idx),
+                        draw_x, draw_y, z, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_r000_idx),
+                        draw_x + 15, draw_y, z, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_l000_idx),
+                        draw_x, draw_y + 15, z, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_coast_cell_d000_idx),
+                        draw_x + 15, draw_y + 15, z, tint, 1.0f, 1.0f);
+    } else if (t == TERRAIN_GRASSLAND) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grassland_idx),
+                        draw_x, draw_y, z, tint, 1.0f, 1.0f);
+    } else if (t > TERRAIN_GRASSLAND && t <= TERRAIN_ARCTIC) {
+        int sprite_idx = terrain_match_sprites[t][0];
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprite_idx),
+                        draw_x, draw_y, z, tint, 1.0f, 1.0f);
+    }
+}
+
 void draw_scroll_list(int x, const ScrollRow *rows, int count)
 {
     for (int i = 0; i < count; i++) {

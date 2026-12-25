@@ -10,9 +10,12 @@
 #include <unistd.h>
 
 #include "city.h"
+#include "cityturn.h"
 #include "game.h"
+#include "improvement.h"
 #include "map.h"
 #include "player.h"
+#include "specialist.h"
 #include "srv_main.h"
 #include "tile.h"
 
@@ -35,7 +38,7 @@ extern struct player *get_pov_player(void);
 #define MAX_PANELS 16
 
 static struct {
-    int turns, scale, seed, tile_x, tile_y;
+    int turns, scale, seed, tile_x, tile_y, city_size;
     bool reveal, showcase, found_city, has_tile;
     const char *prefix, *panels[MAX_PANELS], *player_name;
     int n_panels;
@@ -314,12 +317,50 @@ static bool panel_picture(const char *panel)
         return true;
     }
 
-    if (!strcmp(panel, "city")) {
-        if (!first_city()) {
+    if (!strcmp(panel, "city") || !strcmp(panel, "citizens") || !strcmp(panel, "buildings")) {
+        struct city *pcity = first_city();
+        if (!pcity) {
             fprintf(stderr, "preview: no city to open\n");
             return false;
         }
-        open_city(first_city()->id);
+        if (opt.city_size > 0) {
+            // Classic limits city growth without Aqueduct (8) and Sewer System (12).
+            if (opt.city_size > 8) {
+                static const char *const GROWTH_IMPRS[] = { "Aqueduct", "Sewer System" };
+                for (size_t k = 0; k < sizeof(GROWTH_IMPRS) / sizeof(GROWTH_IMPRS[0]); k++) {
+                    struct impr_type *imp = improvement_by_rule_name(GROWTH_IMPRS[k]);
+                    if (imp && !city_has_building(pcity, imp)) {
+                        city_add_improvement(pcity, imp);
+                    }
+                }
+            }
+            int cur = city_size_get(pcity);
+            if (opt.city_size > cur) {
+                for (int s = cur + 1; s <= opt.city_size; s++) {
+                    city_change_size(pcity, s, get_pov_player(), DEFAULT_SPECIALIST, "preview");
+                }
+            } else if (opt.city_size < cur) {
+                city_change_size(pcity, opt.city_size, get_pov_player(), DEFAULT_SPECIALIST, "preview");
+            }
+            if (!strcmp(panel, "buildings")) {
+                static const char *const IMPRS[] = { "Granary", "Temple", "Library", "Barracks",
+                                                     "Marketplace", "City Walls", "Pyramids" };
+                for (size_t k = 0; k < sizeof(IMPRS) / sizeof(IMPRS[0]); k++) {
+                    struct impr_type *imp = improvement_by_rule_name(IMPRS[k]);
+                    if (imp && !city_has_building(pcity, imp)) {
+                        city_add_improvement(pcity, imp);
+                    }
+                }
+            }
+            auto_arrange_workers(pcity);
+            city_refresh(pcity);
+        }
+        open_city(pcity->id);
+        int tab = !strcmp(panel, "citizens") ? CITY_PAGE_CITIZENS
+                  : !strcmp(panel, "buildings") ? CITY_PAGE_BUILDINGS
+                                                : CITY_PAGE_BUILD;
+        s_touch = (touchPosition){ CITY_TAB_X(tab) + 12, CITY_TAB_Y + 10 };
+        panel_touch();
     } else {
         int i = 0, n = sizeof(PANELS) / sizeof(PANELS[0]);
         while (i < n && strcmp(panel, PANELS[i].name)) i++;
@@ -466,7 +507,7 @@ static void usage(void)
          "  --tile X,Y       centre the map here (default: first unit or city)\n"
          "  --reveal         reveal the whole map (still fogged outside your sight)\n"
          "  --showcase       edit the game so that three screens show nearly everything\n"
-         "  --panel NAME     also draw city, research, techtree, rates, government,\n"
+         "  --panel NAME     also draw city, citizens, buildings, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
          "                   unitmenu, unitask, victory, defeat, scores, menu, load, newgame or\n"
          "                   nations; can be repeated.\n"
@@ -474,6 +515,7 @@ static void usage(void)
          "                   pictures show the first other player at peace; war has the\n"
          "                   question open; treaty-senate has a senate that blocks the cancel\n"
          "  --player-name N  the name of that player for treaty and war\n"
+         "  --city-size N    grow/shrink the first city before city/citizens/buildings\n"
          "  --out PREFIX     start of the file names, in tests/build/preview/\n"
          "  --scale N        enlarge the PNGs N times\n"
          "  --seed N         map and game seed (1; 0 picks a random one)\n"
@@ -488,6 +530,7 @@ int main(int argc, char **argv)
         { "showcase", 0, 0, 'S' }, { "panel", 1, 0, 'p' }, { "out", 1, 0, 'o' },
         { "scale", 1, 0, 'x' }, { "seed", 1, 0, 'e' }, { "no-city", 0, 0, 'n' },
         { "player-name", 1, 0, 'N' },
+        { "city-size", 1, 0, 'Z' },
         { "help", 0, 0, 'h' }, { 0 }
     };
     // Set by preview.sh: where to work, and where the .serv files are.
@@ -518,6 +561,7 @@ int main(int argc, char **argv)
         case 'e': opt.seed = atoi(optarg); break;
         case 'n': opt.found_city = false; break;
         case 'N': opt.player_name = optarg; break;
+        case 'Z': opt.city_size = atoi(optarg); break;
         case 'h': usage(); return 0;
         default: usage(); return 2;
         }

@@ -116,6 +116,8 @@ void render_draw_text(float x, float y, float scale, u32 color, const char *str)
 void render_draw_text_z(float x, float y, float z, float scale, u32 color, const char *str);
 void render_draw_text_fit(float x, float y, float scale, float max_w, u32 color, const char *str);
 void render_draw_hollow_rect(float x, float y, float w, float h, float thickness, u32 color);
+void render_draw_overhead_terrain(TerrainType t, int draw_x, int draw_y, float z,
+                                  const C2D_ImageTint *tint);
 
 // Draws rows[0..count) at (x, PANEL_LIST_Y), one per PANEL_ROW_H, top to
 // bottom. count must already be <= PANEL_ROWS_VISIBLE (the caller's slice).
@@ -132,18 +134,27 @@ void draw_scroll_list(int x, const ScrollRow *rows, int count);
 #define RATES_BTN_PLUS_X   260
 #define RATES_BTN_W        40
 
-// City panel worklist column - "beside" the buildables
-// list rather than shrinking it, so the shared PANEL_ROWS_VISIBLE/
-// PANEL_LIST_Y grid stays untouched for every other panel. Buildable row
-// text is truncated to fit left of CITY_WORKLIST_COL_X (see
-// render_city_panel()). The queue-mode toggle sits in the header band
-// (y 0..PANEL_HEADER_H), well above the list/footer rows so its hit-test
-// can never collide with them.
+// City panel tab bar (shared by Build, Citizens, Buildings) and Citizens map.
+#define CITY_TAB_Y            0
+#define CITY_TAB_H            26
+#define CITY_TAB_W(i)         ((i) == 2 ? 107 : 106)
+#define CITY_TAB_X(i)         ((i) == 0 ? 0 : (i) == 1 ? 106 : 213)
+
+// Build page controls: NOW/QUEUE toggle sits below the tabs and above the list.
 #define CITY_WORKLIST_COL_X   200
 #define CITY_TOGGLE_X         228
-#define CITY_TOGGLE_Y         4
+#define CITY_TOGGLE_Y         32
 #define CITY_TOGGLE_W         84
 #define CITY_TOGGLE_H         22
+
+// Citizens page map viewport and specialist button strip.
+#define CITY_MAP_Y            28
+#define CITY_MAP_H            152
+#define CITY_MAP_CX           160
+#define CITY_MAP_CY_OVERHEAD  104
+#define CITY_MAP_CY_ISO       110
+#define CITY_SPEC_Y           182
+#define CITY_SPEC_H           26
 
 // Top-screen readout for the open city (mirrors render_top_screen's role).
 // garrison_sel is the L/R-cycled highlighted index into
@@ -151,14 +162,32 @@ void draw_scroll_list(int x, const ScrollRow *rows, int count);
 // garrison_count == 0.
 void render_city_top(const CityInfo *info, int garrison_sel);
 
-// Bottom-screen city panel: stats header + NOW/QUEUE toggle + scrollable
+// Bottom-screen city panel (Build tab): tab bar + NOW/QUEUE toggle + scrollable
 // build list (rows [scroll, scroll+PANEL_ROWS_VISIBLE) of opts[0..n)) beside
 // a worklist column (worklist[0..worklist_n), unscrolled, capped to
-// PANEL_ROWS_VISIBLE) + Buy/Close footer. queue_mode
-// mirrors ui_panels.c's tap semantics (build now vs append to worklist) so the
-// hint text stays in sync with what tapping a build row actually does.
+// PANEL_ROWS_VISIBLE) + Buy/Close footer.
 void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int scroll,
                        const WorklistEntry *worklist, int worklist_n, bool queue_mode);
+
+// Bottom-screen Citizens tab: city radius map in the current view (iso or
+// overhead) with tile yields, worked highlight, dimmed held tiles, and
+// tappable specialist buttons below.
+void render_city_citizens_panel(const CityInfo *info, const CityTilesInfo *tiles,
+                                const CitySpecialist *specs, int spec_n);
+
+// Hit-test a tap on the Citizens map. Returns index into tiles->tiles[0..count)
+// for a valid non-OFF tile, or -1.
+int city_map_hit_test(const CityTilesInfo *tiles, int px, int py);
+
+// Hit-test a tap on the specialist row. Returns index into 0..spec_n, or -1.
+int city_spec_hit_test(int px, int py, int spec_n);
+
+// Bottom-screen Buildings tab: scrollable list of buildings/wonders with
+// upkeep and sell price (or grey with reason).
+void render_city_buildings_panel(const CityInfo *info, const CityBuilding *list, int n, int scroll);
+
+// Draws the Build / Citizens / Buildings tab strip at the top of the city panel.
+void render_city_tabs(int active_page);
 
 // Top-screen readout for the civ-level (research/rates) panels. title is
 // the panel name shown in the header bar ("Research" / "Tax & Science").
