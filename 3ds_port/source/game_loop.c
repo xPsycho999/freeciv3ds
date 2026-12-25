@@ -297,6 +297,7 @@ typedef enum {
     CMD_DIPLOMACY_ADD_CLAUSE,    // a=counterpart, b=clause_type, c=value
     CMD_DIPLOMACY_REMOVE_CLAUSE, // a=counterpart, b=clause_type, c=value
     CMD_DIPLOMACY_ACCEPT,        // a=counterpart player id
+    CMD_DIPLOMACY_CANCEL_PACT,   // a=counterpart player id
     CMD_SAVE_GAME                // no payload; auto-named "3ds-T<turn>"
 } PendingCmdKind;
 
@@ -433,6 +434,11 @@ void freeciv_request_diplomacy_remove_clause(int counterpart, int clause_type, i
 void freeciv_request_diplomacy_accept(int counterpart)
 {
     enqueue_cmd(CMD_DIPLOMACY_ACCEPT, counterpart, 0, 0, 0);
+}
+
+void freeciv_request_diplomacy_cancel_pact(int counterpart)
+{
+    enqueue_cmd(CMD_DIPLOMACY_CANCEL_PACT, counterpart, 0, 0, 0);
 }
 
 static char s_save_name[SAVE_NAME_MAX + 1];
@@ -603,6 +609,53 @@ bool freeciv_take_action_notice(char *buf, size_t bufsz)
     fc_strlcpy(buf, s_action_notice, bufsz);
     s_action_notice[0] = '\0';
     return true;
+}
+
+// Short name of a diplstate for the notice, in lower case.
+static const char *diplstate_word(enum diplstate_type type)
+{
+    switch (type) {
+    case DS_ARMISTICE:  return "armistice";
+    case DS_WAR:        return "war";
+    case DS_CEASEFIRE:  return "ceasefire";
+    case DS_PEACE:      return "peace";
+    case DS_ALLIANCE:   return "alliance";
+    case DS_NO_CONTACT: return "no contact";
+    case DS_TEAM:       return "team";
+    default:            return "?";
+    }
+}
+
+// One step down from the current state with counterpart. The engine checks
+// everything (senate, team, contact) and handle_diplomacy_cancel_pact() closes
+// an open meeting. This only reads the result for the notice. The clause is
+// ignored for a treaty, so pass the one the engine passes for alliances.
+static void do_diplomacy_cancel_pact(struct player *pov, int counterpart)
+{
+    struct player *other = player_by_number(counterpart);
+    if (!other || other == pov) {
+        return;
+    }
+    enum diplstate_type before = player_diplstate_get(pov, other)->type;
+    handle_diplomacy_cancel_pact(pov, counterpart, CLAUSE_ALLIANCE);
+    enum diplstate_type after = player_diplstate_get(pov, other)->type;
+
+    // The notice is 40 bytes with the NUL, so snprintf cuts the name at the end.
+    const char *name = player_name(other);
+    if (after == DS_WAR && before != DS_WAR) {
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "You are at war with %s", name);
+    } else if (after != before) {
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "Now %s with %s",
+                    diplstate_word(after), name);
+    } else if (before == DS_WAR) {
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "Already at war with %s", name);
+    } else if (before == DS_NO_CONTACT) {
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "No contact with %s", name);
+    } else if (pplayer_can_cancel_treaty(pov, other) == DIPL_SENATE_BLOCKING) {
+        fc_strlcpy(s_action_notice, "The senate blocks this", sizeof(s_action_notice));
+    } else {
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "Cannot end this with %s", name);
+    }
 }
 
 void freeciv3ds_process_pending_actions(void)
@@ -783,6 +836,9 @@ void freeciv3ds_process_pending_actions(void)
             break;
         case CMD_DIPLOMACY_ACCEPT:
             handle_diplomacy_accept_treaty_req(pov, cmd.a);
+            break;
+        case CMD_DIPLOMACY_CANCEL_PACT:
+            do_diplomacy_cancel_pact(pov, cmd.a);
             break;
         case CMD_SAVE_GAME: {
             // cwd is already sdmc:/3ds/freeciv/saves (init_freeciv()), so
@@ -1495,6 +1551,40 @@ void get_diplo_info(int counterpart_id, DiploInfo *out)
         n++;
     } clause_list_iterate_end;
     out->clause_count = n;
+}
+
+// The state reads from the engine, so the panel can say what a cancel leads
+// to even when the AI refused the meeting. Clear the rest, as get_diplo_info().
+void get_diplo_state(int counterpart_id, DiploState *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = DS_NO_CONTACT;
+    out->cancel_state = DS_NO_CONTACT;
+    out->cancel = CANCEL_NOT_POSSIBLE;
+
+    struct player *pov = get_pov_player();
+    struct player *other = player_by_number(counterpart_id);
+    if (!pov || !other || pov == other) {
+        return;
+    }
+
+    struct player_diplstate *ds = player_diplstate_get(pov, other);
+    out->state = (int)ds->type;
+    // Only these two end by themselves, so only they have turns left.
+    if (ds->type == DS_CEASEFIRE || ds->type == DS_ARMISTICE) {
+        out->turns_left = ds->turns_left;
+    }
+    out->cancel_state = (int)cancel_pact_result(ds->type);
+    switch (pplayer_can_cancel_treaty(pov, other)) {
+    case DIPL_OK:
+        out->cancel = CANCEL_ALLOWED;
+        break;
+    case DIPL_SENATE_BLOCKING:
+        out->cancel = CANCEL_SENATE;
+        break;
+    default:
+        break;
+    }
 }
 
 int get_researchable(TechOption *out, int max)
