@@ -204,6 +204,16 @@ static struct unit *add_unit(struct player *pplayer, int dx, int dy, const char 
     return create_unit(pplayer, scene_tile(2, dx, dy), ptype, 0, 0, -1);
 }
 
+// A Warriors aboard a Trireme on the sea of the terrain scene.
+static int add_ship_with_passenger(struct player *pov)
+{
+    struct tile *ptile = scene_tile(0, 2, 2);
+    struct unit *ship = create_unit(pov, ptile, unit_type_by_rule_name("Trireme"), 0, 0, -1);
+    struct unit *cargo = create_unit_full(pov, ptile, unit_type_by_rule_name("Warriors"),
+                                          0, 0, -1, -1, ship);
+    return cargo ? cargo->id : -1;
+}
+
 static int populate(struct player *pov, struct player *other)
 {
     add_city(pov, -3, -2, "Hamlet", 1, 0, false);
@@ -281,11 +291,12 @@ bool showcase_setup(Scene scenes[SHOWCASE_SCENES])
     }
     paint();
     int sel = populate(pov, other);
+    int passenger = add_ship_with_passenger(pov);
     borders_and_sight(pov, other);
 
     for (int i = 0; i < SHOWCASE_SCENES; i++) {
         scenes[i] = (Scene){ SCENES[i].name, PITCH / 2 + i * PITCH, wld.map.ysize / 2,
-                             i == 2 ? sel : -1 };
+                             i == 2 ? sel : i == 0 ? passenger : -1 };
     }
     return true;
 }

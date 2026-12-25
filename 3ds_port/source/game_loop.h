@@ -56,6 +56,7 @@ typedef struct {
     int  city_size;
     char unit_name[48];
     char unit_activity[32]; // set by tile_info_show_unit() only; empty if idle
+    char unit_carry[32];    // set by tile_info_show_unit() only; "Cargo 1/2", "Aboard Trireme" or empty
     char city_name[48];
     char city_style[32]; // ruleset graphic tag, such as "city.classical"
     int  city_image;     // 0 to 4, grows with the city
