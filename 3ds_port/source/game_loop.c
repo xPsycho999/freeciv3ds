@@ -700,7 +700,7 @@ static const struct {
 } s_menu_terrain_actions[] = {
     { { ACTION_CULTIVATE, ACTION_CULTIVATE2 }, "Cultivate" },
     { { ACTION_PLANT, ACTION_PLANT2 }, "Plant" },
-    { { ACTION_TRANSFORM_TERRAIN, ACTION_TRANSFORM_TERRAIN2 }, "Transform Terrain" },
+    { { ACTION_TRANSFORM_TERRAIN, ACTION_TRANSFORM_TERRAIN2 }, "Transform" },
 };
 
 static bool menu_has_text(const UnitMenuItem *out, int n, const char *text)
@@ -1540,23 +1540,6 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
                                EC_BASE, ERM_NONE, false, "Build", false, out, &n, limit);
         menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, clean_ids,
                                EC_NONE, ERM_CLEAN, true, "Clean", false, out, &n, limit);
-
-        for (int i = 0; i < ARRAY_SIZE(s_menu_terrain_actions) && n < limit; i++) {
-            for (int v = 0; v < 2; v++) {
-                action_id act_id = s_menu_terrain_actions[i].ids[v];
-                if (act_id == ACTION_NONE || !action_id_exists(act_id)) {
-                    continue;
-                }
-                const struct action *paction = action_by_number(act_id);
-                if (action_prob_possible(action_prob_unit_vs_tgt(&(wld.map), paction,
-                                                                 punit, tcity, tunit,
-                                                                 ptile, NULL))) {
-                    menu_push(out, &n, limit, (int)act_id, tile_index(ptile), -1, x, y,
-                              s_menu_terrain_actions[i].text, "", false);
-                    break;
-                }
-            }
-        }
     }
 
     menu_add_action_specs(pov, punit, tcity, tunit, ptile, x, y,
@@ -1579,6 +1562,31 @@ int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
                           "Explore automatically", "", false);
             }
         }
+        for (int i = 0; i < ARRAY_SIZE(s_menu_terrain_actions) && n < limit; i++) {
+            for (int v = 0; v < 2; v++) {
+                action_id act_id = s_menu_terrain_actions[i].ids[v];
+                if (act_id == ACTION_NONE || !action_id_exists(act_id)) {
+                    continue;
+                }
+                const struct action *paction = action_by_number(act_id);
+                if (action_prob_possible(action_prob_unit_vs_tgt(&(wld.map), paction,
+                                                                 punit, tcity, tunit,
+                                                                 ptile, NULL))) {
+                    // The terrain it turns into: planting can cost an irrigation.
+                    const struct terrain *now = tile_terrain(ptile);
+                    const struct terrain *then = paction->result == ACTRES_PLANT ? now->plant_result
+                                                 : paction->result == ACTRES_CULTIVATE
+                                                   ? now->cultivate_result : now->transform_result;
+                    char text[sizeof(out[0].text)];
+                    fc_snprintf(text, sizeof(text), "%s: %s", s_menu_terrain_actions[i].text,
+                                then ? terrain_rule_name(then) : "?");
+                    menu_push(out, &n, limit, (int)act_id, tile_index(ptile), -1, x, y,
+                              text, "", false);
+                    break;
+                }
+            }
+        }
+
         static const action_id pillage_ids[2] = { ACTION_PILLAGE, ACTION_PILLAGE2 };
         menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, pillage_ids,
                                EC_NONE, ERM_NONE, true, "Pillage", true, out, &n, limit);

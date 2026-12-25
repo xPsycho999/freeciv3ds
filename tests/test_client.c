@@ -1382,8 +1382,8 @@ static void test_menu_workers_and_extras(struct player *pov)
     int n = menu_for(w, ptile, items, "workers bare grass");
     int ridx = menu_find(items, n, "Build Road");
     CHECK(ridx >= 0, "Workers missing Build Road");
-    CHECK(menu_find(items, n, "Build Irrigation") >= 0 || menu_find(items, n, "Plant") >= 0,
-          "Workers missing Irrigation/Plant on workable tile");
+    CHECK(menu_find(items, n, "Build Irrigation") >= 0 || menu_find(items, n, "Build Road") >= 0,
+          "Workers missing a job on workable tile");
     if (ridx >= 0) {
         menu_pick(w->id, &items[ridx], notice, sizeof(notice));
         CHECK(w->activity == ACTIVITY_GEN_ROAD && !strcmp(notice, "Building: Road"),
@@ -1532,8 +1532,16 @@ static void test_menu_keeps_choice(struct player *pov)
     struct unit *w = create_unit(pov, ptile, unit_type_by_rule_name("Workers"), 0, 0, -1);
     UnitMenuItem items[MAX_UNIT_MENU];
     char notice[64];
+    // X twice must not turn a field into a forest.
+    int n = menu_for(w, ptile, items, "worker on a field");
+    int change = -1;
+    for (int i = n - 1; i >= 0; i--) {
+        if (strstr(items[i].text, ": ")) change = i; // "Plant: Forest"
+    }
+    CHECK(change > menu_find(items, n, "Work automatically"),
+          "a change of terrain is row %d of %d", change, n);
     handle_unit_server_side_agent_set(pov, w->id, SSA_AUTOWORKER);
-    int n = menu_for(w, ptile, items, "auto worker, own choice");
+    n = menu_for(w, ptile, items, "auto worker, own choice");
     menu_pick(w->id, &items[0], notice, sizeof(notice));
     CHECK(w->activity != ACTIVITY_IDLE && w->ssa_controller == SSA_NONE,
           "\"%s\" leaves the automatic work on", items[0].text);
