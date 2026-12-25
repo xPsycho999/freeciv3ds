@@ -1,3 +1,66 @@
+diff --git a/ai/default/daitech.c b/ai/default/daitech.c
+index da6910c..19faf53 100644
+--- a/ai/default/daitech.c
++++ b/ai/default/daitech.c
+@@ -223,13 +223,13 @@ static void dai_select_tech(struct ai_type *ait,
+   measuring the effect.
+ **************************************************************************/
+ static adv_want dai_tech_base_want(struct ai_type *ait, struct player *pplayer,
+-                                   struct city *pcity, struct advance *padv)
++                                   struct city *pcity, struct advance *padv,
++                                   adv_want orig_want)
+ {
+   struct research *pres = research_get(pplayer);
+   Tech_type_id tech = advance_number(padv);
+   enum tech_state old_state = research_invention_state(pres, tech);
+   struct adv_data *adv = adv_data_get(pplayer, NULL);
+-  adv_want orig_want = dai_city_want(pplayer, pcity, adv, NULL);
+   adv_want final_want;
+   bool world_knew = game.info.global_advances[tech];
+   int world_count = game.info.global_advance_count;
+@@ -266,12 +266,15 @@ static void dai_tech_effect_values(struct ai_type *ait, struct player *pplayer)
+     }
+   } players_iterate_end;
+ 
+-  advance_iterate(padv) {
+-    if (research_invention_state(research_get(pplayer), advance_number(padv))
+-        != TECH_KNOWN) {
+-      struct universal source = { .kind = VUT_ADVANCE, .value.advance = padv };
++  /* The cities are the outer loop, so that the present want of a city is
++   * calculated once, and not again for each tech. */
++  city_list_iterate(pplayer->cities, pcity) {
++    adv_want orig_want = dai_city_want(pplayer, pcity, adv, NULL);
+ 
+-      city_list_iterate(pplayer->cities, pcity) {
++    advance_iterate(padv) {
++      if (research_invention_state(research_get(pplayer), advance_number(padv))
++          != TECH_KNOWN) {
++        struct universal source = { .kind = VUT_ADVANCE, .value.advance = padv };
+         adv_want v;
+         adv_want tech_want;
+         bool capital;
+@@ -280,7 +283,7 @@ static void dai_tech_effect_values(struct ai_type *ait, struct player *pplayer)
+           .city = pcity,
+         };
+ 
+-        v = dai_tech_base_want(ait, pplayer, pcity, padv);
++        v = dai_tech_base_want(ait, pplayer, pcity, padv, orig_want);
+         capital = is_capital(pcity);
+ 
+         effect_list_iterate(get_req_source_effects(&source), peffect) {
+@@ -323,9 +326,9 @@ static void dai_tech_effect_values(struct ai_type *ait, struct player *pplayer)
+         tech_want = v * 14 / 8;
+ 
+         aip->tech_want[advance_index(padv)] += tech_want;
+-      } city_list_iterate_end;
+-    }
+-  } advance_iterate_end;
++      }
++    } advance_iterate_end;
++  } city_list_iterate_end;
+ }
+ 
+ /**********************************************************************//**
 diff --git a/common/game.h b/common/game.h
 index 43c1206..a69c78a 100644
 --- a/common/game.h
