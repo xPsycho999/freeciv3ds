@@ -4523,6 +4523,8 @@ int main(int argc, char **argv)
     srvarg.ruleset = "classic"; // as in fc3ds_server.c
     if (s_mode == MODE_HOTSEAT || s_mode == MODE_ADVICE) {
         static char hs_path[] = "/tmp/fc3ds_hotseat.serv";
+        static char adv_path[] = "/tmp/fc3ds_advice.serv";
+        char *script_path = s_mode == MODE_ADVICE ? adv_path : hs_path;
         newgame_defaults(&s_newgame_cfg);
         s_newgame_cfg.humans = s_mode == MODE_ADVICE ? 2 : 3;
         s_newgame_cfg.opponents = 1;
@@ -4531,8 +4533,8 @@ int main(int argc, char **argv)
         if (s_mode == MODE_HOTSEAT) {
             s_newgame_cfg.nation[2] = newgame_find_nation("German");
         }
-        CHECK(newgame_write_script(&s_newgame_cfg, argv[1], hs_path), "no script for the hotseat");
-        srvarg.script_filename = hs_path;
+        CHECK(newgame_write_script(&s_newgame_cfg, argv[1], script_path), "no script for the hotseat");
+        srvarg.script_filename = script_path;
     } else if (argc > 3 && !strcmp(argv[3], "newgame")) {
         static char ng_path[] = "/tmp/fc3ds_newgame_custom.serv";
         s_newgame_mode = true;

@@ -2740,7 +2740,7 @@ void render_advice_top(const Advice *sel, int index, int count)
     draw_text(8, 5, 0.85f, white, "Advisor");
 
     if (count > 0) {
-        char counter[24];
+        char counter[32];
         snprintf(counter, sizeof(counter), "%d / %d", index + 1, count);
         C2D_Text txt;
         float cw = 0.0f;
