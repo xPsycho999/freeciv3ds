@@ -161,8 +161,59 @@ static bool diplomacy_picture(const char *panel, bool question, bool senate)
     return true;
 }
 
+static UnitMenuItem sample_menu_item(const char *text, const char *note, bool confirm)
+{
+    UnitMenuItem it;
+    memset(&it, 0, sizeof(it));
+    snprintf(it.text, sizeof(it.text), "%s", text);
+    snprintf(it.note, sizeof(it.note), "%s", note);
+    it.confirm = confirm;
+    return it;
+}
+
+static void draw_unitmenu_3(void)
+{
+    UnitMenuItem items[3] = {
+        sample_menu_item("Found City", "", false),
+        sample_menu_item("123456789012345678901234567890123456789", "12345678901234567890123", false),
+        sample_menu_item("Disband", "", true),
+    };
+    render_unit_menu_panel("Settlers", items, 3, 0, 0);
+}
+
+static void draw_unitmenu_20(void)
+{
+    UnitMenuItem items[20];
+    items[0] = sample_menu_item("Establish Embassy in Foreign Capital", "120 gold, diplomatic", false);
+    items[1] = sample_menu_item("123456789012345678901234567890123456789", "12345678901234567890123", false);
+    items[2] = sample_menu_item("Incite a Revolt in Enemy City", "450 gold, starts war", true);
+    for (int i = 3; i < 19; i++) {
+        char text[40], note[24];
+        snprintf(text, sizeof(text), "Unit Action Row %02d Long Sample Label", i + 1);
+        snprintf(note, sizeof(note), "Cost %d gold, %d turns", i * 10, i);
+        items[i] = sample_menu_item(text, note, (i % 5) == 0);
+    }
+    items[19] = sample_menu_item("Disband", "", true);
+    render_unit_menu_panel("Diplomat: Constantinople", items, 20, 0, 1);
+}
+
+static void draw_unitask(void)
+{
+    render_unit_menu_ask("123456789012345678901234567890123456789?",
+                         "12345678901234567890123");
+}
+
 static bool panel_picture(const char *panel)
 {
+    if (!strcmp(panel, "unitmenu")) {
+        picture("unitmenu", map_draw_top, draw_unitmenu_3);
+        picture("unitmenu-20", map_draw_top, draw_unitmenu_20);
+        return true;
+    }
+    if (!strcmp(panel, "unitask")) {
+        picture("unitask", map_draw_top, draw_unitask);
+        return true;
+    }
     if (!strcmp(panel, "treaty") || !strcmp(panel, "war") || !strcmp(panel, "treaty-senate")) {
         return diplomacy_picture(panel, !strcmp(panel, "war"), !strcmp(panel, "treaty-senate"));
     }
@@ -324,9 +375,9 @@ static void usage(void)
          "  --showcase       edit the game so that three screens show nearly everything\n"
          "  --panel NAME     also draw city, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
-         "                   menu or load; can be repeated. The treaty pictures show the\n"
-         "                   first other player at peace; war has the question open;\n"
-         "                   treaty-senate has a senate that blocks the cancel\n"
+         "                   unitmenu, unitask, menu or load; can be repeated. The treaty\n"
+         "                   pictures show the first other player at peace; war has the\n"
+         "                   question open; treaty-senate has a senate that blocks the cancel\n"
          "  --player-name N  the name of that player for treaty and war\n"
          "  --out PREFIX     start of the file names, in tests/build/preview/\n"
          "  --scale N        enlarge the PNGs N times\n"
