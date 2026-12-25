@@ -511,6 +511,14 @@ static void unpaint_coast(void)
         tile_set_terrain(s_painted[i], s_old_terrain[i].terrain);
         s_painted[i]->extras = s_old_terrain[i].extras;
     }
+    // Under fog of war the player would remember the painted sea.
+    players_iterate(pplayer) {
+        for (int i = 0; i < s_painted_count; i++) {
+            if (tile_get_known(s_painted[i], pplayer) != TILE_UNKNOWN) {
+                update_player_tile_knowledge(pplayer, s_painted[i]);
+            }
+        }
+    } players_iterate_end;
 }
 
 static struct unit *spawn(struct player *pplayer, struct tile *ptile, const char *type)
@@ -2146,7 +2154,8 @@ static void test_menu_paradrop(struct player *pov, struct player *ai)
     if (water) CHECK(!drop_row(u, water, &drop, why) && strstr(why, "land there"), "water: \"%s\"", why);
     if (fogged) {
         CHECK(drop_row(u, fogged, &drop, why) && drop.confirm && drop.note[0],
-              "fogged tile: \"%s\", confirm %d", why, drop.confirm);
+              "fogged %s, known as %s: \"%s\", confirm %d", terrain_rule_name(tile_terrain(fogged)),
+              terrain_rule_name(map_get_player_tile(fogged, pov)->terrain), why, drop.confirm);
     }
     // A unit next to it lifts the fog.
     MoveDir unused;
@@ -2285,6 +2294,19 @@ static void test_treaty_is_full(struct player *pov, struct player *ai)
     client_process_pending_actions();
     get_diplo_state(ai_id, &st);
     CHECK(strcmp(st.last_reply, "No deal.") != 0, "the reply to the old treaty stays");
+
+    // A clause has the same name in the list and in the treaty.
+    DiploInfo info;
+    freeciv_request_diplomacy_add_clause(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_MAP, 0);
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    bool named = false;
+    for (int i = 0; i < info.clause_count; i++) {
+        named |= !strcmp(info.clauses[i].desc, "World Map");
+    }
+    CHECK(named, "the treaty has no clause with the name World Map");
+    freeciv_request_diplomacy_remove_clause(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_MAP, 0);
+    client_process_pending_actions();
 
     advance_iterate(padvance) {
         if (clause_list_size(ptreaty->clauses) < DIPLO_MAX_CLAUSES) {

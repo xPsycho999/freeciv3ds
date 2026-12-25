@@ -3702,7 +3702,7 @@ static void describe_clause(int type, int value, char *buf, size_t bufsz)
         snprintf(buf, bufsz, "%d Gold", value);
         break;
     case CLAUSE_MAP:
-        fc_strlcpy(buf, "Map", bufsz);
+        fc_strlcpy(buf, "World Map", bufsz);
         break;
     case CLAUSE_SEAMAP:
         fc_strlcpy(buf, "Sea Map", bufsz);

@@ -210,6 +210,17 @@ void render_treaty_top(const TreatyView *v)
         }
     }
 
+    // dai_treaty_evaluate() refuses this without a message.
+    bool pact = false;
+    for (int i = 0; i < d->clause_count; i++) {
+        pact |= d->clauses[i].giver == CLAUSE_FROM_BOTH;
+    }
+    if (st->attitude[0] && !st->last_reply[0] && st->state == DIPLO_STATE_WAR
+        && d->clause_count > 0 && !pact && !d->accept_other) {
+        draw_text_fit(8, 150, 0.5f, 384.0f, dim,
+                      "No answer. At war they want a ceasefire or peace first.");
+    }
+
     const char *hint = "B: Close";
     if (v->stage == TREATY_STAGE_QUESTION) hint = "B: No";
     else if (v->stage == TREATY_STAGE_ADD || v->stage == TREATY_STAGE_GOLD) hint = "B: Back";
