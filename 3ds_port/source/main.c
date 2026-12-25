@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "game_loop.h"
+#include "engine_times.h"
 #include "fc3ds_server.h"
 #include "menu_scene.h"
 #include "options.h"
@@ -149,6 +150,7 @@ static void log_step(void)
         snprintf(what, sizeof(what), ui.saving ? "save" : "command");
     }
     perf_step(what, fc3ds_server_take_save_ms());
+    engine_times_log();
     if (turn != s_logged_turn) {
         perf_printf("  memory: %u KB of the heap used, %lu KB linear free",
                     (unsigned)mallinfo().uordblks / 1024, (unsigned long)linearSpaceFree() / 1024);

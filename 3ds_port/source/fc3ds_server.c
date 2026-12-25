@@ -9,6 +9,7 @@
 #include "srv_main.h"
 #include "game.h"
 #include "map.h"
+#include "engine_times.h"
 #include "game_loop.h"
 #include "save_list.h"
 #include <stdlib.h>
@@ -48,9 +49,13 @@ void __real_save_game(const char *orig_filename, const char *save_reason, bool s
 void __wrap_save_game(const char *orig_filename, const char *save_reason, bool scenario)
 {
     u64 start = svcGetSystemTick();
+    int before = engine_times_enter(TIMES_SAVE_COLLECT);
     __real_save_game(orig_filename, save_reason, scenario);
+    engine_times_leave(before);
     u64 saved = svcGetSystemTick();
+    before = engine_times_enter(TIMES_TIDY);
     int deleted = saves_after_autosave(orig_filename);
+    engine_times_leave(before);
     u64 end = svcGetSystemTick();
     if (deleted > 0) {
         printf("Deleted %d old autosaves in %.0f ms\n", deleted, (end - saved) / CPU_TICKS_PER_MSEC);
