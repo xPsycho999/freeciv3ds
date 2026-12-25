@@ -26,6 +26,7 @@ The frame rate was judged by eye, not measured.
 
 Not verified on hardware:
 
+- The D-Pad option of the isometric view.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never
@@ -40,8 +41,11 @@ Not verified on hardware:
 
 - **Two map views, isometric by default.** The isometric one uses `amplio2` scaled to 2/3 (64x32), which
   shows about as many tiles as the overhead one with `trident` (30x30). Both draw the same square map
-  (`view.c`), so saves and the engine don't care. Up on the D-Pad is north-west on the map. Trident has
-  no blend sprites, so hard seams between different terrains are expected there.
+  (`view.c`), so saves and the engine don't care. Trident has no blend sprites, so hard seams between
+  different terrains are expected there.
+- **Up on the D-Pad is north on the map in both views**, which is up and right on the isometric screen.
+  Turning the D-Pad with the screen makes the four edge neighbours need a diagonal press, which felt
+  wrong on hardware. It is still there as an option.
 - **The minimap is drawn as rectangles, not a texture.** A texture built at runtime was sampled
   differently on hardware and in Azahar, and never rendered correctly on the console.
 - **Saves ending in `-final` show the whole map.** That is stock Freeciv behaviour at game end. Use

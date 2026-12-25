@@ -455,6 +455,14 @@ static bool view_available(void)
     return render_iso_ready();
 }
 
+static void save_options(void)
+{
+    if (!options_save()) {
+        printf("Options: could not write the options file\n");
+        fflush(stdout);
+    }
+}
+
 static void view_tap(void)
 {
     ViewMode next = g_options.iso_view ? VIEW_OVERHEAD : VIEW_ISO;
@@ -469,14 +477,30 @@ static void view_tap(void)
     if (s_options_in_game) {
         view_center_camera(tile_x, tile_y, &ui.cam_x, &ui.cam_y);
     }
-    if (!options_save()) {
-        printf("Options: could not write the options file\n");
-        fflush(stdout);
-    }
+    save_options();
+}
+
+static void dpad_label(char *out, size_t n)
+{
+    snprintf(out, n, "D-Pad: %s", g_options.dpad_by_map ? "Map (up is north)"
+                                                        : "Screen (up is straight up)");
+}
+
+// The overhead view isn't turned, so there is nothing to choose in it.
+static bool dpad_available(void)
+{
+    return g_view == VIEW_ISO;
+}
+
+static void dpad_tap(void)
+{
+    g_options.dpad_by_map = !g_options.dpad_by_map;
+    save_options();
 }
 
 static const OptionRow OPTION_ROWS[] = {
     { view_label, view_available, view_tap },
+    { dpad_label, dpad_available, dpad_tap },
 };
 #define OPTION_ROW_COUNT ((int)(sizeof(OPTION_ROWS) / sizeof(OPTION_ROWS[0])))
 

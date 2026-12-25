@@ -378,11 +378,17 @@ static void test_options(void)
     remove(path);
     options_load_from(path, &o);
     CHECK(o.iso_view, "a missing file doesn't give the default view");
+    CHECK(o.dpad_by_map, "a missing file doesn't give the default D-Pad");
 
     o.iso_view = false;
     CHECK(options_save_to(path, &o), "saving the options failed");
     options_load_from(path, &o);
     CHECK(!o.iso_view, "overhead doesn't survive a save and load");
+    CHECK(o.dpad_by_map, "saving the view changed the D-Pad");
+    o.dpad_by_map = false;
+    options_save_to(path, &o);
+    options_load_from(path, &o);
+    CHECK(!o.dpad_by_map && !o.iso_view, "dpad=screen doesn't survive a save and load");
     o.iso_view = true;
     options_save_to(path, &o);
     options_load_from(path, &o);
@@ -392,6 +398,7 @@ static void test_options(void)
     write_text(path, "volume=7\n# note = 3\nview=overhead\nzoom=fast\n");
     options_load_from(path, &o);
     CHECK(!o.iso_view, "view=overhead isn't read");
+    CHECK(o.dpad_by_map, "a file without a dpad line doesn't give the default D-Pad");
     o.iso_view = true;
     CHECK(options_save_to(path, &o), "saving over a file with other keys failed");
     const char *text = read_text(path);
@@ -413,7 +420,7 @@ static void test_options(void)
     write_text(path, "volume=7");
     o.iso_view = false;
     options_save_to(path, &o);
-    CHECK(!strcmp(read_text(path), "volume=7\nview=overhead\n"),
+    CHECK(!strcmp(read_text(path), "volume=7\nview=overhead\ndpad=map\n"),
           "no newline after the last line: \"%s\"", read_text(path));
 
     // Too big to read whole: the file must stay as it is.

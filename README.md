@@ -122,7 +122,7 @@ thread to a spare core; on older hardware both are skipped.
 | Input | Action |
 |---|---|
 | Touch | Select a tile / your unit; tap a city to open it; drive all menus |
-| D-Pad / Circle Pad | Move the armed unit / pan the camera |
+| D-Pad / Circle Pad | Move the armed unit / pan the camera. Up is north on the map; Options can make it straight up on the screen |
 | A | End Turn |
 | B / X / Y | Fortify-Sentry / context action (found city, build road…) / disband |
 | L / R | Research / tax-rate panels |

@@ -34,9 +34,13 @@ void view_center_camera(int x, int y, int *cam_x, int *cam_y);
 // is off the map on an axis that doesn't.
 bool view_wrap(int *v, int size, bool wraps);
 
-// The map direction for a direction on the screen. The isometric view is turned
-// by 45 degrees: up on the screen is north-west on the map.
-MoveDir view_screen_to_map_dir(MoveDir screen_dir);
+// The map direction for a D-Pad press. The isometric view is turned by 45
+// degrees, so there are two ways to read the D-Pad in it:
+// by_map true:  up is north on the map, which is up and right on the screen. A
+//               straight press moves over an edge of the diamond.
+// by_map false: up is up on the screen, which is north-west on the map.
+// In the overhead view both are the same.
+MoveDir view_dpad_to_map_dir(MoveDir pressed, bool by_map);
 
 // Calls visit() for every tile whose box, extended upwards by `overhang` pixels
 // for tall sprites, touches a w x h screen. Isometric view only. The order is

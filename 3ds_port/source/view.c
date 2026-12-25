@@ -52,9 +52,9 @@ bool view_wrap(int *v, int size, bool wraps)
     return *v >= 0 && *v < size;
 }
 
-MoveDir view_screen_to_map_dir(MoveDir screen_dir)
+MoveDir view_dpad_to_map_dir(MoveDir pressed, bool by_map)
 {
-    return g_view == VIEW_ISO ? (MoveDir)((screen_dir + 7) % 8) : screen_dir;
+    return g_view == VIEW_ISO && !by_map ? (MoveDir)((pressed + 7) % 8) : pressed;
 }
 
 void view_iso_visible(int cam_x, int cam_y, int w, int h, int overhang,

@@ -5,6 +5,7 @@
 
 #include "fc3ds_server.h"
 #include "game_loop.h"
+#include "options.h"
 #include "render.h"
 #include "render_iso.h"
 #include "view.h"
@@ -32,9 +33,9 @@ static void center_camera(int x, int y)
     view_center_camera(x, y, &ui.cam_x, &ui.cam_y);
 }
 
-static void request_move(MoveDir screen_dir)
+static void request_move(MoveDir pressed)
 {
-    freeciv_request_unit_move(ui.unit_id, view_screen_to_map_dir(screen_dir));
+    freeciv_request_unit_move(ui.unit_id, view_dpad_to_map_dir(pressed, g_options.dpad_by_map));
 }
 
 // Prefilled with the automatic "3ds-T<turn>" name. Returns false if the player
@@ -118,6 +119,10 @@ static void move_unit(u32 kDown)
 
 void map_keys(u32 kDown, u32 kHeld)
 {
+    // Here and not in map_touch(), which doesn't run while the server is busy.
+    // A tap that starts then would count as the rest of the one before it.
+    if (kDown & KEY_TOUCH) s_touch_used = false;
+
     if (ui.unit_id >= 0 && ui.goto_armed) {
         if (kDown & KEY_B) ui.goto_armed = false;
     } else if (ui.unit_id >= 0) {
@@ -239,7 +244,6 @@ void map_touch(u32 kDown)
     s_touch_py = touch.py;
 
     bool new_tap = kDown & KEY_TOUCH;
-    if (new_tap) s_touch_used = false;
 
     int x, y;
     if (touch.px >= ACTIONBAR_X && touch.px < ACTIONBAR_X + ACTIONBAR_BTN_W) {

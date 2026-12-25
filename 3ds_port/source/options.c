@@ -1,6 +1,7 @@
 #include "options.h"
 
 #include <errno.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,11 +14,20 @@
 #define OPTIONS_MAX  65536 // a bigger file isn't ours to rewrite
 #define LINE_BUF     256   // longer lines are kept as they are, and not read
 
-#define KEY_VIEW "view"
-
-#define OPTIONS_DEFAULTS { .iso_view = true }
+#define OPTIONS_DEFAULTS { .iso_view = true, .dpad_by_map = true }
 static const Options DEFAULTS = OPTIONS_DEFAULTS;
 Options g_options = OPTIONS_DEFAULTS;
+
+// One entry for each option in the file. A new option is one more entry here.
+typedef struct {
+    const char *key, *if_true, *if_false;
+    size_t offset; // of its bool in Options
+} OptionKey;
+static const OptionKey KEYS[] = {
+    { "view", "iso", "overhead", offsetof(Options, iso_view) },
+    { "dpad", "map", "screen", offsetof(Options, dpad_by_map) },
+};
+#define KEY_COUNT ((int)(sizeof(KEYS) / sizeof(KEYS[0])))
 
 // Reads a whole file. A missing file gives an empty buffer and true. False if
 // the file exists but can't be read whole, so that save doesn't overwrite it.
@@ -65,7 +75,7 @@ static bool split_line(char *line, char **key, char **value)
 }
 
 // The line from p up to stop, read as a key=value line. Lines that are too
-// long are not read, so they never count as the view line.
+// long are not read, so they never count as one of KEYS.
 static bool read_line(const char *p, const char *stop, char *line, size_t size)
 {
     size_t n = stop - p;
@@ -77,12 +87,20 @@ static bool read_line(const char *p, const char *stop, char *line, size_t size)
     return true;
 }
 
-static bool is_view_line(const char *p, const char *stop)
+static const OptionKey *find_key(const char *key)
+{
+    for (int i = 0; i < KEY_COUNT; i++) {
+        if (!strcmp(key, KEYS[i].key)) return &KEYS[i];
+    }
+    return NULL;
+}
+
+static bool is_option_line(const char *p, const char *stop)
 {
     char line[LINE_BUF];
     char *key, *value;
     return read_line(p, stop, line, sizeof(line)) && split_line(line, &key, &value)
-           && !strcmp(key, KEY_VIEW);
+           && find_key(key);
 }
 
 void options_load_from(const char *path, Options *o)
@@ -98,11 +116,11 @@ void options_load_from(const char *path, Options *o)
         const char *nl = memchr(p, '\n', end - p);
         const char *stop = nl ? nl : end;
         char line[LINE_BUF], *key, *value;
-        if (read_line(p, stop, line, sizeof(line)) && split_line(line, &key, &value)
-            && !strcmp(key, KEY_VIEW)) {
+        if (read_line(p, stop, line, sizeof(line)) && split_line(line, &key, &value)) {
+            const OptionKey *k = find_key(key);
             // An unknown value keeps what the lines before it said.
-            if (!strcmp(value, "iso")) o->iso_view = true;
-            if (!strcmp(value, "overhead")) o->iso_view = false;
+            if (k && !strcmp(value, k->if_true)) *(bool *)((char *)o + k->offset) = true;
+            if (k && !strcmp(value, k->if_false)) *(bool *)((char *)o + k->offset) = false;
         }
         p = nl ? nl + 1 : end;
     }
@@ -122,23 +140,26 @@ bool options_save_to(const char *path, const Options *o)
         return false;
     }
 
-    // Copy every line but the view line. Unknown keys go out as they came in.
+    // Copy every line but the ones in KEYS. Unknown keys go out as they came in.
     bool ok = true;
     const char *p = buf ? buf : "", *end = p + len;
     while (p < end) {
         const char *nl = memchr(p, '\n', end - p);
         const char *next = nl ? nl + 1 : end;
-        if (!is_view_line(p, nl ? nl : end)) {
+        if (!is_option_line(p, nl ? nl : end)) {
             ok = ok && fwrite(p, 1, next - p, f) == (size_t)(next - p);
         }
         p = next;
     }
 
-    // A last line without a newline must not run into the view line.
+    // A last line without a newline must not run into the next one.
     if (ok && len > 0 && buf[len - 1] != '\n') {
         ok = fputc('\n', f) != EOF;
     }
-    ok = ok && fprintf(f, "%s=%s\n", KEY_VIEW, o->iso_view ? "iso" : "overhead") > 0;
+    for (int i = 0; i < KEY_COUNT; i++) {
+        bool on = *(const bool *)((const char *)o + KEYS[i].offset);
+        ok = ok && fprintf(f, "%s=%s\n", KEYS[i].key, on ? KEYS[i].if_true : KEYS[i].if_false) > 0;
+    }
     free(buf);
     return fclose(f) == 0 && ok;
 }

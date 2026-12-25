@@ -25,6 +25,8 @@ CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST
 $CC -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
 $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
+gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \
+    3ds_port/source/ui_map.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
@@ -39,6 +41,8 @@ export FREECIV_DATA_PATH=$FC/data HOME=$OUT
 status=0
 echo "== view: $("$OUT/test_view" | tail -3 | tr '\n' ' ')"
 "$OUT/test_view" > /dev/null || status=1
+echo "== map input: $("$OUT/test_ui_map" | tail -3 | tr '\n' ' ')"
+"$OUT/test_ui_map" > /dev/null || status=1
 run() { # <name> <serv file> <turns>
   # The 3DS build only has gzip. rulesetdir resets this, so set it afterwards.
   sed 's/^start$/set compresstype LIBZ\nstart/' "3ds_port/romfs/$2" > "$OUT/$1.serv"

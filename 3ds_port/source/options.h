@@ -8,7 +8,8 @@
 // are when the file is saved, so that a newer build's settings survive.
 
 typedef struct {
-    bool iso_view; // view=iso (the default) or view=overhead
+    bool iso_view;    // view=iso (the default) or view=overhead
+    bool dpad_by_map; // dpad=map (the default) or dpad=screen, see view_dpad_to_map_dir()
 } Options;
 
 extern Options g_options;

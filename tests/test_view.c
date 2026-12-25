@@ -33,19 +33,22 @@ static void test_round_trip(void)
     }
 }
 
-// Moving in a screen direction must move that way on the screen.
+// With by_map false, a press must move that way on the screen. With by_map true,
+// it must move that way on the map, in both views.
 static void test_directions(void)
 {
     static const int step[8][2] = { { 0, -1 }, { 1, -1 }, { 1, 0 }, { 1, 1 },
                                     { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 } };
     for (int d = 0; d < 8; d++) {
-        MoveDir m = view_screen_to_map_dir((MoveDir)d);
+        MoveDir m = view_dpad_to_map_dir((MoveDir)d, false);
         int x0, y0, x1, y1;
         view_tile_to_world(0, 0, &x0, &y0);
         view_tile_to_world(step[m][0], step[m][1], &x1, &y1);
         int dx = (x1 > x0) - (x1 < x0), dy = (y1 > y0) - (y1 < y0);
         CHECK(dx == step[d][0] && dy == step[d][1], "view %d: direction %d moves (%d,%d)",
               g_view, d, dx, dy);
+        m = view_dpad_to_map_dir((MoveDir)d, true);
+        CHECK(m == (MoveDir)d, "view %d: map direction %d gives %d", g_view, d, m);
     }
 }
 
