@@ -857,6 +857,47 @@ void get_person_title(char *buf, size_t n);
 void get_fallen_humans(char *buf, size_t n);
 // Makes this person the pov player, and drops what the last one has not seen yet.
 void freeciv_set_human(int player_id);
+// The same without dropping anything: every get_ and take_ function answers for
+// this person until the next call. For the people at other consoles.
+void freeciv_look_as(int player_id);
+// Keeps the moves and fights that this person sees for freeciv_take_unit_event().
+// The pov player always gets them.
+void freeciv_watch_for(int player_id, bool on);
+
+typedef enum {
+    CMD_UNIT_MOVE,        // a=unit_id, b=direction8
+    CMD_UNIT_GOTO,        // a=unit_id, b=dest tile index (tile_index())
+    CMD_UNIT_ACTION,      // a=unit_id, b=UnitActionKind
+    CMD_UNIT_MENU,        // a=unit_id, b=menu command, c=target, d=sub_target
+    CMD_CITY_PRODUCTION,  // a=city_id, b=universals_n kind, c=value
+    CMD_CITY_BUY,         // a=city_id
+    CMD_SET_RESEARCH,     // a=tech id
+    CMD_SET_RATES,        // a=tax, b=lux, c=sci
+    CMD_SET_GOVERNMENT,   // a=government id (Government_type_id)
+    CMD_CITY_WORKLIST_APPEND,  // a=city_id, b=universals_n kind, c=value
+    CMD_CITY_WORKLIST_REMOVE,  // a=city_id, b=index
+    CMD_CITY_SELL,             // a=city_id, b=building_id
+    CMD_CITY_TOGGLE_TILE,      // a=city_id, b=tile_index
+    CMD_CITY_CHANGE_SPECIALIST, // a=city_id, b=from, c=to
+    CMD_DIPLOMACY_INIT,          // a=counterpart player id
+    CMD_DIPLOMACY_CANCEL,        // a=counterpart player id
+    CMD_DIPLOMACY_ADD_CLAUSE,    // a=counterpart, b=clause_type, c=value, d=ClauseGiver
+    CMD_DIPLOMACY_REMOVE_CLAUSE, // a=counterpart, b=clause_type, c=value, d=ClauseGiver
+    CMD_DIPLOMACY_ACCEPT,        // a=counterpart player id
+    CMD_DIPLOMACY_CANCEL_PACT,   // a=counterpart player id
+    CMD_SPACESHIP_LAUNCH,        // no payload
+    CMD_SAVE_GAME                // no payload; auto-named "3ds-T<turn>"
+} PendingCmdKind;
+
+// An order in the form in which it goes to the engine. The numbers come from the
+// freeciv_request_ functions of the same build.
+typedef struct {
+    int kind; // PendingCmdKind
+    int a, b, c, d;
+} GameCommand;
+// Gives an order in the name of a person at another console, where it may be wrong
+// or forged. False if it is refused, or if there is no room for it right now.
+bool freeciv_push_command(int player_id, const GameCommand *cmd);
 
 // Diagnostic: fills the pov player's name (up to name_len), whether it's AI,
 // and its player index; returns its unit count (-1 if there is no pov player).

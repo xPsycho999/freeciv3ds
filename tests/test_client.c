@@ -3885,6 +3885,59 @@ static void test_hotseat_commands(void)
     CHECK(!freeciv_take_unit_event(&ev), "player 3 sees the moves of player 2");
 }
 
+// People at several consoles give orders in the same step, some of them nonsense.
+static void test_orders_of_several(void)
+{
+    char notice[64];
+    UnitEvent ev;
+    hand_over_to(1);
+    freeciv_watch_for(player_number(human(3)), true);
+    struct unit *mine = unit_list_get(human(1)->units, 0);
+    struct unit *theirs = unit_list_get(human(3)->units, 1);
+    int x3 = tile_index(unit_tile(theirs)), x1 = tile_index(unit_tile(mine));
+    for (int d = 0; d < 8 && tile_index(unit_tile(theirs)) == x3; d++) {
+        GameCommand move = { CMD_UNIT_MOVE, theirs->id, d, 0, 0 };
+        CHECK(freeciv_push_command(player_number(human(3)), &move), "no room for an order");
+        client_process_pending_actions();
+    }
+    CHECK(tile_index(unit_tile(theirs)) != x3 && tile_index(unit_tile(mine)) == x1, "wrong unit moved");
+    CHECK(get_pov_player() == human(1), "an order from outside moves the console");
+    CHECK(!freeciv_take_unit_event(&ev), "player 1 sees a move far away");
+    freeciv_look_as(player_number(human(3)));
+    CHECK(freeciv_take_unit_event(&ev) && ev.unit.id == theirs->id, "player 3 does not see the own move");
+    freeciv_look_as(player_number(human(1)));
+
+    // The answer goes to the one who gave the order.
+    GameCommand launch = { CMD_SPACESHIP_LAUNCH, 0, 0, 0, 0 };
+    freeciv_push_command(player_number(human(3)), &launch);
+    client_process_pending_actions();
+    CHECK(!freeciv_take_action_notice(notice, sizeof(notice)), "player 1 gets \"%s\"", notice);
+    freeciv_look_as(player_number(human(3)));
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)), "player 3 gets no answer");
+    freeciv_look_as(player_number(human(1)));
+
+    // Forged orders: units and cities of others, numbers out of range.
+    GameCommand steal = { CMD_UNIT_ACTION, mine->id, UNIT_ACTION_DISBAND, 0, 0 };
+    int id = mine->id, units = unit_list_size(human(1)->units);
+    freeciv_push_command(player_number(human(3)), &steal);
+    client_process_pending_actions();
+    CHECK(game_unit_by_number(id) && unit_list_size(human(1)->units) == units, "player 3 disbands a unit of 1");
+    GameCommand save = { CMD_SAVE_GAME, 0, 0, 0, 0 }, unknown = { 99, 0, 0, 0, 0 };
+    CHECK(!freeciv_push_command(player_number(human(3)), &save), "another console can save the game");
+    CHECK(!freeciv_push_command(player_number(human(3)), &unknown), "an unknown order is accepted");
+    static const int BAD[] = { -2147483647, -1, 0, 1, 7, 8, 101, 255, 99999, 2147483647 };
+    for (int kind = 0; kind < CMD_SAVE_GAME; kind++) {
+        for (int i = 0; i < 400; i++) {
+            if (kind == CMD_UNIT_ACTION && i % 10 == 2) continue; // would disband for real
+            GameCommand bad = { kind, i % 3 ? BAD[i % 10] : theirs->id, BAD[i / 10 % 10], BAD[i * 7 % 10], BAD[i * 3 % 10] };
+            freeciv_push_command(player_number(human(3)), &bad);
+            client_process_pending_actions();
+        }
+    }
+    CHECK(unit_list_size(human(1)->units) == units && get_pov_player() == human(1), "nonsense from 3 hits 1");
+    freeciv_watch_for(player_number(human(3)), false);
+}
+
 static bool offer_for(int number)
 {
     HumanInfo h;
@@ -3954,6 +4007,7 @@ static void run_hotseat_turn(int turn)
         test_hotseat_start();
         test_hotseat_messages();
         test_hotseat_commands();
+        test_orders_of_several();
         test_hotseat_treaty();
         hand_over_to(3);
     } else if (turn == 2) {

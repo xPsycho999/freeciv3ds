@@ -254,6 +254,8 @@ static int cmp_score_lines(const void *pa, const void *pb)
 
 // The person whom freeciv_set_human() gave the console. -1: the first one.
 static int s_human_id = -1;
+// Whose order runs now, on the server thread only. -1 between the orders.
+static int s_acting_id = -1;
 
 static bool another_human_lives(const struct player *pov)
 {
@@ -574,37 +576,13 @@ bool get_unit_goto_tile(int unit_id, int *x, int *y)
 // A ring (not single slots) so rapid input - several taps/presses queued
 // within the same busy step - is never dropped by one request overwriting
 // another still-unconsumed one.
-typedef enum {
-    CMD_UNIT_MOVE,        // a=unit_id, b=direction8
-    CMD_UNIT_GOTO,        // a=unit_id, b=dest tile index (tile_index())
-    CMD_UNIT_ACTION,      // a=unit_id, b=UnitActionKind
-    CMD_UNIT_MENU,        // a=unit_id, b=menu command, c=target, d=sub_target
-    CMD_CITY_PRODUCTION,  // a=city_id, b=universals_n kind, c=value
-    CMD_CITY_BUY,         // a=city_id
-    CMD_SET_RESEARCH,     // a=tech id
-    CMD_SET_RATES,        // a=tax, b=lux, c=sci
-    CMD_SET_GOVERNMENT,   // a=government id (Government_type_id)
-    CMD_CITY_WORKLIST_APPEND,  // a=city_id, b=universals_n kind, c=value
-    CMD_CITY_WORKLIST_REMOVE,  // a=city_id, b=index
-    CMD_CITY_SELL,             // a=city_id, b=building_id
-    CMD_CITY_TOGGLE_TILE,      // a=city_id, b=tile_index
-    CMD_CITY_CHANGE_SPECIALIST, // a=city_id, b=from, c=to
-    CMD_DIPLOMACY_INIT,          // a=counterpart player id
-    CMD_DIPLOMACY_CANCEL,        // a=counterpart player id
-    CMD_DIPLOMACY_ADD_CLAUSE,    // a=counterpart, b=clause_type, c=value, d=ClauseGiver
-    CMD_DIPLOMACY_REMOVE_CLAUSE, // a=counterpart, b=clause_type, c=value, d=ClauseGiver
-    CMD_DIPLOMACY_ACCEPT,        // a=counterpart player id
-    CMD_DIPLOMACY_CANCEL_PACT,   // a=counterpart player id
-    CMD_SPACESHIP_LAUNCH,        // no payload
-    CMD_SAVE_GAME                // no payload; auto-named "3ds-T<turn>"
-} PendingCmdKind;
-
 typedef struct {
+    int who; // player number, -1 for the pov player of a game without people
     PendingCmdKind kind;
     int a, b, c, d;
 } PendingCmd;
 
-#define CMD_RING_SIZE 8
+#define CMD_RING_SIZE 32 // up to four people
 static PendingCmd s_cmd_ring[CMD_RING_SIZE];
 // head: next slot the producer (main thread) will write.
 // tail: next slot the consumer (server thread) will read.
@@ -615,23 +593,37 @@ static PendingCmd s_cmd_ring[CMD_RING_SIZE];
 static volatile int s_cmd_head = 0;
 static volatile int s_cmd_tail = 0;
 
-static void enqueue_cmd(PendingCmdKind kind, int a, int b, int c, int d)
+static bool enqueue_cmd_for(int who, PendingCmdKind kind, int a, int b, int c, int d)
 {
     if (s_game_over) {
-        return;
+        return false;
     }
     int head = s_cmd_head;
     int next = (head + 1) % CMD_RING_SIZE;
     if (next == s_cmd_tail) {
-        // Ring full - drop. With one command queued per button press/tap and
-        // CMD_RING_SIZE=8, this is not expected to trigger in practice.
-        return;
+        // Ring full - drop. With one command queued per button press or tap,
+        // this is not expected to trigger in practice.
+        return false;
     }
     __sync_synchronize(); // the slot was read before s_cmd_tail freed it
-    s_cmd_ring[head] = (PendingCmd){ .kind = kind, .a = a, .b = b, .c = c, .d = d };
+    s_cmd_ring[head] = (PendingCmd){ .who = who, .kind = kind, .a = a, .b = b, .c = c, .d = d };
     __sync_synchronize(); // slot contents before s_cmd_head
     s_cmd_head = next; // publish
     fc3ds_server_mark_work_pending();
+    return true;
+}
+
+static void enqueue_cmd(PendingCmdKind kind, int a, int b, int c, int d)
+{
+    enqueue_cmd_for(s_human_id, kind, a, b, c, d);
+}
+
+bool freeciv_push_command(int player_id, const GameCommand *cmd)
+{
+    if (cmd->kind < 0 || cmd->kind >= CMD_SAVE_GAME || player_id < 0) {
+        return false; // only the console with the game saves it
+    }
+    return enqueue_cmd_for(player_id, (PendingCmdKind)cmd->kind, cmd->a, cmd->b, cmd->c, cmd->d);
 }
 
 static enum direction8 move_dir_to_direction8(MoveDir dir)
@@ -816,9 +808,18 @@ static bool try_stack_actions(struct player *pov, struct unit *punit, struct til
     return false;
 }
 
-// Message about the last move or context action. Written here on the server thread, read
-// by freeciv_take_action_notice() only while the server is parked.
-static char s_action_notice[40];
+// What the last orders of each person left for their screen. Written here on the
+// server thread, read only while the server is parked.
+typedef struct {
+    char notice[40]; // about the last move or context action, freeciv_take_action_notice()
+    // Menu request left by move_or_fight() when a D-Pad step targets a tile with
+    // menu actions (such as a foreign city for a Diplomat or Caravan).
+    bool menu_req;
+    int  menu_unit, menu_x, menu_y;
+} PersonNotes;
+static PersonNotes s_notes[MAX_HUMANS];
+static int s_notes_of = 0; // human_index() of the one who gave the order, or who looks
+#define s_action_notice (s_notes[s_notes_of].notice)
 
 // An order from the player ends automatic work or exploring, or the engine would
 // replace it on the next turn. By itself it only ends exploring.
@@ -828,14 +829,6 @@ static void end_automatic_mode(struct player *pov, struct unit *punit)
         handle_unit_server_side_agent_set(pov, punit->id, SSA_NONE);
     }
 }
-
-// Menu request left by move_or_fight() when a D-Pad step targets a tile with
-// menu actions (such as a foreign city for a Diplomat or Caravan). Written on
-// the server thread, read while parked.
-static bool s_menu_req;
-static int s_menu_req_unit;
-static int s_menu_req_x;
-static int s_menu_req_y;
 
 // --- Land units on ships -----------------------------------------------------
 
@@ -1923,10 +1916,11 @@ static void move_or_fight(struct player *pov, struct unit *punit, struct tile *d
         int n = get_unit_menu(punit->id, dx, dy, probe, MAX_UNIT_MENU);
         // Do not hijack a plain move into an allied city just for Disband Unit Recover.
         if (n > 0 && !(n == 1 && probe[0].command == ACTION_DISBAND_UNIT_RECOVER)) {
-            s_menu_req = true;
-            s_menu_req_unit = punit->id;
-            s_menu_req_x = dx;
-            s_menu_req_y = dy;
+            PersonNotes *notes = &s_notes[s_notes_of];
+            notes->menu_req = true;
+            notes->menu_unit = punit->id;
+            notes->menu_x = dx;
+            notes->menu_y = dy;
             return;
         }
     }
@@ -2402,25 +2396,38 @@ void freeciv_request_unit_menu(int unit_id, const UnitMenuItem *item)
 
 bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
 {
-    if (!s_menu_req) {
+    PersonNotes *notes = &s_notes[s_notes_of];
+    if (!notes->menu_req) {
         return false;
     }
     if (unit_id) {
-        *unit_id = s_menu_req_unit;
+        *unit_id = notes->menu_unit;
     }
     if (x) {
-        *x = s_menu_req_x;
+        *x = notes->menu_x;
     }
     if (y) {
-        *y = s_menu_req_y;
+        *y = notes->menu_y;
     }
-    s_menu_req = false;
+    notes->menu_req = false;
     return true;
 }
 
 static int s_message_total[MAX_HUMANS]; // lines ever added; the newest is at (total - 1)
 
 static int human_index(const struct player *who);
+
+// Moves and fights that each person sees. Written on the server thread by the hooks
+// further down, read on the main thread at the same time. Each index is changed by
+// one side only, as in audio.c.
+#define UNIT_EVENTS 64
+typedef struct {
+    UnitEvent events[UNIT_EVENTS];
+    volatile int head, tail;
+    volatile bool watched; // also if this person is not the pov player
+} EventQueue;
+static EventQueue s_events[MAX_HUMANS];
+static int s_events_of = 0; // human_index() of the pov player
 
 // Last message each AI player sent each person through dai_diplo_notify() (E_DIPLOMACY).
 // Written on the server thread, read while parked in get_diplo_state().
@@ -2470,8 +2477,8 @@ static void set_ai_reply(int to, const char *name, const char *text)
 
 static void capture_diplo_message(int to, const char *plain)
 {
-    if (to == human_index(get_pov_player()) && strstr(plain, "was agreed upon.")) {
-        fc_strlcpy(s_action_notice, "Treaty agreed", sizeof(s_action_notice));
+    if (strstr(plain, "was agreed upon.")) {
+        fc_strlcpy(s_notes[to].notice, "Treaty agreed", sizeof(s_notes[to].notice));
     }
     // dai_diplo_notify() formats AI speech as "*<Name> (AI)* <message>".
     if (plain[0] != '*') {
@@ -2494,8 +2501,10 @@ static void capture_diplo_message(int to, const char *plain)
 void freeciv3ds_forget_game(void)
 {
     s_cmd_tail = s_cmd_head;
-    s_action_notice[0] = '\0';
-    s_menu_req = false;
+    memset(s_notes, 0, sizeof(s_notes));
+    s_notes_of = 0;
+    memset(s_events, 0, sizeof(s_events));
+    s_events_of = 0;
     memset(s_message_total, 0, sizeof(s_message_total));
     s_human_id = -1;
     s_game_end_reason[0] = '\0';
@@ -2512,8 +2521,7 @@ void freeciv3ds_process_pending_actions(void)
         s_game_over = true;
         return;
     }
-    struct player *pov = get_pov_player();
-    if (!pov) {
+    if (!get_pov_player()) {
         return;
     }
     freeciv3ds_spaceship_autoplace();
@@ -2523,6 +2531,15 @@ void freeciv3ds_process_pending_actions(void)
         PendingCmd cmd = s_cmd_ring[s_cmd_tail];
         __sync_synchronize(); // slot read before s_cmd_tail frees it
         s_cmd_tail = (s_cmd_tail + 1) % CMD_RING_SIZE;
+
+        s_acting_id = -1;
+        struct player *pov = cmd.who >= 0 ? player_by_number(cmd.who) : get_pov_player();
+        int person = pov ? human_index(pov) : -1;
+        if (person < 0 || person >= MAX_HUMANS) {
+            continue;
+        }
+        s_acting_id = player_number(pov);
+        s_notes_of = person;
 
         switch (cmd.kind) {
         case CMD_UNIT_MOVE: {
@@ -2831,14 +2848,17 @@ void freeciv3ds_process_pending_actions(void)
         }
         }
     }
+    s_acting_id = -1;
+    s_notes_of = s_events_of;
 }
 
 struct player *get_pov_player(void)
 {
     if (map_is_empty()) return NULL;
 
-    if (s_human_id >= 0) {
-        struct player *chosen = player_by_number(s_human_id);
+    int id = s_acting_id >= 0 ? s_acting_id : s_human_id;
+    if (id >= 0) {
+        struct player *chosen = player_by_number(id);
         if (chosen && !is_ai(chosen)) {
             return chosen;
         }
@@ -3136,46 +3156,66 @@ void get_tile_details(int x, int y, TileDetails *out)
 }
 
 // --- Moves and fights on the map ---------------------------------------------
-// Written on the server thread by the hooks below, read on the main thread at the
-// same time. Each index is changed by one side only, as in audio.c.
-#define UNIT_EVENTS 64
-static UnitEvent s_unit_events[UNIT_EVENTS];
-static volatile int s_unit_event_head, s_unit_event_tail;
-
-static UnitEvent *new_unit_event(void)
+static UnitEvent *new_unit_event(int person)
 {
-    if ((s_unit_event_head + 1) % UNIT_EVENTS == s_unit_event_tail) {
+    EventQueue *q = &s_events[person];
+    if (person != s_events_of && !q->watched) {
         return NULL;
     }
-    UnitEvent *ev = &s_unit_events[s_unit_event_head];
+    if ((q->head + 1) % UNIT_EVENTS == q->tail) {
+        return NULL;
+    }
+    UnitEvent *ev = &q->events[q->head];
     memset(ev, 0, sizeof(*ev));
     return ev;
 }
 
-static void send_unit_event(void)
+static void send_unit_event(int person)
 {
+    EventQueue *q = &s_events[person];
     __sync_synchronize(); // the event before the index
-    s_unit_event_head = (s_unit_event_head + 1) % UNIT_EVENTS;
+    q->head = (q->head + 1) % UNIT_EVENTS;
 }
 
 bool freeciv_take_unit_event(UnitEvent *out)
 {
-    if (s_unit_event_tail == s_unit_event_head) {
+    EventQueue *q = &s_events[s_events_of];
+    if (q->tail == q->head) {
         return false;
     }
     __sync_synchronize();
-    *out = s_unit_events[s_unit_event_tail];
+    *out = q->events[q->tail];
     __sync_synchronize();
-    s_unit_event_tail = (s_unit_event_tail + 1) % UNIT_EVENTS;
+    q->tail = (q->tail + 1) % UNIT_EVENTS;
     return true;
+}
+
+void freeciv_look_as(int player_id)
+{
+    const struct player *who = player_by_number(player_id);
+    int person = who ? human_index(who) : -1;
+    if (person < 0 || person >= MAX_HUMANS) {
+        return;
+    }
+    s_human_id = player_id;
+    s_notes_of = s_events_of = person;
+}
+
+void freeciv_watch_for(int player_id, bool on)
+{
+    const struct player *who = player_by_number(player_id);
+    int person = who ? human_index(who) : -1;
+    if (person >= 0 && person < MAX_HUMANS) {
+        s_events[person].watched = on;
+        s_events[person].tail = s_events[person].head;
+    }
 }
 
 void freeciv_set_human(int player_id)
 {
-    s_human_id = player_id;
-    s_action_notice[0] = '\0';
-    s_menu_req = false;
-    s_unit_event_tail = s_unit_event_head;
+    freeciv_look_as(player_id);
+    memset(&s_notes[s_notes_of], 0, sizeof(s_notes[s_notes_of]));
+    s_events[s_events_of].tail = s_events[s_events_of].head;
 }
 
 static void fill_event_unit(EventUnit *out, const struct unit *punit, const struct tile *ptile)
@@ -3187,33 +3227,44 @@ static void fill_event_unit(EventUnit *out, const struct unit *punit, const stru
     fc_strlcpy(out->name, unit_rule_name(punit), sizeof(out->name));
 }
 
+static bool event_is_seen(const struct player *who, const struct unit *punit, const struct tile *a,
+                          const struct tile *b)
+{
+    return punit ? can_player_see_unit(who, punit)
+                 : map_is_known_and_seen(a, who, V_MAIN) || map_is_known_and_seen(b, who, V_MAIN);
+}
+
+// Gives the event to everyone who sees it: moved for a move, else the two tiles.
+static void add_unit_event(const UnitEvent *ev, const struct unit *moved, const struct tile *a,
+                           const struct tile *b)
+{
+    players_iterate(pplayer) {
+        int person = human_index(pplayer);
+        UnitEvent *slot;
+        if (person < 0 || person >= MAX_HUMANS || !event_is_seen(pplayer, moved, a, b)
+            || !(slot = new_unit_event(person))) {
+            continue;
+        }
+        *slot = *ev;
+        send_unit_event(person);
+    } players_iterate_end;
+}
+
 // Called from server/unittools.c and unithand.c, see port-patches/.
 void freeciv3ds_on_unit_move(struct unit *punit, struct tile *from, struct tile *to)
 {
-    struct player *pov = get_pov_player();
-    UnitEvent *ev;
-    if (!pov || !can_player_see_unit(pov, punit) || !(ev = new_unit_event())) {
-        return;
-    }
-    ev->type = UNIT_EVENT_MOVE;
-    fill_event_unit(&ev->unit, punit, from);
-    index_to_native_pos(&ev->to_x, &ev->to_y, tile_index(to));
-    send_unit_event();
+    UnitEvent ev = { .type = UNIT_EVENT_MOVE };
+    fill_event_unit(&ev.unit, punit, from);
+    index_to_native_pos(&ev.to_x, &ev.to_y, tile_index(to));
+    add_unit_event(&ev, punit, NULL, NULL);
 }
 
 void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender)
 {
-    struct player *pov = get_pov_player();
-    UnitEvent *ev;
-    if (!pov || (!map_is_known_and_seen(unit_tile(attacker), pov, V_MAIN)
-                 && !map_is_known_and_seen(unit_tile(defender), pov, V_MAIN))
-        || !(ev = new_unit_event())) {
-        return;
-    }
-    ev->type = UNIT_EVENT_COMBAT;
-    fill_event_unit(&ev->unit, attacker, unit_tile(attacker));
-    fill_event_unit(&ev->defender, defender, unit_tile(defender));
-    send_unit_event();
+    UnitEvent ev = { .type = UNIT_EVENT_COMBAT };
+    fill_event_unit(&ev.unit, attacker, unit_tile(attacker));
+    fill_event_unit(&ev.defender, defender, unit_tile(defender));
+    add_unit_event(&ev, NULL, unit_tile(attacker), unit_tile(defender));
 }
 
 // --- Message log ------------------------------------------------------------
