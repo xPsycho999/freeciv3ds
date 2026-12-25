@@ -3939,6 +3939,50 @@ static void test_orders_of_several(void)
     freeciv_watch_for(player_number(human(3)), false);
 }
 
+// The rules of turns.h, as far as the engine applies them.
+static void test_turn_rules(void)
+{
+    char notice[64];
+    hand_over_to(1);
+    struct unit *mine = NULL;
+    unit_list_iterate(human(1)->units, punit) {
+        if (!unit_transported(punit)) mine = punit;
+    } unit_list_iterate_end;
+    CHECK(mine, "player 1 has no unit that can move");
+    struct tile *start = unit_tile(mine);
+    GameCommand moves[8];
+    for (int d = 0; d < 8; d++) moves[d] = (GameCommand){ CMD_UNIT_MOVE, mine->id, d, 0, 0 };
+#define TRY_TO_MOVE() do { \
+        mine->moves_left = unit_move_rate(mine); \
+        for (int d = 0; d < 8 && unit_tile(mine) == start; d++) { \
+            freeciv_push_command(player_number(human(1)), &moves[d]); \
+            client_process_pending_actions(); \
+        } \
+    } while (0)
+
+    freeciv_set_turn_rules(player_number(human(3)), 0);
+    TRY_TO_MOVE();
+    CHECK(unit_tile(mine) == start, "player 1 moves in the turn of 3");
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && strstr(notice, "turn"), "notice \"%s\"", notice);
+
+    // The unit acted at the end of the last turn, and rests for ten seconds.
+    freeciv_set_turn_rules(-1, 10);
+    mine->server.action_turn = game.info.turn - 1;
+    mine->server.action_timestamp = time(NULL);
+    TRY_TO_MOVE();
+    CHECK(unit_tile(mine) == start, "the unit does not rest");
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && strstr(notice, "rests for"), "notice \"%s\"", notice);
+    CHECK(unit_can_do_action_now(mine), "the engine itself, as for a route or the AI, has to wait");
+    mine->server.action_timestamp = time(NULL) - 11;
+    TRY_TO_MOVE();
+    CHECK(unit_tile(mine) != start, "the unit rests for ever");
+    start = unit_tile(mine);
+    TRY_TO_MOVE();
+    CHECK(unit_tile(mine) != start, "a second move in the same turn has to wait");
+    freeciv_set_turn_rules(-1, 0);
+#undef TRY_TO_MOVE
+}
+
 static bool offer_for(int number)
 {
     HumanInfo h;
@@ -4009,6 +4053,7 @@ static void run_hotseat_turn(int turn)
         test_hotseat_messages();
         test_hotseat_commands();
         test_orders_of_several();
+    test_turn_rules();
         test_hotseat_treaty();
         hand_over_to(3);
     } else if (turn == 2) {

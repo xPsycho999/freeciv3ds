@@ -256,6 +256,8 @@ static int cmp_score_lines(const void *pa, const void *pb)
 static int s_human_id = -1;
 // Whose order runs now, on the server thread only. -1 between the orders.
 static int s_acting_id = -1;
+static int s_on_turn = -1;     // the only player whose orders count, -1 for everybody
+static int s_unit_rest_s = 0;
 
 static bool another_human_lives(const struct player *pov)
 {
@@ -1867,12 +1869,35 @@ static void do_unit_menu(struct player *pov, int unit_id, int command,
                            tgt_city_name, tgt_unit_name, sub_name, ok);
 }
 
+// Called from server/unittools.c, see port-patches/. As Freeciv's own setting
+// "unitwaittime", but only for the orders of a person: not for the AI, which moves in the
+// first moment of a turn, nor for a route that goes on at the change of the turn. It is
+// also not in the saved game, where it would slow down somebody who plays on alone.
+int freeciv3ds_unit_rest(const struct unit *punit);
+int freeciv3ds_unit_rest(const struct unit *punit)
+{
+    const struct player *owner = unit_owner(punit);
+    if (s_unit_rest_s <= 0 || s_acting_id != player_number(owner)
+        || punit->server.action_turn != game.info.turn - 1) {
+        return 0;
+    }
+    int left = s_unit_rest_s - (int)(time(NULL) - punit->server.action_timestamp);
+    if (left > 0) {
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "This unit rests for %d second%s",
+                    left, left == 1 ? "" : "s");
+    }
+    return left;
+}
+
 // Resolve "move punit onto dst" into attack/conquer-city/capture if dst is
 // occupied by someone else, falling back to a plain move otherwise. This is
 // what gives moving into an enemy the standard Freeciv "bump to attack" UX
 // - there is deliberately no separate attack button.
 static void move_or_fight(struct player *pov, struct unit *punit, struct tile *dst)
 {
+    if (freeciv3ds_unit_rest(punit) > 0) {
+        return; // and it stays fortified and keeps its route
+    }
     // A manual D-Pad move overrides any pending goto route -
     // without this, a stale punit->goto_tile/orders list
     // would keep rendering a "ghost" target marker after the player took
@@ -2540,6 +2565,10 @@ void freeciv3ds_process_pending_actions(void)
         }
         s_acting_id = player_number(pov);
         s_notes_of = person;
+        if (s_on_turn >= 0 && s_on_turn != s_acting_id && cmd.kind != CMD_SAVE_GAME) {
+            fc_strlcpy(s_action_notice, "It is not your turn", sizeof(s_action_notice));
+            continue;
+        }
 
         switch (cmd.kind) {
         case CMD_UNIT_MOVE: {
@@ -2555,7 +2584,7 @@ void freeciv3ds_process_pending_actions(void)
         case CMD_UNIT_GOTO: {
             struct unit *punit = game_unit_by_number(cmd.a);
             struct tile *dst_tile = index_to_tile(&(wld.map), cmd.b);
-            if (punit && unit_owner(punit) == pov && dst_tile) {
+            if (punit && unit_owner(punit) == pov && dst_tile && freeciv3ds_unit_rest(punit) <= 0) {
                 // Mirror the client's goto->orders flow (client/goto.c's
                 // make_path_orders()/send_goto_path()) rather than stepping
                 // the unit ourselves: build a path with the server's own
@@ -3199,6 +3228,12 @@ void freeciv_look_as(int player_id)
     }
     s_human_id = player_id;
     s_notes_of = s_events_of = person;
+}
+
+void freeciv_set_turn_rules(int only_player, int unit_rest_s)
+{
+    s_on_turn = only_player;
+    s_unit_rest_s = unit_rest_s;
 }
 
 void freeciv_watch_for(int player_id, bool on)

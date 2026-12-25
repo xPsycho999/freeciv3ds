@@ -29,6 +29,7 @@ $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
 gcc -g -O1 -Wall -Itests -I3ds_port/source tests/test_save_job.c 3ds_port/source/save_job.c -o "$OUT/test_save_job"
 gcc -g -O1 -Wall -Itests/preview -I3ds_port/source tests/test_map_anim.c 3ds_port/source/map_anim.c \
     3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_map_anim"
+gcc -g -O1 -Wall -Wextra -fsanitize=address,undefined -I3ds_port/source tests/test_turns.c 3ds_port/source/turns.c -o "$OUT/test_turns"
 gcc -g -O1 -Wall -Wextra -fsanitize=address,undefined -I3ds_port/source tests/test_net_link.c \
     3ds_port/source/net_link.c -o "$OUT/test_net_link"
 gcc -g -O1 -Wall -I3ds_port/source tests/test_perf.c 3ds_port/source/perf_log.c -o "$OUT/test_perf"
@@ -103,6 +104,8 @@ echo "== city ui: $("$OUT/test_city_ui" | tail -3 | tr '\n' ' ')"
 "$OUT/test_city_ui" > /dev/null || status=1
 echo "== spaceship: $("$OUT/test_spaceship" | tail -3 | tr '\n' ' ')"
 "$OUT/test_spaceship" > /dev/null || status=1
+echo "== turns: $("$OUT/test_turns" 2>&1 | tail -3 | tr '\n' ' ')"
+"$OUT/test_turns" > /dev/null 2>&1 || status=1
 echo "== net link: $("$OUT/test_net_link" 2>&1 | tail -3 | tr '\n' ' ')"
 "$OUT/test_net_link" > /dev/null 2>&1 || status=1
 echo "== hotseat ui: $("$OUT/test_hotseat_ui" | tail -3 | tr '\n' ' ')"

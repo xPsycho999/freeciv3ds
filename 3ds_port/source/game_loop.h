@@ -863,6 +863,10 @@ void freeciv_look_as(int player_id);
 // Keeps the moves and fights that this person sees for freeciv_take_unit_event().
 // The pov player always gets them.
 void freeciv_watch_for(int player_id, bool on);
+// only_player: orders of other people do nothing, -1 if everybody may move.
+// unit_rest_s: so many seconds after its last move a unit rests, if a new turn began in
+// between. 0 is off. See turns.h. Only while the server is parked.
+void freeciv_set_turn_rules(int only_player, int unit_rest_s);
 
 typedef enum {
     CMD_UNIT_MOVE,        // a=unit_id, b=direction8

@@ -423,7 +423,7 @@ index 015749b..3a6cb2c 100644
  
    combat.attacker_unit_id = pattacker->id;
 diff --git a/server/unittools.c b/server/unittools.c
-index bb1b21b..e65f695 100644
+index bb1b21b..145a1b5 100644
 --- a/server/unittools.c
 +++ b/server/unittools.c
 @@ -3700,6 +3700,13 @@ static void wakeup_neighbor_sentries(struct unit *punit)
@@ -462,6 +462,32 @@ index bb1b21b..e65f695 100644
    }
  
    /* Do not pass 'punit' to unit_make_contact(), as it
+@@ -5042,6 +5064,12 @@ void unit_list_refresh_vision(struct unit_list *punitlist)
+   Used to implement the game rule controlled by the unitwaittime setting.
+   Notifies the unit owner if the unit is unable to act.
+ **************************************************************************/
++#if defined(__3DS__) || defined(FC3DS_TEST)
++/* 3DS: seconds that a unit must still rest, implemented in
++ * 3ds_port/source/game_loop.c. */
++extern int freeciv3ds_unit_rest(const struct unit *punit);
++#endif
++
+ bool unit_can_do_action_now(const struct unit *punit)
+ {
+   time_t dt;
+@@ -5050,6 +5078,12 @@ bool unit_can_do_action_now(const struct unit *punit)
+     return FALSE;
+   }
+ 
++#if defined(__3DS__) || defined(FC3DS_TEST)
++  if (freeciv3ds_unit_rest(punit) > 0) {
++    return FALSE;
++  }
++#endif
++
+   if (game.server.unitwaittime <= 0) {
+     return TRUE;
+   }
 diff --git a/utility/shared.h b/utility/shared.h
 index 42a7777..d623d4e 100644
 --- a/utility/shared.h
