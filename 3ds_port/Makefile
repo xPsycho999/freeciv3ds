@@ -48,6 +48,9 @@ CFLAGS	:=	-g -Wall -O2 -mword-relocations \
 			-ffunction-sections -fno-short-enums \
 			$(ARCH)
 
+# The main thread has a stack of 32 KB, so big arrays must be static.
+CFLAGS	+=	-Werror=frame-larger-than=8192
+
 CFLAGS	+=	$(INCLUDE) -D__3DS__
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11

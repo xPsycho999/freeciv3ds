@@ -22,7 +22,7 @@ for d in . utility common common/aicore common/networking common/scriptcore serv
   INC="$INC -I$FC/$d -I$NB/$d"
 done
 CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST $INC"
-$CC -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
+$CC -Werror=frame-larger-than=8192 -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
 $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \

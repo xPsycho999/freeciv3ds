@@ -276,7 +276,7 @@ void get_game_result(GameResult *out)
         }
     }
 
-    ScoreLine all[MAX_NUM_PLAYER_SLOTS];
+    static ScoreLine all[MAX_NUM_PLAYER_SLOTS]; // 55 KB, more than the main thread's stack
     int total = 0;
     players_iterate(pplayer) {
         if (is_barbarian(pplayer) || total >= MAX_NUM_PLAYER_SLOTS) {
