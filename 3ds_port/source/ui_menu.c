@@ -27,6 +27,9 @@ static bool menu_touch(int px, int py, bool dev)
         s_scroll = 0;
         s_load_list = true;
     }
+    if (py >= STARTMENU_OPT_Y && py < STARTMENU_OPT_Y + STARTMENU_BTN_H) {
+        panel_open_options(false);
+    }
     return false;
 }
 
@@ -46,6 +49,13 @@ static bool load_list_touch(int py)
 
 bool menu_input(u32 kDown, u32 kHeld)
 {
+    if (ui.mode == UI_OPTIONS) {
+        // The options panel, opened from this menu. Its touch can close it,
+        // so the keys are only passed on while it is still open.
+        if (kDown & KEY_TOUCH) panel_touch();
+        if (ui.mode == UI_OPTIONS) panel_keys(kDown);
+        return false;
+    }
     if (kDown & KEY_TOUCH) {
         touchPosition touch;
         hidTouchRead(&touch);
@@ -65,12 +75,18 @@ bool menu_input(u32 kDown, u32 kHeld)
 
 void menu_draw_top(AudioStatus audio)
 {
+    if (ui.mode == UI_OPTIONS) {
+        panel_draw_top();
+        return;
+    }
     render_start_top(audio);
 }
 
 void menu_draw_bottom(void)
 {
-    if (s_load_list) {
+    if (ui.mode == UI_OPTIONS) {
+        panel_draw_bottom();
+    } else if (s_load_list) {
         render_load_picker(s_files, s_file_count, s_scroll);
     } else {
         render_start_menu();

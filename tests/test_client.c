@@ -15,8 +15,10 @@
 
 #include "actions.h"
 #include "city.h"
+#include "citytools.h"
 #include "extras.h"
 #include "game.h"
+#include "improvement.h"
 #include "map.h"
 #include "player.h"
 #include "srv_main.h"
@@ -26,6 +28,9 @@
 #include "unittools.h"
 
 #include "game_loop.h"
+#include "minimap_frame.h"
+#include "options.h"
+#include "view.h"
 
 extern void client_process_pending_actions(void);
 extern struct player *get_pov_player(void);
@@ -169,6 +174,101 @@ static void test_found_city(struct player *pov, struct tile *home, int x, int y)
     }
 }
 
+// A land tile with no city and no units, or NULL.
+static struct tile *empty_land_tile(void)
+{
+    struct tile *found = NULL;
+    whole_map_iterate(&(wld.map), ptile) {
+        if (!found && !is_ocean_tile(ptile) && !tile_city(ptile)
+            && !unit_list_size(ptile->units)) {
+            found = ptile;
+        }
+    } whole_map_iterate_end;
+    return found;
+}
+
+// What the client reads of a city: its style, picture, walls and units. The
+// home city is checked for its style. A second city, on a tile of its own, is
+// used for the rest, and removed again.
+static void test_city_tiles(struct player *pov, struct tile *home)
+{
+    int x, y;
+    TileInfo info;
+    index_to_native_pos(&x, &y, tile_index(home));
+    get_tile_info(x, y, &info);
+    CHECK(info.city_id >= 0, "no city on the home tile");
+    CHECK(!strncmp(info.city_style, "city.", 5), "the home city's style is \"%s\"",
+          info.city_style);
+
+    struct tile *ptile = empty_land_tile();
+    struct unit_type *warriors = unit_type_by_rule_name("Warriors");
+    CHECK(ptile && warriors, "no empty land tile or no Warriors for the city tests");
+    if (!ptile || !warriors) {
+        return;
+    }
+    create_city(pov, ptile, "3DS Test", pov);
+    struct city *pcity = tile_city(ptile);
+    CHECK(pcity != NULL, "create_city() made no city");
+    if (!pcity) {
+        return;
+    }
+    index_to_native_pos(&x, &y, tile_index(ptile));
+
+    get_tile_info(x, y, &info);
+    CHECK(!info.city_occupied, "an empty city reports units");
+    struct unit *punit = create_unit(pov, ptile, warriors, 0, pcity->id, 0);
+    CHECK(punit != NULL, "create_unit() made no unit in the test city");
+    get_tile_info(x, y, &info);
+    CHECK(info.city_occupied, "a city with a unit reports none");
+
+    // The picture steps up at sizes 4, 8, 12 and 16 in classic.
+    static const int sizes[4] = { 4, 8, 12, 16 };
+    int image[4];
+    for (int i = 0; i < 4; i++) {
+        city_size_set(pcity, sizes[i]);
+        get_tile_info(x, y, &info);
+        image[i] = info.city_image;
+    }
+    CHECK(image[0] < image[1] && image[1] < image[2] && image[2] < image[3],
+          "city_image doesn't grow with the size: %d, %d, %d, %d",
+          image[0], image[1], image[2], image[3]);
+
+    get_tile_info(x, y, &info);
+    bool walls_before = info.city_walls;
+    city_add_improvement(pcity, improvement_by_rule_name("City Walls"));
+    get_tile_info(x, y, &info);
+    CHECK(!walls_before && info.city_walls, "City Walls don't show on the city tile");
+
+    if (punit) {
+        wipe_unit(punit, ULR_DISBANDED, NULL);
+    }
+    remove_city(pcity);
+}
+
+// get_tile_water(): land has none, Ocean is shallow and Deep Ocean is deep.
+static void test_water(void)
+{
+    int ocean = 0, deep = 0, land = 0, wrong = 0;
+    whole_map_iterate(&(wld.map), ptile) {
+        int x, y;
+        index_to_native_pos(&x, &y, tile_index(ptile));
+        WaterDepth water = get_tile_water(x, y);
+        if (!is_ocean_tile(ptile)) {
+            land++;
+            wrong += water != WATER_NONE;
+        } else if (!strcmp(terrain_rule_name(tile_terrain(ptile)), "Ocean")) {
+            ocean++;
+            wrong += water != WATER_SHALLOW;
+        } else if (!strcmp(terrain_rule_name(tile_terrain(ptile)), "Deep Ocean")) {
+            deep++;
+            wrong += water != WATER_DEEP;
+        }
+    } whole_map_iterate_end;
+    CHECK(land > 0 && ocean > 0, "the map has %d land and %d Ocean tiles", land, ocean);
+    CHECK(wrong == 0, "get_tile_water() is wrong on %d tiles", wrong);
+    printf("  water: %d land, %d Ocean, %d Deep Ocean tiles\n", land, ocean, deep);
+}
+
 static bool save_exists(const char *file)
 {
     return access(file, F_OK) == 0;
@@ -228,6 +328,185 @@ static void test_message_history(void)
     printf("  message history: %d lines\n", n);
 }
 
+// --- options.c: no game needed, runs before the games start -----------------
+
+static void write_bytes(const char *path, const char *data, size_t len)
+{
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL, "can't write %s", path);
+    if (f) {
+        fwrite(data, 1, len, f);
+        fclose(f);
+    }
+}
+
+static void write_text(const char *path, const char *text)
+{
+    write_bytes(path, text, strlen(text));
+}
+
+// The file's text, in a static buffer that the next call overwrites.
+static const char *read_text(const char *path)
+{
+    static char buf[4096];
+    buf[0] = '\0';
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[n] = '\0';
+        fclose(f);
+    }
+    return buf;
+}
+
+static int count_of(const char *text, const char *word)
+{
+    int n = 0;
+    for (const char *p = strstr(text, word); p; p = strstr(p + 1, word)) {
+        n++;
+    }
+    return n;
+}
+
+static void test_options(void)
+{
+    const char *home = getenv("HOME") ? getenv("HOME") : ".";
+    char path[256];
+    snprintf(path, sizeof(path), "%s/options-test.txt", home);
+    Options o;
+
+    remove(path);
+    options_load_from(path, &o);
+    CHECK(o.iso_view, "a missing file doesn't give the default view");
+
+    o.iso_view = false;
+    CHECK(options_save_to(path, &o), "saving the options failed");
+    options_load_from(path, &o);
+    CHECK(!o.iso_view, "overhead doesn't survive a save and load");
+    o.iso_view = true;
+    options_save_to(path, &o);
+    options_load_from(path, &o);
+    CHECK(o.iso_view, "iso doesn't survive a save and load");
+
+    // Other keys, comments and a line with spaces around '=' stay as they are.
+    write_text(path, "volume=7\n# note = 3\nview=overhead\nzoom=fast\n");
+    options_load_from(path, &o);
+    CHECK(!o.iso_view, "view=overhead isn't read");
+    o.iso_view = true;
+    CHECK(options_save_to(path, &o), "saving over a file with other keys failed");
+    const char *text = read_text(path);
+    CHECK(strstr(text, "volume=7\n") && strstr(text, "# note = 3\n")
+          && strstr(text, "zoom=fast\n"),
+          "a save lost a key it doesn't know: \"%s\"", text);
+    CHECK(count_of(text, "view=") == 1 && strstr(text, "view=iso\n"),
+          "the view line is wrong after a save: \"%s\"", text);
+
+    // A broken file gives the defaults, and a tidy one is read anyway.
+    write_text(path, "garbage without equals\n=\nview\nview=bogus\n");
+    options_load_from(path, &o);
+    CHECK(o.iso_view, "a broken file doesn't give the default view");
+    write_text(path, "  view = overhead  \r\n");
+    options_load_from(path, &o);
+    CHECK(!o.iso_view, "view=overhead with spaces and CRLF isn't read");
+
+    // A last line without a newline must not join the view line.
+    write_text(path, "volume=7");
+    o.iso_view = false;
+    options_save_to(path, &o);
+    CHECK(!strcmp(read_text(path), "volume=7\nview=overhead\n"),
+          "no newline after the last line: \"%s\"", read_text(path));
+
+    // Too big to read whole: the file must stay as it is.
+    static char big[70000];
+    memset(big, 'x', sizeof(big));
+    write_bytes(path, big, sizeof(big));
+    CHECK(!options_save_to(path, &o), "a file too big to read was overwritten");
+    CHECK(read_text(path)[0] == 'x' && access(path, F_OK) == 0, "the big file changed");
+    remove(path);
+}
+
+// --- minimap_frame.h: pure arithmetic, no game needed ------------------------
+
+static bool near(float a, float b)
+{
+    return fabsf(a - b) < 1e-3f;
+}
+
+static void test_minimap_frame(void)
+{
+    FrameLine l = { 2, 3, 8, 5 };
+    CHECK(minimap_clip(&l, 10, 10) && near(l.x1, 2) && near(l.x2, 8) && near(l.y2, 5),
+          "a line inside the map is changed");
+
+    l = (FrameLine){ -4, 5, 4, 5 };
+    CHECK(minimap_clip(&l, 10, 10) && near(l.x1, 0) && near(l.x2, 4) && near(l.y1, 5),
+          "a line across the left edge isn't cut at x = 0");
+
+    l = (FrameLine){ -2, -2, 2, 2 };
+    CHECK(minimap_clip(&l, 10, 10) && near(l.x1, 0) && near(l.y1, 0) && near(l.x2, 2)
+          && near(l.y2, 2), "a diagonal through the corner isn't cut to the map");
+
+    l = (FrameLine){ -4, 12, 4, 12 };
+    CHECK(!minimap_clip(&l, 10, 10), "a line below the map is kept");
+    l = (FrameLine){ -5, 3, -1, 7 };
+    CHECK(!minimap_clip(&l, 10, 10), "a line left of the map is kept");
+
+    // A square inside the map is four lines, and nothing else.
+    const float inside[4][2] = { { 2, 2 }, { 4, 2 }, { 4, 4 }, { 2, 4 } };
+    FrameLine out[FRAME_MAX_LINES];
+    CHECK(minimap_frame(inside, 10, 10, false, false, out, FRAME_MAX_LINES) == 4,
+          "a square inside the map isn't four lines");
+
+    // Top edge crosses the right side of a wrapping map: it is drawn on both
+    // sides, and the right edge comes back at x = 2.
+    const float wrap[4][2] = { { 8, 2 }, { 12, 2 }, { 12, 4 }, { 8, 4 } };
+    int n = minimap_frame(wrap, 10, 10, true, false, out, FRAME_MAX_LINES);
+    int outside = 0, wrapped_left = 0;
+    for (int i = 0; i < n; i++) {
+        outside += out[i].x1 < -1e-3f || out[i].x1 > 10.001f || out[i].x2 < -1e-3f
+                   || out[i].x2 > 10.001f || out[i].y1 < -1e-3f || out[i].y1 > 10.001f
+                   || out[i].y2 < -1e-3f || out[i].y2 > 10.001f;
+        wrapped_left += near(out[i].x1, 0) && near(out[i].y1, 2);
+    }
+    CHECK(n == 6, "a wrapping edge gives %d lines, not 6", n);
+    CHECK(outside == 0, "%d frame lines leave the map", outside);
+    CHECK(wrapped_left == 1, "the part that comes back on the left is missing");
+
+    // The same corners on a map that doesn't wrap: the right edge lies outside
+    // and is dropped, the top and bottom edges are cut at x = 10.
+    n = minimap_frame(wrap, 10, 10, false, false, out, FRAME_MAX_LINES);
+    CHECK(n == 3 && out[0].x2 <= 10.001f, "a map without wrapping draws past its edge (%d lines)", n);
+}
+
+static void test_minimap_iso(void)
+{
+    ViewMode saved = g_view;
+    g_view = VIEW_ISO;
+    int bad = 0;
+    // The centre of a tile's box is the middle of its square.
+    for (int x = -3; x <= 3; x++) {
+        for (int y = -3; y <= 3; y++) {
+            int wx, wy;
+            view_tile_to_world(x, y, &wx, &wy);
+            float fx, fy;
+            minimap_iso_tile(wx + ISO_TILE_W / 2.0f, wy + ISO_TILE_H / 2.0f, &fx, &fy);
+            bad += !near(fx, x + 0.5f) || !near(fy, y + 0.5f);
+        }
+    }
+    // The floor of the float position is the tile that view_world_to_tile() picks.
+    for (int wx = -200; wx < 200; wx += 7) {
+        for (int wy = -200; wy < 200; wy += 5) {
+            float fx, fy;
+            minimap_iso_tile(wx, wy, &fx, &fy);
+            int tx, ty;
+            view_world_to_tile(wx, wy, &tx, &ty);
+            bad += (int)floorf(fx) != tx || (int)floorf(fy) != ty;
+        }
+    }
+    CHECK(bad == 0, "%d points where the float tile and the tile disagree", bad);
+    g_view = saved;
+}
+
 static void finish(void)
 {
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
@@ -263,6 +542,8 @@ void freeciv3ds_process_pending_actions(void)
                   "no message for a unit without an X action");
         }
         test_found_city(pov, home, x, y);
+        test_city_tiles(pov, home);
+        test_water();
         test_save_names();
     } else {
         check_messages();
@@ -285,6 +566,9 @@ int main(int argc, char **argv)
 {
     s_turns = atoi(argv[2]);
     setvbuf(stdout, NULL, _IOLBF, 0);
+    test_options();
+    test_minimap_frame();
+    test_minimap_iso();
     srv_init();
     init_game_seed();
     srvarg.ruleset = "classic"; // as in fc3ds_server.c

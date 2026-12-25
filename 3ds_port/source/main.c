@@ -7,6 +7,7 @@
 
 #include "game_loop.h"
 #include "fc3ds_server.h"
+#include "options.h"
 #include "render.h"
 #include "render_iso.h"
 #include "view.h"
@@ -201,7 +202,11 @@ int main(int argc, char* argv[])
         }
     }
 
-    // Without its sprites there is no isometric map, so use the overhead one.
+    // The saved choice sets the view. Without the sprites there is no isometric
+    // map, so the overhead one is used for this run only: g_options keeps the
+    // choice, and options_save() never writes the fallback.
+    options_load();
+    g_view = g_options.iso_view ? VIEW_ISO : VIEW_OVERHEAD;
     if (!render_iso_init()) {
         g_view = VIEW_OVERHEAD;
     }

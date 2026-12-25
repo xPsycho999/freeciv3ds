@@ -62,13 +62,15 @@ typedef enum {
     ACTIONBAR_DIP,
     ACTIONBAR_MSG,
     ACTIONBAR_SAV,
+    ACTIONBAR_OPT,  // the options panel
     ACTIONBAR_GOTO, // only does something while a unit is armed
     ACTIONBAR_COUNT
 } ActionBarButton;
 
-// Seven buttons fill the 240px height: 7 * 29 + 6 * 4 = 227, from y=6 to 233.
+// Eight buttons fill the 240px height: 8 * 25 + 7 * 4 = 228, from y=6 to 233.
+// A taller button would not fit: 8 * 29 + 7 * 4 = 260.
 #define ACTIONBAR_BTN_W    32
-#define ACTIONBAR_BTN_H    29
+#define ACTIONBAR_BTN_H    25
 #define ACTIONBAR_GAP      4
 #define ACTIONBAR_X        (320 - ACTIONBAR_BTN_W)
 #define ACTIONBAR_Y(i)     (6 + (i) * (ACTIONBAR_BTN_H + ACTIONBAR_GAP))
@@ -231,8 +233,10 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
 #define STARTMENU_BTN_W   200
 #define STARTMENU_BTN_H   40
 #define STARTMENU_BTN_X   ((320 - STARTMENU_BTN_W) / 2)
-#define STARTMENU_NEW_Y   80
-#define STARTMENU_LOAD_Y  (STARTMENU_NEW_Y + STARTMENU_BTN_H + 20)
+// Three buttons: the last one ends at y=216, above the "Tap to choose" hint.
+#define STARTMENU_NEW_Y   64
+#define STARTMENU_LOAD_Y  (STARTMENU_NEW_Y + STARTMENU_BTN_H + 16)
+#define STARTMENU_OPT_Y   (STARTMENU_LOAD_Y + STARTMENU_BTN_H + 16)
 
 void render_start_menu(void);
 // Top screen of the start menu and load picker: says why there is no sound, if so.
@@ -242,5 +246,14 @@ void render_start_top(AudioStatus audio);
 // applies to it too.
 #define MAX_SAVE_FILES 32
 void render_load_picker(const SaveFile *files, int n, int scroll);
+
+// ---- Options panel (ui_panels.c builds the rows) ----
+typedef struct {
+    char text[64];
+    bool available; // false: drawn grey, and a tap does nothing
+} OptionLine;
+
+void render_options_top(void);
+void render_options_panel(const OptionLine *lines, int n);
 
 #endif // RENDER_H

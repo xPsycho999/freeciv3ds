@@ -25,6 +25,8 @@ CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST
 $CC -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
 $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
+$CC -c 3ds_port/source/view.c -o "$OUT/view.o"
+$CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
 # These two replace the library's copies, which were built without the hooks.
 $CC -c "$FC/server/sernet.c" -o "$OUT/sernet.o"

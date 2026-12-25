@@ -3,7 +3,10 @@
 #include <stdio.h>
 
 #include "game_loop.h"
+#include "options.h"
 #include "render.h"
+#include "render_iso.h"
+#include "view.h"
 
 // Each panel has its own section below: its data, saved by refresh() for
 // drawing, and its functions. PANELS at the end ties them together. The
@@ -430,6 +433,98 @@ static void messages_draw_bottom(void)
     render_messages_panel(s_message_count, ui.scroll);
 }
 
+// --- Options ----------------------------------------------------------------
+// One entry for each option. A new option is one more entry in OPTION_ROWS.
+typedef struct {
+    void (*label)(char *out, size_t n);
+    bool (*available)(void); // false: drawn grey, and a tap does nothing
+    void (*tap)(void);
+} OptionRow;
+
+// False in the start menu: there is no camera, and no tile to keep in view.
+static bool s_options_in_game = false;
+
+static void view_label(char *out, size_t n)
+{
+    snprintf(out, n, "Map view: %s%s", g_options.iso_view ? "Isometric" : "Overhead",
+             render_iso_ready() ? "" : " (sprites missing)");
+}
+
+static bool view_available(void)
+{
+    return render_iso_ready();
+}
+
+static void view_tap(void)
+{
+    ViewMode next = g_options.iso_view ? VIEW_OVERHEAD : VIEW_ISO;
+    int tile_x = 0, tile_y = 0;
+    if (s_options_in_game) {
+        // The new view draws the map in another way. Keep the tile that is
+        // in the middle of the screen in the middle.
+        view_world_to_tile(ui.cam_x + 160, ui.cam_y + 120, &tile_x, &tile_y);
+    }
+    g_options.iso_view = !g_options.iso_view;
+    g_view = next;
+    if (s_options_in_game) {
+        view_center_camera(tile_x, tile_y, &ui.cam_x, &ui.cam_y);
+    }
+    if (!options_save()) {
+        printf("Options: could not write the options file\n");
+        fflush(stdout);
+    }
+}
+
+static const OptionRow OPTION_ROWS[] = {
+    { view_label, view_available, view_tap },
+};
+#define OPTION_ROW_COUNT ((int)(sizeof(OPTION_ROWS) / sizeof(OPTION_ROWS[0])))
+
+void panel_open_options(bool in_game)
+{
+    ui.mode = UI_OPTIONS;
+    ui.scroll = 0;
+    s_options_in_game = in_game;
+}
+
+static void options_keys(u32 kDown)
+{
+    if (kDown & KEY_B) close_panel();
+}
+
+static void options_touch(int px, int py)
+{
+    (void)px; // every row takes the whole width
+    if (py >= PANEL_FOOTER_Y) {
+        close_panel();
+        return;
+    }
+    int row = hit_test_scroll_list(py, 0, OPTION_ROW_COUNT);
+    if (row >= 0 && OPTION_ROWS[row].available()) {
+        OPTION_ROWS[row].tap();
+    }
+}
+
+static void options_refresh(void)
+{
+    // Nothing here comes from the game, so the start menu can use the panel.
+}
+
+static void options_draw_top(void)
+{
+    render_options_top();
+}
+
+static void options_draw_bottom(void)
+{
+    OptionLine lines[OPTION_ROW_COUNT];
+    for (int i = 0; i < OPTION_ROW_COUNT; i++) {
+        OPTION_ROWS[i].label(lines[i].text, sizeof(lines[i].text));
+        lines[i].available = OPTION_ROWS[i].available();
+    }
+    render_options_panel(lines, OPTION_ROW_COUNT);
+}
+
 // ----------------------------------------------------------------------------
 typedef struct {
     void (*keys)(u32 kDown);
@@ -450,6 +545,8 @@ static const Panel PANELS[] = {
                         diplomacy_draw_top, diplomacy_draw_bottom },
     [UI_MESSAGES]   = { messages_keys, messages_touch, messages_refresh,
                         messages_draw_top, messages_draw_bottom },
+    [UI_OPTIONS]    = { options_keys, options_touch, options_refresh,
+                        options_draw_top, options_draw_bottom },
 };
 
 void open_panel(UiMode mode)
