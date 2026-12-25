@@ -568,6 +568,26 @@ static void test_ship_port(struct player *pov)
     clear_coast();
 }
 
+// A refused step always says something, and B puts units to sleep that can't fortify.
+static void test_ship_refusals(struct player *pov)
+{
+    struct unit *ship = spawn(pov, s_sea, "Trireme");
+    const char *n = dpad_to(ship, s_land);
+    CHECK(at(ship, s_sea, NULL) && !strcmp(n, "The Trireme can't go there"),
+          "a ship onto land: \"%s\"", n);
+    freeciv_request_unit_action(ship->id, UNIT_ACTION_FORTIFY_SENTRY);
+    client_process_pending_actions();
+    CHECK(ship->activity == ACTIVITY_SENTRY, "B doesn't put a ship on sentry");
+
+    struct unit *a = spawn(pov, s_land, "Warriors");
+    dpad_to(a, s_sea);
+    freeciv_request_unit_action(a->id, UNIT_ACTION_FORTIFY_SENTRY);
+    client_process_pending_actions();
+    CHECK(at(a, s_sea, ship) && a->activity == ACTIVITY_SENTRY,
+          "B doesn't put a passenger on sentry");
+    clear_coast();
+}
+
 // Case 6: Goto.
 static void test_ship_goto(struct player *pov)
 {
@@ -680,10 +700,13 @@ static void test_ships(struct player *pov)
     }
     test_ship_trip(pov);
     test_ship_port(pov);
+    test_ship_refusals(pov);
     test_ship_goto(pov);
     test_ship_trouble(pov);
     test_ship_info(pov);
     unpaint_coast();
+}
+
 // --- Declaring war and ending treaties ---------------------------------------
 
 static struct player *first_ai(struct player *pov)

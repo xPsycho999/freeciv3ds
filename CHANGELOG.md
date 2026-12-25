@@ -9,11 +9,16 @@ New:
 - **Options** on the start menu and as OPT on the action bar. They switch between the isometric and the
   overhead map, and are kept in `sdmc:/3ds/freeciv/options.txt`.
 - **D-Pad option** for the isometric map: up is north on the map, as before, or straight up on the screen.
+- **Ships:** X boards a ship in the same city, or leaves it. The top screen shows the cargo of a ship, and
+  which ship a unit is aboard.
+- **Declare war:** a button in the treaty screen ends peace, a ceasefire or an alliance, after a question.
 
 Fixed:
 
 - The D-Pad didn't move units that were fortified, on sentry or working, though Goto did. It now wakes
   them first. A unit without moves left says so.
+- A move or Goto that isn't possible now says so, such as "The Trireme is full" or "No route there".
+- B did nothing on ships. It now puts them on sentry.
 - Closing a panel with a tap also selected the map tile below it, which deselected the unit.
 
 For developers: `scripts/preview.sh` draws the client's screens into PNG files on a PC.

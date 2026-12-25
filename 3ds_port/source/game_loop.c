@@ -636,21 +636,25 @@ static void move_or_fight(struct player *pov, struct unit *punit, struct tile *d
     int unit_id = punit->id;
     struct tile *src = unit_tile(punit);
     if (!unit_move_handling(punit, dst, TRUE) && game_unit_by_number(unit_id)
-        && unit_tile(punit) == src) {
-        explain_refusal(pov, punit, dst);
+        && unit_tile(punit) == src && !explain_refusal(pov, punit, dst)) {
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "The %s can't go there",
+                    unit_rule_name(punit));
     }
 }
 
 // UNIT_ACTION_FORTIFY_SENTRY: Fortify if not already fortified/fortifying,
 // else Sentry. unit_activity_handling() silently no-ops if the activity
-// isn't valid for this unit (e.g. a naval unit can't fortify) - no need to
-// pre-check here.
+// isn't valid for this unit. Ships and passengers at sea can't fortify, so
+// they go on sentry at once.
 static void do_fortify_sentry(struct unit *punit)
 {
     if (punit->activity == ACTIVITY_FORTIFIED || punit->activity == ACTIVITY_FORTIFYING) {
         unit_activity_handling(punit, ACTIVITY_SENTRY, ACTION_NONE);
     } else {
         unit_activity_handling(punit, ACTIVITY_FORTIFYING, activity_default_action(ACTIVITY_FORTIFYING));
+        if (punit->activity == ACTIVITY_IDLE) {
+            unit_activity_handling(punit, ACTIVITY_SENTRY, ACTION_NONE);
+        }
     }
 }
 

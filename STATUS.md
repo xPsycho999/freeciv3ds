@@ -28,6 +28,7 @@ confirmed the same day.
 Not verified on hardware:
 
 - The "Screen" setting of the D-Pad option. It works in Azahar.
+- Ship transport, and declaring war. Both pass the PC tests with the real engine.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never

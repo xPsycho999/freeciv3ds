@@ -41,9 +41,11 @@ This page describes the current source. The latest release is v0.3.0. What is ne
   D-Pad moves it (8 directions, corner = diagonal) and wakes it if it is fortified or working, moving into an enemy attacks/conquers. **Multi-turn
   goto**: arm a unit, tap **GOTO**, tap a destination — the engine's own pathfinder routes it and
   continues across turns until it arrives.
+- **Ships** — a unit boards by moving onto a ship next to the coast, or with **X** when both are in the
+  same city. Move the ship, tap it again to select a passenger, and move the passenger ashore.
 - **City & civilization management** — tap a city for its production / buy / worklist / garrison
   screen; a touch action bar opens Research (with a tech-tree view), tax rates, Government (with
-  revolutions), and Diplomacy (propose / accept / cancel treaties with the AI).
+  revolutions), and Diplomacy (treaties with the AI, and declaring war).
 - **Save / Load** on demand to the SD card under a name you choose, plus autosaves, with a
   newest-first load picker.
 - **Audio** — background music plus sound effects for movement, combat, and your own civ's events.
@@ -141,7 +143,7 @@ thread to a spare core; on older hardware both are skipped.
 | Touch | Select a tile / your unit; tap a city to open it; drive all menus |
 | D-Pad / Circle Pad | Move the armed unit / pan the camera. Up is north on the map; Options can make it straight up on the screen |
 | A | End Turn |
-| B / X / Y | Fortify-Sentry / context action (found city, build road…) / disband |
+| B / X / Y | Fortify-Sentry / context action (found city, build road, board a ship…) / disband |
 | L / R | Research / tax-rate panels |
 | SELECT | Re-center on your units |
 | Action bar (touch) | Research, Rates, Government, Diplomacy, Messages, Save, Options, Goto |
