@@ -26,7 +26,9 @@
 #include "unittools.h"
 
 #include "game_loop.h"
+#include "minimap_frame.h"
 #include "options.h"
+#include "view.h"
 
 extern void client_process_pending_actions(void);
 extern struct player *get_pov_player(void);
@@ -326,6 +328,88 @@ static void test_options(void)
     remove(path);
 }
 
+// --- minimap_frame.h: pure arithmetic, no game needed ------------------------
+
+static bool near(float a, float b)
+{
+    return fabsf(a - b) < 1e-3f;
+}
+
+static void test_minimap_frame(void)
+{
+    FrameLine l = { 2, 3, 8, 5 };
+    CHECK(minimap_clip(&l, 10, 10) && near(l.x1, 2) && near(l.x2, 8) && near(l.y2, 5),
+          "a line inside the map is changed");
+
+    l = (FrameLine){ -4, 5, 4, 5 };
+    CHECK(minimap_clip(&l, 10, 10) && near(l.x1, 0) && near(l.x2, 4) && near(l.y1, 5),
+          "a line across the left edge isn't cut at x = 0");
+
+    l = (FrameLine){ -2, -2, 2, 2 };
+    CHECK(minimap_clip(&l, 10, 10) && near(l.x1, 0) && near(l.y1, 0) && near(l.x2, 2)
+          && near(l.y2, 2), "a diagonal through the corner isn't cut to the map");
+
+    l = (FrameLine){ -4, 12, 4, 12 };
+    CHECK(!minimap_clip(&l, 10, 10), "a line below the map is kept");
+    l = (FrameLine){ -5, 3, -1, 7 };
+    CHECK(!minimap_clip(&l, 10, 10), "a line left of the map is kept");
+
+    // A square inside the map is four lines, and nothing else.
+    const float inside[4][2] = { { 2, 2 }, { 4, 2 }, { 4, 4 }, { 2, 4 } };
+    FrameLine out[FRAME_MAX_LINES];
+    CHECK(minimap_frame(inside, 10, 10, false, false, out, FRAME_MAX_LINES) == 4,
+          "a square inside the map isn't four lines");
+
+    // Top edge crosses the right side of a wrapping map: it is drawn on both
+    // sides, and the right edge comes back at x = 2.
+    const float wrap[4][2] = { { 8, 2 }, { 12, 2 }, { 12, 4 }, { 8, 4 } };
+    int n = minimap_frame(wrap, 10, 10, true, false, out, FRAME_MAX_LINES);
+    int outside = 0, wrapped_left = 0;
+    for (int i = 0; i < n; i++) {
+        outside += out[i].x1 < -1e-3f || out[i].x1 > 10.001f || out[i].x2 < -1e-3f
+                   || out[i].x2 > 10.001f || out[i].y1 < -1e-3f || out[i].y1 > 10.001f
+                   || out[i].y2 < -1e-3f || out[i].y2 > 10.001f;
+        wrapped_left += near(out[i].x1, 0) && near(out[i].y1, 2);
+    }
+    CHECK(n == 6, "a wrapping edge gives %d lines, not 6", n);
+    CHECK(outside == 0, "%d frame lines leave the map", outside);
+    CHECK(wrapped_left == 1, "the part that comes back on the left is missing");
+
+    // The same corners on a map that doesn't wrap: the right edge lies outside
+    // and is dropped, the top and bottom edges are cut at x = 10.
+    n = minimap_frame(wrap, 10, 10, false, false, out, FRAME_MAX_LINES);
+    CHECK(n == 3 && out[0].x2 <= 10.001f, "a map without wrapping draws past its edge (%d lines)", n);
+}
+
+static void test_minimap_iso(void)
+{
+    ViewMode saved = g_view;
+    g_view = VIEW_ISO;
+    int bad = 0;
+    // The centre of a tile's box is the middle of its square.
+    for (int x = -3; x <= 3; x++) {
+        for (int y = -3; y <= 3; y++) {
+            int wx, wy;
+            view_tile_to_world(x, y, &wx, &wy);
+            float fx, fy;
+            minimap_iso_tile(wx + ISO_TILE_W / 2.0f, wy + ISO_TILE_H / 2.0f, &fx, &fy);
+            bad += !near(fx, x + 0.5f) || !near(fy, y + 0.5f);
+        }
+    }
+    // The floor of the float position is the tile that view_world_to_tile() picks.
+    for (int wx = -200; wx < 200; wx += 7) {
+        for (int wy = -200; wy < 200; wy += 5) {
+            float fx, fy;
+            minimap_iso_tile(wx, wy, &fx, &fy);
+            int tx, ty;
+            view_world_to_tile(wx, wy, &tx, &ty);
+            bad += (int)floorf(fx) != tx || (int)floorf(fy) != ty;
+        }
+    }
+    CHECK(bad == 0, "%d points where the float tile and the tile disagree", bad);
+    g_view = saved;
+}
+
 static void finish(void)
 {
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
@@ -384,6 +468,8 @@ int main(int argc, char **argv)
     s_turns = atoi(argv[2]);
     setvbuf(stdout, NULL, _IOLBF, 0);
     test_options();
+    test_minimap_frame();
+    test_minimap_iso();
     srv_init();
     init_game_seed();
     srvarg.ruleset = "classic"; // as in fc3ds_server.c

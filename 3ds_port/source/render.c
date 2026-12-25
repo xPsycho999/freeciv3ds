@@ -1,7 +1,9 @@
 #include "render.h"
 #include "game_loop.h"
 #include "fc3ds_server.h"
+#include "minimap_frame.h"
 #include "sprites.h"
+#include "view.h"
 #include <citro2d.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -454,6 +456,71 @@ static void draw_hollow_rect(float x, float y, float w, float h, float thickness
     C2D_DrawRectSolid(x + w - thickness, y, 0.5f, thickness, h, color);
 }
 
+// The overhead view: the bottom screen is a rectangle on the square minimap.
+// On a side that doesn't wrap, the rectangle is kept inside the map.
+static void draw_overhead_frame(float dest_x, float dest_y, float S, int cam_x, int cam_y)
+{
+    // Draw camera frustum
+    float viewport_w_tiles = 320.0f / 30.0f;
+    float viewport_h_tiles = 240.0f / 30.0f;
+
+    float tile_cam_x = (float)cam_x / 30.0f;
+    float tile_cam_y = (float)cam_y / 30.0f;
+
+    if (map_wraps_x()) {
+        tile_cam_x = fmodf(tile_cam_x, (float)s_map_w);
+        if (tile_cam_x < 0.0f) tile_cam_x += s_map_w;
+    } else {
+        if (tile_cam_x < 0.0f) tile_cam_x = 0.0f;
+        if (tile_cam_x + viewport_w_tiles > s_map_w) tile_cam_x = s_map_w - viewport_w_tiles;
+    }
+
+    if (map_wraps_y()) {
+        tile_cam_y = fmodf(tile_cam_y, (float)s_map_h);
+        if (tile_cam_y < 0.0f) tile_cam_y += s_map_h;
+    } else {
+        if (tile_cam_y < 0.0f) tile_cam_y = 0.0f;
+        if (tile_cam_y + viewport_h_tiles > s_map_h) tile_cam_y = s_map_h - viewport_h_tiles;
+    }
+
+    u32 frustum_color = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+
+    if (map_wraps_x() && (tile_cam_x + viewport_w_tiles > s_map_w)) {
+        float first_w_tiles = (float)s_map_w - tile_cam_x;
+        float second_w_tiles = viewport_w_tiles - first_w_tiles;
+
+        draw_hollow_rect(dest_x + tile_cam_x * S, dest_y + tile_cam_y * S,
+                         first_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
+        draw_hollow_rect(dest_x, dest_y + tile_cam_y * S,
+                         second_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
+    } else {
+        draw_hollow_rect(dest_x + tile_cam_x * S, dest_y + tile_cam_y * S,
+                         viewport_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
+    }
+}
+
+// The isometric view: the bottom screen is a diamond on the square minimap. Its
+// corners are the corners of the screen, in tile coordinates, as floats.
+static void draw_iso_frame(float dest_x, float dest_y, float S, int cam_x, int cam_y)
+{
+    // Top left, top right, bottom right, bottom left, in world pixels.
+    const float wx[4] = { cam_x, cam_x + 320.0f, cam_x + 320.0f, cam_x };
+    const float wy[4] = { cam_y, cam_y, cam_y + 240.0f, cam_y + 240.0f };
+    float corner[4][2];
+    for (int i = 0; i < 4; i++) {
+        minimap_iso_tile(wx[i], wy[i], &corner[i][0], &corner[i][1]);
+    }
+
+    FrameLine lines[FRAME_MAX_LINES];
+    int n = minimap_frame(corner, (float)s_map_w, (float)s_map_h, map_wraps_x(), map_wraps_y(),
+                          lines, FRAME_MAX_LINES);
+    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    for (int i = 0; i < n; i++) {
+        C2D_DrawLine(dest_x + lines[i].x1 * S, dest_y + lines[i].y1 * S, white,
+                     dest_x + lines[i].x2 * S, dest_y + lines[i].y2 * S, white, 1.5f, 0.5f);
+    }
+}
+
 void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
                        int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y)
 {
@@ -603,42 +670,10 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int s
             }
         }
 
-        // Draw camera frustum
-        float viewport_w_tiles = 320.0f / 30.0f;
-        float viewport_h_tiles = 240.0f / 30.0f;
-
-        float tile_cam_x = (float)cam_x / 30.0f;
-        float tile_cam_y = (float)cam_y / 30.0f;
-
-        if (map_wraps_x()) {
-            tile_cam_x = fmodf(tile_cam_x, (float)s_map_w);
-            if (tile_cam_x < 0.0f) tile_cam_x += s_map_w;
+        if (g_view == VIEW_ISO) {
+            draw_iso_frame(dest_x, dest_y, S, cam_x, cam_y);
         } else {
-            if (tile_cam_x < 0.0f) tile_cam_x = 0.0f;
-            if (tile_cam_x + viewport_w_tiles > s_map_w) tile_cam_x = s_map_w - viewport_w_tiles;
-        }
-
-        if (map_wraps_y()) {
-            tile_cam_y = fmodf(tile_cam_y, (float)s_map_h);
-            if (tile_cam_y < 0.0f) tile_cam_y += s_map_h;
-        } else {
-            if (tile_cam_y < 0.0f) tile_cam_y = 0.0f;
-            if (tile_cam_y + viewport_h_tiles > s_map_h) tile_cam_y = s_map_h - viewport_h_tiles;
-        }
-
-        u32 frustum_color = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
-
-        if (map_wraps_x() && (tile_cam_x + viewport_w_tiles > s_map_w)) {
-            float first_w_tiles = (float)s_map_w - tile_cam_x;
-            float second_w_tiles = viewport_w_tiles - first_w_tiles;
-
-            draw_hollow_rect(dest_x + tile_cam_x * S, dest_y + tile_cam_y * S,
-                             first_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
-            draw_hollow_rect(dest_x, dest_y + tile_cam_y * S,
-                             second_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
-        } else {
-            draw_hollow_rect(dest_x + tile_cam_x * S, dest_y + tile_cam_y * S,
-                             viewport_w_tiles * S, viewport_h_tiles * S, 1.5f, frustum_color);
+            draw_overhead_frame(dest_x, dest_y, S, cam_x, cam_y);
         }
     }
 
