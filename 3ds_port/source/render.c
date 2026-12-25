@@ -2646,3 +2646,194 @@ void render_scores_panel(const GameResult *res)
     }
     p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
 }
+
+// ---- Advisor badge and panel (ui_advice.c) ----
+
+static float draw_text_wrap(float x, float y, float scale, float max_w, float line_h,
+                            u32 color, const char *str)
+{
+    if (!str || !str[0]) {
+        return y;
+    }
+    char line[128];
+    const char *p = str;
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+
+        size_t best = 0;
+        size_t pos = 0;
+        while (p[pos]) {
+            size_t end = pos;
+            while (p[end] && p[end] != ' ') end++;
+            if (end >= sizeof(line)) break;
+            memcpy(line, p, end);
+            line[end] = '\0';
+
+            C2D_Text txt;
+            float w = 0.0f;
+            C2D_TextParse(&txt, g_textBuf, line);
+            C2D_TextOptimize(&txt);
+            C2D_TextGetDimensions(&txt, scale, scale, &w, NULL);
+            if (w <= max_w || best == 0) {
+                best = end;
+                pos = end;
+                while (p[pos] == ' ') pos++;
+                if (w > max_w) break;
+            } else {
+                break;
+            }
+        }
+        if (best == 0) break;
+        memcpy(line, p, best);
+        line[best] = '\0';
+        draw_text_fit(x, y, scale, max_w, color, line);
+        y += line_h;
+        p += best;
+    }
+    return y;
+}
+
+void render_advice_badge(int count, bool urgent)
+{
+    if (count <= 0) {
+        return;
+    }
+    const float Z = 0.9f;
+    u32 bg     = urgent ? C2D_Color32(0x9C, 0x28, 0x28, 0xF0) : C2D_Color32(0x2C, 0x50, 0x80, 0xF0);
+    u32 border = urgent ? C2D_Color32(0xF0, 0x88, 0x78, 0xFF) : C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+
+    C2D_DrawRectSolid(ADVICE_BADGE_X, ADVICE_BADGE_Y, Z, ADVICE_BADGE_W, ADVICE_BADGE_H, bg);
+    C2D_DrawRectSolid(ADVICE_BADGE_X, ADVICE_BADGE_Y, Z, ADVICE_BADGE_W, 2, border);
+
+    char label[16];
+    snprintf(label, sizeof(label), "! %d", count);
+    C2D_Text txt;
+    float scale = 0.55f, w = 0.0f, h = 0.0f;
+    C2D_TextParse(&txt, g_textBuf, label);
+    C2D_TextOptimize(&txt);
+    C2D_TextGetDimensions(&txt, scale, scale, &w, &h);
+    if (w > ADVICE_BADGE_W - 8.0f) {
+        scale *= (ADVICE_BADGE_W - 8.0f) / w;
+        C2D_TextGetDimensions(&txt, scale, scale, &w, &h);
+    }
+    C2D_DrawText(&txt, C2D_WithColor,
+                 ADVICE_BADGE_X + (ADVICE_BADGE_W - w) * 0.5f,
+                 ADVICE_BADGE_Y + (ADVICE_BADGE_H - h) * 0.5f + 1.0f,
+                 Z, scale, scale, white);
+}
+
+void render_advice_top(const Advice *sel, int index, int count)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 dim    = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
+    u32 label  = C2D_Color32(0x8C, 0xA0, 0xB4, 0xFF);
+    u32 gold   = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 red    = C2D_Color32(0xF0, 0x88, 0x78, 0xFF);
+    u32 blue   = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, blue);
+    draw_text(8, 5, 0.85f, white, "Advisor");
+
+    if (count > 0) {
+        char counter[24];
+        snprintf(counter, sizeof(counter), "%d / %d", index + 1, count);
+        draw_text_fit(318, 8, 0.55f, 72.0f, dim, counter);
+    }
+
+    if (!sel || count <= 0) {
+        draw_text(16, 70, 0.55f, dim, "Nothing needs attention right now.");
+        draw_text(16, 218, 0.45f, label, "B: Close");
+        return;
+    }
+
+    bool urgent = sel->kind <= ADVICE_STARVING;
+    draw_text(16, 46, 0.48f, urgent ? red : blue, urgent ? "URGENT" : "NOTE");
+
+    float y = draw_text_wrap(16, 68, 0.68f, 344.0f, 22.0f, white, sel->text);
+    draw_text_wrap(16, y + 10.0f, 0.52f, 344.0f, 18.0f, dim, sel->hint);
+
+    const char *action = "A: Go";
+    switch (sel->target) {
+    case ADVICE_GO_CITY:       action = "A: Open city"; break;
+    case ADVICE_GO_UNIT:       action = "A: Go to unit"; break;
+    case ADVICE_GO_RATES:      action = "A: Open Tax & Science"; break;
+    case ADVICE_GO_RESEARCH:   action = "A: Open Research"; break;
+    case ADVICE_GO_GOVERNMENT: action = "A: Open Government"; break;
+    }
+    draw_text_fit(16, 186, 0.55f, 344.0f, gold, action);
+    draw_text_fit(16, 218, 0.45f, 344.0f, label, "D-Pad: select   A: go   B: Close");
+}
+
+void render_advice_panel(const Advice *items, int n, int scroll, int selected)
+{
+    C2D_TextBufClear(g_textBuf);
+
+    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
+    u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
+    u32 warn   = C2D_Color32(0xF0, 0xA8, 0xA0, 0xFF);
+    u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
+    u32 red    = C2D_Color32(0xE0, 0x48, 0x40, 0xFF);
+    u32 blue   = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    p_text(8, 5, 0.6f, white, "Advisor");
+    if (n > 0) {
+        char total[24];
+        snprintf(total, sizeof(total), "%d item%s", n, n == 1 ? "" : "s");
+        p_text_fit(230, 8, 0.44f, 80.0f, dim, total);
+    }
+
+    p_text(8, 42, 0.45f, dim, "Tap a row, or D-Pad + A");
+    if (n > PANEL_ROWS_VISIBLE) {
+        int last = scroll + PANEL_ROWS_VISIBLE;
+        if (last > n) last = n;
+        char range[48];
+        snprintf(range, sizeof(range), "Rows %d-%d of %d", scroll + 1, last, n);
+        p_text(8, 68, 0.42f, dim, range);
+    }
+
+    if (n <= 0) {
+        p_text_fit(12, PANEL_LIST_Y + 20, 0.5f, 290.0f, dim, "Nothing needs attention.");
+    } else {
+        bool has_bar = n > PANEL_ROWS_VISIBLE;
+        float right_x = has_bar ? 306.0f : 312.0f;
+        float text_max_w = (right_x - 19.0f - 6.0f) * 0.9f;
+
+        for (int i = 0; i < PANEL_ROWS_VISIBLE; i++) {
+            int idx = scroll + i;
+            if (idx >= n) break;
+            const Advice *a = &items[idx];
+            float y = PANEL_LIST_Y + i * PANEL_ROW_H;
+            bool is_sel = (idx == selected);
+            bool urgent = a->kind <= ADVICE_STARVING;
+
+            if (is_sel) {
+                p_rect(4, y, 0.0f, right_x, PANEL_ROW_H - 2, steel);
+                p_rect(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
+            }
+            p_rect(10, y + 3, 0.0f, 4, PANEL_ROW_H - 8, urgent ? red : blue);
+            u32 color = is_sel ? accent : (urgent ? warn : white);
+            p_text_fit(19, y + 2, 0.45f, text_max_w, color, a->text);
+        }
+
+        if (has_bar) {
+            float track_h = PANEL_ROW_H * PANEL_ROWS_VISIBLE - 2;
+            float thumb_h = track_h * PANEL_ROWS_VISIBLE / n;
+            if (thumb_h < 12.0f) thumb_h = 12.0f;
+            float max_scroll = n - PANEL_ROWS_VISIBLE;
+            float thumb_y = PANEL_LIST_Y + (track_h - thumb_h) * (scroll / max_scroll);
+            p_rect(313, PANEL_LIST_Y, 0.0f, 4, track_h, C2D_Color32(0x28, 0x28, 0x28, 0xFF));
+            p_rect(313, thumb_y, 0.0f, 4, thumb_h, blue);
+        }
+    }
+
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
+    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
+}

@@ -31,22 +31,24 @@ gcc -g -O1 -Wall -Itests/preview -I3ds_port/source tests/test_map_anim.c 3ds_por
     3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_map_anim"
 gcc -g -O1 -Wall -I3ds_port/source tests/test_perf.c 3ds_port/source/perf_log.c -o "$OUT/test_perf"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \
-    3ds_port/source/map_anim.c 3ds_port/source/ui_map.c tests/stub_hotseat.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
+    3ds_port/source/map_anim.c 3ds_port/source/ui_map.c tests/stub_hotseat.c tests/stub_advice.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_unit_menu.c \
     3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
-    3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
+    3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c tests/stub_advice.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_newgame.c \
     3ds_port/source/ui_menu.c 3ds_port/source/ui_anim.c 3ds_port/source/newgame.c -o "$OUT/test_newgame"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_scores.c \
     3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
-    3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_scores"
+    3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c tests/stub_advice.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_scores"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_city_ui.c \
     3ds_port/source/ui_city.c 3ds_port/source/view.c -o "$OUT/test_city_ui"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_spaceship.c \
     3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
-    3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_spaceship"
+    3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c tests/stub_advice.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_spaceship"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_hotseat_ui.c \
     3ds_port/source/ui_hotseat.c -o "$OUT/test_hotseat_ui"
+gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_advice_ui.c \
+    3ds_port/source/ui_advice.c 3ds_port/source/ui_anim.c -o "$OUT/test_advice_ui"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_treaty_ui.c \
     3ds_port/source/ui_treaty.c -o "$OUT/test_treaty_ui"
 python3 tests/preview/gen.py 3ds_port/gfx "$FC/data/themes/gui-sdl2/human/DejaVuSans.ttf" "$OUT"
@@ -101,6 +103,8 @@ echo "== spaceship: $("$OUT/test_spaceship" | tail -3 | tr '\n' ' ')"
 "$OUT/test_spaceship" > /dev/null || status=1
 echo "== hotseat ui: $("$OUT/test_hotseat_ui" | tail -3 | tr '\n' ' ')"
 "$OUT/test_hotseat_ui" > /dev/null || status=1
+echo "== advice ui: $("$OUT/test_advice_ui" | tail -3 | tr '\n' ' ')"
+"$OUT/test_advice_ui" > /dev/null || status=1
 echo "== treaty ui: $("$OUT/test_treaty_ui" | tail -3 | tr '\n' ' ')"
 "$OUT/test_treaty_ui" > /dev/null || status=1
 run() { # <name> <serv file> <turns> [mode]

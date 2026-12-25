@@ -9,6 +9,7 @@
 #include "render.h"
 #include "render_iso.h"
 #include "render_spaceship.h"
+#include "ui_advice.h"
 #include "ui_anim.h"
 #include "ui_spaceship.h"
 #include "ui_hotseat.h"
@@ -955,6 +956,8 @@ static const Panel PANELS[] = {
                         spaceship_draw_top, spaceship_draw_bottom },
     [UI_HANDOFF]    = { handoff_keys, handoff_touch, handoff_refresh,
                         handoff_draw_top, handoff_draw_bottom },
+    [UI_ADVICE]     = { advice_keys, advice_touch, advice_refresh,
+                        advice_draw_top, advice_draw_bottom },
 };
 
 void open_panel(UiMode mode)
@@ -966,6 +969,7 @@ void open_panel(UiMode mode)
     if (mode == UI_RESEARCH)  s_tree_view = false;
     if (mode == UI_DIPLOMACY) treaty_open();
     if (mode == UI_SPACESHIP) spaceship_open();
+    if (mode == UI_ADVICE)    advice_open();
 }
 
 void panel_keys(u32 kDown)

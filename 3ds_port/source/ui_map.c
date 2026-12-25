@@ -10,6 +10,7 @@
 #include "render.h"
 #include "render_anim.h"
 #include "render_iso.h"
+#include "ui_advice.h"
 #include "ui_anim.h"
 #include "ui_hotseat.h"
 #include "view.h"
@@ -176,6 +177,16 @@ void map_toast(const char *text)
 {
     snprintf(s_toast_text, sizeof(s_toast_text), "%s", text);
     s_toast_frames = TOAST_FRAMES;
+}
+
+static bool turn_banner_showing(void)
+{
+    if (!s_banner_active) {
+        return false;
+    }
+    int32_t elapsed = (int32_t)(ui_anim_frame() - s_banner_start);
+    int total = g_options.anim_on ? UI_ANIM_BANNER_TOTAL : 60;
+    return elapsed >= 0 && elapsed < total;
 }
 
 static void draw_turn_banner(void)
@@ -428,6 +439,11 @@ void map_touch(u32 kDown)
     int x, y;
     if (touch.px >= ACTIONBAR_X && touch.px < ACTIONBAR_X + ACTIONBAR_BTN_W) {
         if (new_tap) action_bar_tap(touch.py);
+    } else if (advice_badge_visible(turn_banner_showing()) && advice_badge_hit(touch.px, touch.py)) {
+        if (new_tap) {
+            open_panel(UI_ADVICE);
+            s_touch_used = true;
+        }
     } else if (ui.tap == TAP_GOTO) {
         if (new_tap && tile_at(touch.px, touch.py, &x, &y)) set_goto(x, y);
     } else if (ui.tap == TAP_PARADROP) {
@@ -487,6 +503,7 @@ void map_reset(void)
     s_anim_view = g_view;
     map_anim_reset();
     city_panel_reset();
+    advice_reset();
 }
 
 void map_new_person(bool center)
@@ -500,6 +517,7 @@ void map_new_person(bool center)
     s_banner_active = false;
     s_pov_idx = -1;
     map_anim_reset();
+    advice_mark_dirty();
 }
 
 void map_refresh(void)
@@ -541,6 +559,7 @@ void map_refresh(void)
         s_hud.message_count = get_message_lines(s_hud.messages, HUD_MESSAGE_LINES);
         get_person_title(s_hud.person, sizeof(s_hud.person));
     }
+    advice_tick_refresh(s_result.turn, ui.mode == UI_MAP);
 }
 
 void map_draw_top(void)
@@ -558,6 +577,7 @@ void map_draw_bottom(void)
                              s_touch_px, s_touch_py, s_goto_x, s_goto_y);
     }
     render_action_bar();
+    advice_draw_badge(turn_banner_showing());
     draw_turn_banner();
     map_draw_toast();
 }
