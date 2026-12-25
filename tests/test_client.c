@@ -23,6 +23,11 @@
 #include "city.h"
 #include "citytools.h"
 #include "cityturn.h"
+#include "improvement.h"
+#include "sanitycheck.h"
+#include "specialist.h"
+#include "citytools.h"
+#include "cityturn.h"
 #include "diplhand.h"
 #include "effects.h"
 #include "extras.h"
@@ -36,6 +41,8 @@
 #include "player.h"
 #include "plrhand.h"
 #include "research.h"
+#include "spacerace.h"
+#include "spaceship.h"
 #include "specialist.h"
 #include "srv_main.h"
 #include "terrain.h"
@@ -1845,6 +1852,301 @@ static void test_declare_war(struct player *pov)
     test_attack_after_declaration(pov, ai);
 }
 
+static int find_building(const CityBuilding *list, int n, int id)
+{
+    for (int i = 0; i < n; i++) {
+        if (list[i].id == id) return i;
+    }
+    return -1;
+}
+
+static int find_city_tile(const CityTilesInfo *info, int tile_id)
+{
+    for (int i = 0; i < info->count; i++) {
+        if (info->tiles[i].tile_id == tile_id) return i;
+    }
+    return -1;
+}
+
+static void drain_notice(char *out, size_t n)
+{
+    out[0] = '\0';
+    client_process_pending_actions();
+    freeciv_take_action_notice(out, n);
+}
+
+static void test_city_pages(struct player *pov)
+{
+    if (city_list_size(pov->cities) == 0) {
+        printf("  skipped: no city for city pages test\n");
+        return;
+    }
+    struct city *pcity = city_list_get(pov->cities, 0);
+    int orig_gold = pov->economic.gold;
+    int orig_size = city_size_get(pcity);
+    bool orig_did_sell = pcity->did_sell;
+
+    // Grow one step at a time so Freeciv updates nationality after each step.
+    for (int s = orig_size + 1; s <= 4; s++) {
+        city_change_size(pcity, s, pov, DEFAULT_SPECIALIST, "test");
+    }
+    auto_arrange_workers(pcity);
+    city_refresh(pcity);
+
+    // Happiness fields match the engine's feelings.
+    CityInfo cinfo;
+    get_city_info(pcity->id, &cinfo);
+    CHECK(cinfo.valid, "city info invalid");
+    CHECK(cinfo.happy == pcity->feel[CITIZEN_HAPPY][FEELING_FINAL]
+          && cinfo.content == pcity->feel[CITIZEN_CONTENT][FEELING_FINAL]
+          && cinfo.unhappy == pcity->feel[CITIZEN_UNHAPPY][FEELING_FINAL]
+          && cinfo.angry == pcity->feel[CITIZEN_ANGRY][FEELING_FINAL],
+          "CityInfo feelings don't match engine");
+    CHECK(cinfo.is_happy == city_happy(pcity)
+          && cinfo.is_unhappy == city_unhappy(pcity)
+          && cinfo.celebrating == city_celebrating(pcity)
+          && cinfo.in_disorder == (pcity->anarchy != 0),
+          "CityInfo happiness flags don't match engine");
+
+    // --- Buildings: sell, refuse second sale, refuse wonder ---
+    struct impr_type *temple = improvement_by_rule_name("Temple");
+    struct impr_type *granary = improvement_by_rule_name("Granary");
+    struct impr_type *pyramids = improvement_by_rule_name("Pyramids");
+    CHECK(temple && granary && pyramids, "classic improvements missing");
+    if (temple && granary && pyramids) {
+        bool had_temple = city_has_building(pcity, temple);
+        bool had_granary = city_has_building(pcity, granary);
+        bool had_pyramids = city_has_building(pcity, pyramids);
+        if (!had_temple) city_add_improvement(pcity, temple);
+        if (!had_granary) city_add_improvement(pcity, granary);
+        if (!had_pyramids) city_add_improvement(pcity, pyramids);
+        pcity->did_sell = FALSE;
+        city_refresh(pcity);
+
+        static CityBuilding blist[CITY_MAX_BUILDINGS];
+        int bn = get_city_buildings(pcity->id, blist, CITY_MAX_BUILDINGS);
+        int ti = find_building(blist, bn, improvement_number(temple));
+        int pi = find_building(blist, bn, improvement_number(pyramids));
+        CHECK(ti >= 0 && blist[ti].can_sell && blist[ti].sell_gold == impr_sell_gold(temple),
+              "Temple not listed as sellable with engine price (ti=%d)", ti);
+        CHECK(pi >= 0 && !blist[pi].can_sell && blist[pi].is_wonder && blist[pi].reason[0] != '\0',
+              "Pyramids wonder should be unsellable with reason (pi=%d)", pi);
+
+        char notice[40];
+        // Wonder refused.
+        freeciv_request_city_sell(pcity->id, improvement_number(pyramids));
+        drain_notice(notice, sizeof(notice));
+        CHECK(city_has_building(pcity, pyramids), "wonder was sold!");
+        CHECK(notice[0] != '\0', "refused wonder sale gave no notice");
+
+        // Normal sale: gold rises by exact price, building gone.
+        int gold_before = pov->economic.gold;
+        int price = impr_sell_gold(temple);
+        freeciv_request_city_sell(pcity->id, improvement_number(temple));
+        drain_notice(notice, sizeof(notice));
+        CHECK(!city_has_building(pcity, temple), "Temple still in city after selling");
+        CHECK(pov->economic.gold == gold_before + price,
+              "gold after sell: got %d, want %d (+%d)",
+              pov->economic.gold, gold_before + price, price);
+
+        // Second sale in same turn refused with notice.
+        bn = get_city_buildings(pcity->id, blist, CITY_MAX_BUILDINGS);
+        int gi = find_building(blist, bn, improvement_number(granary));
+        CHECK(gi >= 0 && !blist[gi].can_sell && blist[gi].reason[0] != '\0',
+              "Granary should be unsellable after first sale");
+        freeciv_request_city_sell(pcity->id, improvement_number(granary));
+        drain_notice(notice, sizeof(notice));
+        CHECK(city_has_building(pcity, granary), "second sale in same turn succeeded!");
+        CHECK(notice[0] != '\0', "refused second sale gave no notice");
+
+        if (!had_temple && city_has_building(pcity, temple)) city_remove_improvement(pcity, temple);
+        if (!had_granary && city_has_building(pcity, granary)) city_remove_improvement(pcity, granary);
+        if (!had_pyramids && city_has_building(pcity, pyramids)) city_remove_improvement(pcity, pyramids);
+    }
+
+    // --- Citizens: worked -> specialist -> worked, yield sum, auto-arrange ---
+    static CityTilesInfo tinfo;
+    get_city_tiles(pcity->id, &tinfo);
+    CHECK(tinfo.valid && tinfo.count == 21, "expected 21 tiles in classic radius, got %d", tinfo.count);
+
+    // Check tile yield sums agree with citizen_base (and surplus = prod - usage).
+    int sum_f = 0, sum_s = 0, sum_t = 0;
+    int worked_id = -1, center_id = -1;
+    for (int i = 0; i < tinfo.count; i++) {
+        if (tinfo.tiles[i].status == CITY_TILE_CENTER) {
+            center_id = tinfo.tiles[i].tile_id;
+            sum_f += tinfo.tiles[i].food;
+            sum_s += tinfo.tiles[i].shields;
+            sum_t += tinfo.tiles[i].trade;
+        } else if (tinfo.tiles[i].status == CITY_TILE_WORKED) {
+            if (worked_id < 0) worked_id = tinfo.tiles[i].tile_id;
+            sum_f += tinfo.tiles[i].food;
+            sum_s += tinfo.tiles[i].shields;
+            sum_t += tinfo.tiles[i].trade;
+        }
+    }
+    CHECK(sum_f == pcity->citizen_base[O_FOOD]
+          && sum_s == pcity->citizen_base[O_SHIELD]
+          && sum_t == pcity->citizen_base[O_TRADE],
+          "tile yields (%d,%d,%d) != citizen_base (%d,%d,%d)",
+          sum_f, sum_s, sum_t,
+          pcity->citizen_base[O_FOOD], pcity->citizen_base[O_SHIELD], pcity->citizen_base[O_TRADE]);
+
+    char notice[40];
+    if (worked_id >= 0) {
+        int specs_before = city_specialists(pcity);
+        freeciv_request_city_toggle_tile(pcity->id, worked_id);
+        drain_notice(notice, sizeof(notice));
+        get_city_tiles(pcity->id, &tinfo);
+        int wi = find_city_tile(&tinfo, worked_id);
+        CHECK(wi >= 0 && tinfo.tiles[wi].status == CITY_TILE_FREE,
+              "worked tile did not become free");
+        CHECK(city_specialists(pcity) == specs_before + 1,
+              "specialist count did not rise after freeing tile (%d -> %d)",
+              specs_before, city_specialists(pcity));
+
+        // Specialists: cycle to next allowed kind and refuse invalid id.
+        static CitySpecialist splist[CITY_MAX_SPECIALISTS];
+        int spn = get_city_specialists(pcity->id, splist, CITY_MAX_SPECIALISTS);
+        CHECK(spn >= 2, "expected at least 2 specialist kinds, got %d", spn);
+        int from_sp = -1, to_sp = -1;
+        for (int i = 0; i < spn; i++) {
+            if (splist[i].count > 0 && from_sp < 0) from_sp = splist[i].id;
+            else if (splist[i].allowed && to_sp < 0) to_sp = splist[i].id;
+        }
+        CHECK(from_sp >= 0 && to_sp >= 0, "no specialist pair to test");
+        if (from_sp >= 0 && to_sp >= 0) {
+            int fc_before = pcity->specialists[from_sp];
+            int tc_before = pcity->specialists[to_sp];
+            freeciv_request_city_change_specialist(pcity->id, from_sp, to_sp);
+            drain_notice(notice, sizeof(notice));
+            CHECK(pcity->specialists[from_sp] == fc_before - 1
+                  && pcity->specialists[to_sp] == tc_before + 1,
+                  "specialist did not change from %d to %d", from_sp, to_sp);
+
+            // Disallowed/invalid target refused with notice.
+            freeciv_request_city_change_specialist(pcity->id, to_sp, 99);
+            drain_notice(notice, sizeof(notice));
+            CHECK(notice[0] != '\0', "invalid specialist target gave no notice");
+            CHECK(pcity->specialists[to_sp] == tc_before + 1, "invalid specialist mutated city");
+        }
+
+        // Put the worker back on the same tile.
+        freeciv_request_city_toggle_tile(pcity->id, worked_id);
+        drain_notice(notice, sizeof(notice));
+        get_city_tiles(pcity->id, &tinfo);
+        wi = find_city_tile(&tinfo, worked_id);
+        CHECK(wi >= 0 && tinfo.tiles[wi].status == CITY_TILE_WORKED,
+              "free tile did not become worked again");
+        CHECK(city_specialists(pcity) == specs_before,
+              "specialist count did not drop back (%d != %d)",
+              city_specialists(pcity), specs_before);
+    } else {
+        CHECK(false, "size-4 city has no worked tile to toggle");
+    }
+
+    // Tile of another city cannot be taken.
+    struct tile *ctile = city_tile(pcity);
+    struct tile *other_tile = NULL;
+    for (int i = 0; i < tinfo.count && !other_tile; i++) {
+        if (tinfo.tiles[i].status == CITY_TILE_CENTER) continue;
+        struct tile *t = index_to_tile(&(wld.map), tinfo.tiles[i].tile_id);
+        if (t && !is_ocean_tile(t) && !tile_city(t)) {
+            other_tile = t;
+        }
+    }
+    if (other_tile) {
+        create_city(pov, other_tile, "TestOther", pov);
+        struct city *other = tile_city(other_tile);
+        if (other) {
+            struct tile *shared = NULL;
+            city_map_iterate(city_map_radius_sq_get(pcity), cidx, cx, cy) {
+                if (is_free_worked_index(cidx)) continue;
+                struct tile *t = city_map_to_tile(&(wld.map), ctile,
+                                                  city_map_radius_sq_get(pcity), cx, cy);
+                if (t && t != other_tile && city_map_includes_tile(other, t)
+                    && tile_worked(t) == other) {
+                    shared = t;
+                    break;
+                }
+            } city_map_iterate_end;
+            if (!shared) {
+                // Force one free overlapping tile to be worked by `other`.
+                city_map_iterate(city_map_radius_sq_get(pcity), cidx, cx, cy) {
+                    if (is_free_worked_index(cidx)) continue;
+                    struct tile *t = city_map_to_tile(&(wld.map), ctile,
+                                                      city_map_radius_sq_get(pcity), cx, cy);
+                    if (t && t != other_tile && city_map_includes_tile(other, t)
+                        && city_can_work_tile(other, t) && tile_worked(t) == NULL) {
+                        if (city_specialists(other) == 0) {
+                            city_change_size(other, city_size_get(other) + 1, pov,
+                                             DEFAULT_SPECIALIST, "test");
+                        }
+                        city_map_update_worker(other, t);
+                        normal_specialist_type_iterate(sp) {
+                            if (other->specialists[sp] > 0) {
+                                other->specialists[sp]--;
+                                break;
+                            }
+                        } normal_specialist_type_iterate_end;
+                        city_refresh(other);
+                        shared = t;
+                        break;
+                    }
+                } city_map_iterate_end;
+            }
+            if (shared) {
+                // Give pcity a specialist so the only blocker is `other`.
+                if (worked_id >= 0) {
+                    struct tile *wt = index_to_tile(&(wld.map), worked_id);
+                    if (wt && tile_worked(wt) == pcity && wt != shared) {
+                        city_map_update_empty(pcity, wt);
+                        pcity->specialists[DEFAULT_SPECIALIST]++;
+                        city_refresh(pcity);
+                    }
+                }
+                get_city_tiles(pcity->id, &tinfo);
+                int si = find_city_tile(&tinfo, tile_index(shared));
+                CHECK(si >= 0 && tinfo.tiles[si].status == CITY_TILE_OTHER_CITY,
+                      "shared tile worked by other city not marked OTHER_CITY");
+                freeciv_request_city_toggle_tile(pcity->id, tile_index(shared));
+                drain_notice(notice, sizeof(notice));
+                CHECK(tile_worked(shared) == other, "took tile from another city!");
+                CHECK(notice[0] != '\0', "taking other city's tile gave no notice");
+            }
+            remove_city(other);
+        }
+    }
+
+    // Center tile runs auto_arrange_workers() and leaves a valid city.
+    if (center_id >= 0) {
+        freeciv_request_city_toggle_tile(pcity->id, center_id);
+        drain_notice(notice, sizeof(notice));
+        city_refresh(pcity);
+        sanity_check_city(pcity);
+        int worked = 0;
+        city_map_iterate(city_map_radius_sq_get(pcity), cidx, cx, cy) {
+            if (is_free_worked_index(cidx)) continue;
+            struct tile *t = city_map_to_tile(&(wld.map), ctile,
+                                              city_map_radius_sq_get(pcity), cx, cy);
+            if (t && tile_worked(t) == pcity) worked++;
+        } city_map_iterate_end;
+        CHECK(worked + city_specialists(pcity) == city_size_get(pcity),
+              "after auto-arrange: %d worked + %d spec != size %d",
+              worked, city_specialists(pcity), city_size_get(pcity));
+    }
+
+    // Restore original city state.
+    pov->economic.gold = orig_gold;
+    pcity->did_sell = orig_did_sell;
+    if (city_size_get(pcity) != orig_size) {
+        city_change_size(pcity, orig_size, pov, DEFAULT_SPECIALIST, "test");
+    }
+    auto_arrange_workers(pcity);
+    city_refresh(pcity);
+    sanity_check_city(pcity);
+}
+
 // get_tile_water(): land has none, Ocean is shallow and Deep Ocean is deep.
 static void test_water(void)
 {
@@ -2127,7 +2429,248 @@ static void finish(void)
 
 // The engine calls this when a victory or a defeat ends the game.
 static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN,
-    MODE_END_LOSE } s_mode = MODE_NORMAL;
+    MODE_END_LOSE, MODE_SPACESHIP_WIN, MODE_SPACESHIP_AI_WIN } s_mode = MODE_NORMAL;
+
+static void check_spaceship_end_result(bool expect_win)
+{
+    GameResult r;
+    get_game_result(&r);
+    CHECK(r.state == (expect_win ? GAME_WON : GAME_LOST),
+          "spaceship end state=%d expected=%d", r.state, expect_win ? GAME_WON : GAME_LOST);
+    CHECK(strcmp(r.reason, "Spaceship") == 0,
+          "spaceship end reason='%s'", r.reason);
+    bool found_human = false, found_ai = false;
+    for (int i = 0; i < r.player_count; i++) {
+        if (r.players[i].is_human) {
+            found_human = true;
+            CHECK(r.players[i].winner == expect_win,
+                  "human winner=%d expected=%d", r.players[i].winner, expect_win);
+        } else {
+            found_ai = true;
+            CHECK(r.players[i].winner == !expect_win,
+                  "ai winner=%d expected=%d", r.players[i].winner, !expect_win);
+        }
+    }
+    CHECK(found_human && found_ai, "missing human=%d ai=%d", found_human, found_ai);
+}
+
+static void give_ready_spaceship(struct player *pplayer)
+{
+    struct player_spaceship *ship = &pplayer->spaceship;
+    spaceship_init(ship);
+    ship->state = SSHIP_STARTED;
+    ship->structurals = 12;
+    ship->components = 4;
+    ship->modules = 3;
+    // Place parts for AI (human parts are auto-placed by client_process_pending_actions()).
+    if (pplayer != get_pov_player()) {
+        struct spaceship_component place;
+        while (next_spaceship_component(pplayer, ship, &place)) {
+            if (!do_spaceship_place(pplayer, ACT_REQ_SS_AGENT, place.type, place.num)) {
+                break;
+            }
+        }
+    }
+}
+
+static struct city *find_or_make_capital(struct player *pplayer)
+{
+    struct city *cap = player_primary_capital(pplayer);
+    if (cap) {
+        return cap;
+    }
+    if (city_list_size(pplayer->cities) > 0) {
+        cap = city_list_get(pplayer->cities, 0);
+    } else if (unit_list_size(pplayer->units) > 0) {
+        struct tile *ptile = unit_tile(unit_list_get(pplayer->units, 0));
+        create_city(pplayer, ptile, "SpaceTestCap", NULL);
+        cap = tile_city(ptile);
+    }
+    if (cap && !player_primary_capital(pplayer)) {
+        struct impr_type *palace = improvement_by_rule_name("Palace");
+        if (palace) {
+            city_add_improvement(cap, palace);
+            update_capital(pplayer);
+        }
+    }
+    return cap;
+}
+
+static void test_spaceship(struct player *pov)
+{
+    SpaceshipInfo info;
+    struct player *ai = NULL;
+    players_iterate(p) {
+        if (p != pov && !is_barbarian(p)) {
+            ai = p;
+            break;
+        }
+    } players_iterate_end;
+    CHECK(ai != NULL, "spaceship: no AI player");
+    if (!ai) {
+        return;
+    }
+
+    int pov_id = player_number(pov);
+    int ai_id = player_number(ai);
+    int had_cities = city_list_size(pov->cities);
+    bool made_city = (had_cities == 0);
+    struct city *cap = find_or_make_capital(pov);
+    CHECK(cap != NULL && player_primary_capital(pov) == cap, "spaceship: no capital");
+    if (!cap) {
+        return;
+    }
+
+    // Initial state: no ship.
+    get_spaceship(pov_id, &info);
+    CHECK(info.state == SPACESHIP_NONE, "initial state=%d", info.state);
+    CHECK(info.is_self && info.has_capital && info.spacerace_enabled,
+          "initial flags self=%d cap=%d race=%d",
+          info.is_self, info.has_capital, info.spacerace_enabled);
+    CHECK(!info.can_launch, "can launch with no ship");
+    CHECK(info.max_structurals == NUM_SS_STRUCTURALS
+          && info.max_components == NUM_SS_COMPONENTS
+          && info.max_modules == NUM_SS_MODULES
+          && info.max_fuel == NUM_SS_COMPONENTS / 2
+          && info.max_propulsion == NUM_SS_COMPONENTS / 2
+          && info.max_habitation == NUM_SS_MODULES / 3
+          && info.max_life_support == NUM_SS_MODULES / 3
+          && info.max_solar_panels == NUM_SS_MODULES / 3,
+          "wrong max part counts");
+
+    int ids[SPACESHIP_MAX_PLAYERS];
+    int nids = get_spaceship_players(ids, SPACESHIP_MAX_PLAYERS);
+    CHECK(nids == 1 && ids[0] == pov_id, "initial spaceship players n=%d id0=%d", nids, nids ? ids[0] : -1);
+
+    // Launch refused before ready.
+    char notice[64];
+    freeciv_take_action_notice(notice, sizeof(notice));
+    freeciv_request_spaceship_launch();
+    client_process_pending_actions();
+    CHECK(pov->spaceship.state == SSHIP_NONE, "launch succeeded with no ship");
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && notice[0] != '\0',
+          "refused launch gave no notice");
+
+    // Partial ship (structurals only): auto-placed, still cannot launch.
+    pov->spaceship.state = SSHIP_STARTED;
+    pov->spaceship.structurals = 6;
+    client_process_pending_actions();
+    get_spaceship(pov_id, &info);
+    CHECK(info.state == SPACESHIP_BUILDING, "partial state=%d", info.state);
+    CHECK(info.structurals == 6 && info.structurals_built == 6,
+          "structurals placed=%d built=%d", info.structurals, info.structurals_built);
+    CHECK(info.structure_mask != 0 && !info.can_launch, "partial mask=%u launch=%d",
+          info.structure_mask, info.can_launch);
+
+    freeciv_request_spaceship_launch();
+    client_process_pending_actions();
+    CHECK(pov->spaceship.state == SSHIP_STARTED, "launch succeeded before ready");
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && notice[0] != '\0',
+          "early launch gave no notice");
+
+    // Full enough ship: parts auto-placed, derived numbers match engine.
+    give_ready_spaceship(pov);
+    client_process_pending_actions();
+    struct player_spaceship expected = pov->spaceship;
+    spaceship_calc_derived(&expected);
+    get_spaceship(pov_id, &info);
+    CHECK(info.structurals == 12 && info.fuel == 2 && info.propulsion == 2
+          && info.habitation == 1 && info.life_support == 1 && info.solar_panels == 1,
+          "unexpected counts s=%d f=%d p=%d h=%d l=%d sol=%d",
+          info.structurals, info.fuel, info.propulsion,
+          info.habitation, info.life_support, info.solar_panels);
+    CHECK(info.population == expected.population
+          && info.mass == expected.mass
+          && info.support_pct == (int)(expected.support_rate * 100.0)
+          && info.energy_pct == (int)(expected.energy_rate * 100.0)
+          && info.success_pct == (int)(expected.success_rate * 100.0)
+          && fabs(info.travel_time - expected.travel_time) < 1e-6,
+          "derived mismatch pop=%d/%d mass=%d/%d succ=%d/%d time=%f/%f",
+          info.population, expected.population, info.mass, expected.mass,
+          info.success_pct, (int)(expected.success_rate * 100.0),
+          info.travel_time, expected.travel_time);
+    CHECK(info.can_launch && info.arrival_text[0] != '\0',
+          "ready ship can_launch=%d arr='%s'", info.can_launch, info.arrival_text);
+
+    // Other player with a ship: own comes first, AI ship visible.
+    give_ready_spaceship(ai);
+    nids = get_spaceship_players(ids, SPACESHIP_MAX_PLAYERS);
+    CHECK(nids == 2 && ids[0] == pov_id && ids[1] == ai_id,
+          "players n=%d ids=%d,%d", nids, nids > 0 ? ids[0] : -1, nids > 1 ? ids[1] : -1);
+    SpaceshipInfo ai_info;
+    get_spaceship(ai_id, &ai_info);
+    CHECK(!ai_info.is_self && !ai_info.can_launch && ai_info.state == SPACESHIP_BUILDING
+          && ai_info.habitation == 1 && ai_info.fuel == 2,
+          "ai ship mismatch self=%d launch=%d state=%d", ai_info.is_self, ai_info.can_launch, ai_info.state);
+
+    // Launch succeeds.
+    freeciv_request_spaceship_launch();
+    client_process_pending_actions();
+    get_spaceship(pov_id, &info);
+    CHECK(info.state == SPACESHIP_LAUNCHED && !info.can_launch && info.turns_left > 0,
+          "after launch state=%d can=%d turns=%d", info.state, info.can_launch, info.turns_left);
+    CHECK(freeciv_take_action_notice(notice, sizeof(notice)) && strcmp(notice, "Spaceship launched!") == 0,
+          "launch notice='%s'", notice);
+
+    // Losing the capital destroys the ship (via engine's unit_conquer_city()).
+    struct tile *tmp_tile = NULL;
+    whole_map_iterate(&(wld.map), pt) {
+        if (!is_ocean_tile(pt) && !tile_city(pt) && unit_list_size(pt->units) == 0
+            && !citymindist_prevents_city_on_tile(&(wld.map), pt)) {
+            tmp_tile = pt;
+            break;
+        }
+    } whole_map_iterate_end;
+    struct impr_type *palace = improvement_by_rule_name("Palace");
+    CHECK(tmp_tile != NULL && palace != NULL, "no tile or Palace for capture test");
+    if (tmp_tile && palace) {
+        bool orig_had_palace = city_has_building(cap, palace);
+        if (orig_had_palace) {
+            city_remove_improvement(cap, palace);
+        }
+        create_city(pov, tmp_tile, "SpaceTmpCap", NULL);
+        struct city *tmp_cap = tile_city(tmp_tile);
+        city_size_set(tmp_cap, 2);
+        city_add_improvement(tmp_cap, palace);
+        update_capital(pov);
+        CHECK(player_primary_capital(pov) == tmp_cap, "tmp capital not primary");
+
+        struct player_diplstate *ds1 = player_diplstate_get(pov, ai);
+        struct player_diplstate *ds2 = player_diplstate_get(ai, pov);
+        enum diplstate_type old1 = ds1->type, old2 = ds2->type;
+        ds1->type = DS_WAR;
+        ds2->type = DS_WAR;
+
+        struct unit *invader = create_unit(ai, tmp_tile, unit_type_by_rule_name("Warriors"), 0, 0, -1);
+        unit_conquer_city(invader, tmp_cap);
+        get_spaceship(pov_id, &info);
+        CHECK(info.state == SPACESHIP_NONE && info.structurals == 0 && info.fuel == 0,
+              "capital loss did not destroy ship: state=%d s=%d f=%d",
+              info.state, info.structurals, info.fuel);
+
+        // Clean up temporary city, unit, capital and diplomatic state.
+        if (tile_city(tmp_tile)) {
+            remove_city(tile_city(tmp_tile));
+        }
+        unit_list_iterate_safe(tmp_tile->units, u) {
+            wipe_unit(u, ULR_EDITOR, NULL);
+        } unit_list_iterate_safe_end;
+        ds1->type = old1;
+        ds2->type = old2;
+        if (orig_had_palace) {
+            city_add_improvement(cap, palace);
+            update_capital(pov);
+        }
+    }
+
+    // Restore state for subsequent tests.
+    spaceship_init(&pov->spaceship);
+    spaceship_init(&ai->spaceship);
+    if (made_city) {
+        remove_city(cap);
+    }
+    freeciv_take_action_notice(notice, sizeof(notice));
+}
 
 static void check_end_win_result(void)
 {
@@ -2186,6 +2729,14 @@ void freeciv3ds_game_over(void)
     }
     if (s_mode == MODE_END_LOSE) {
         check_end_lose_result();
+        finish();
+    }
+    if (s_mode == MODE_SPACESHIP_WIN) {
+        check_spaceship_end_result(true);
+        finish();
+    }
+    if (s_mode == MODE_SPACESHIP_AI_WIN) {
+        check_spaceship_end_result(false);
         finish();
     }
     if (s_mode == MODE_AGAIN) {
@@ -2401,6 +2952,28 @@ static void run_end_mode_turn(struct player *pov, int turn)
                     kill_player(p);
                 }
             } players_iterate_end;
+        } else if (s_mode == MODE_SPACESHIP_WIN || s_mode == MODE_SPACESHIP_AI_WIN) {
+            struct player *racer = pov;
+            if (s_mode == MODE_SPACESHIP_AI_WIN) {
+                players_iterate(p) {
+                    if (p != pov && !is_barbarian(p)) {
+                        racer = p;
+                        break;
+                    }
+                } players_iterate_end;
+            }
+            CHECK(find_or_make_capital(racer) != NULL, "spaceship win: no capital");
+            give_ready_spaceship(racer);
+            if (racer == pov) {
+                freeciv_request_spaceship_launch();
+                client_process_pending_actions();
+            } else {
+                handle_spaceship_launch(racer);
+            }
+            CHECK(racer->spaceship.state == SSHIP_LAUNCHED,
+                  "spaceship win: launch failed state=%d", racer->spaceship.state);
+            // Jump to the year before arrival so the next turn triggers arrival.
+            game.info.year = racer->spaceship.launch_year + (int)racer->spaceship.travel_time - 1;
         } else {
             kill_player(pov);
         }
@@ -2483,6 +3056,8 @@ void freeciv3ds_process_pending_actions(void)
         test_move_busy_units(pov);
         test_ships(pov);
         test_declare_war(pov);
+        test_city_pages(pov);
+        test_spaceship(pov);
         test_unit_menu(pov);
         test_water();
         test_save_names();
@@ -2510,6 +3085,8 @@ int main(int argc, char **argv)
         if (strcmp(argv[3], "end-win") == 0)         s_mode = MODE_END_WIN;
         else if (strcmp(argv[3], "end-defeat") == 0) s_mode = MODE_END_DEFEAT;
         else if (strcmp(argv[3], "end-lose") == 0)   s_mode = MODE_END_LOSE;
+        else if (strcmp(argv[3], "spaceship-win") == 0)    s_mode = MODE_SPACESHIP_WIN;
+        else if (strcmp(argv[3], "spaceship-ai-win") == 0) s_mode = MODE_SPACESHIP_AI_WIN;
         else if (strcmp(argv[3], "again") == 0)      s_mode = MODE_AGAIN;
     }
     s_first_script = argv[1];

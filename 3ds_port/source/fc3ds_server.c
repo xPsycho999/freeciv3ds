@@ -287,6 +287,8 @@ void fc3ds_server_yield(void)
     if (!s_ready) {
         s_ready = true; // first RUNNING park == map generated, units placed
     }
+    extern void freeciv3ds_spaceship_autoplace(void);
+    freeciv3ds_spaceship_autoplace();
     // Publishes this step's game-state writes to whichever core observes
     // fc3ds_server_is_busy() next - see the s_ev_parked comment up top.
     LightEvent_Signal(&s_ev_parked);

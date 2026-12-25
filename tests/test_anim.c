@@ -16,6 +16,7 @@
 #include "options.h"
 #include "render.h"
 #include "render_iso.h"
+#include "render_spaceship.h"
 #include "ui.h"
 #include "ui_anim.h"
 #include "view.h"
@@ -36,6 +37,7 @@ struct C2D_TextBuf_s {
 };
 static struct C2D_SpriteSheet_s s_dummy_sheet = { .tex = { 64, 32, NULL }, .sub = { 64, 32 } };
 static int s_drawn_rects, s_drawn_images, s_drawn_texts;
+static float s_min_rect_x = 1e9f;
 
 bool C3D_FrameBegin(u8 flags) { return true; }
 C3D_RenderTarget *C2D_CreateScreenTarget(gfxScreen_t screen, gfx3dSide_t side) { return NULL; }
@@ -57,6 +59,7 @@ bool C2D_DrawImageAt(C2D_Image img, float x, float y, float depth,
 bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, u32 color)
 {
     s_drawn_rects++;
+    if (x < s_min_rect_x) s_min_rect_x = x;
     return true;
 }
 bool C2D_DrawTriangle(float x0, float y0, u32 clr0, float x1, float y1, u32 clr1,
@@ -442,6 +445,83 @@ static void test_busy_reads_nothing(void)
     s_first_bad_fn = NULL;
     render_iso_draw_cached();
     CHECK(s_busy_reads == 0, "iso cache after menu_scene read game state (%d, first=%s)",
+          s_busy_reads, s_first_bad_fn ? s_first_bad_fn : "?");
+
+    // 5. City pages (Build, Citizens iso/overhead, Buildings) and Spaceship panel
+    //    slide cleanly and read zero game state while busy.
+    CityInfo city;
+    BuildOption bopt;
+    WorklistEntry wl;
+    CityTilesInfo ctiles;
+    CitySpecialist cspec;
+    CityBuilding cbld;
+    SpaceshipInfo ship;
+    memset(&city, 0, sizeof(city));
+    memset(&bopt, 0, sizeof(bopt));
+    memset(&wl, 0, sizeof(wl));
+    memset(&ctiles, 0, sizeof(ctiles));
+    memset(&cspec, 0, sizeof(cspec));
+    memset(&cbld, 0, sizeof(cbld));
+    memset(&ship, 0, sizeof(ship));
+    strcpy(city.name, "Roma");
+    city.size = 3;
+    strcpy(bopt.name, "Warriors");
+    bopt.cost = 10;
+    strcpy(wl.name, "Granary");
+    ctiles.valid = true;
+    ctiles.count = 1;
+    strcpy(ctiles.city_style, "city.classical");
+    ctiles.tiles[0].terrain = TERRAIN_GRASSLAND;
+    ctiles.tiles[0].status = CITY_TILE_CENTER;
+    strcpy(cspec.name, "Elvis");
+    cspec.allowed = true;
+    strcpy(cbld.name, "Temple");
+    cbld.can_sell = true;
+    cbld.sell_gold = 40;
+    ship.state = SPACESHIP_BUILDING;
+    ship.is_self = true;
+    ship.can_launch = true;
+    ship.structurals = 4;
+    ship.max_structurals = 32;
+    ship.structure_mask = 0x0Fu;
+
+    s_busy = true;
+    s_busy_reads = 0;
+    s_first_bad_fn = NULL;
+
+    render_set_slide(90.0f, 0.0f);
+    s_min_rect_x = 1e9f;
+    render_city_panel(&city, &bopt, 1, 0, &wl, 1, false);
+    CHECK(s_min_rect_x >= 90.0f, "city build panel did not slide (min_x=%f)", s_min_rect_x);
+
+    s_min_rect_x = 1e9f;
+    g_view = VIEW_ISO;
+    render_city_citizens_panel(&city, &ctiles, &cspec, 1);
+    CHECK(s_min_rect_x >= 90.0f, "city citizens iso did not slide (min_x=%f)", s_min_rect_x);
+
+    s_min_rect_x = 1e9f;
+    g_view = VIEW_OVERHEAD;
+    render_city_citizens_panel(&city, &ctiles, &cspec, 1);
+    CHECK(s_min_rect_x >= 90.0f, "city citizens overhead did not slide (min_x=%f)", s_min_rect_x);
+
+    s_min_rect_x = 1e9f;
+    render_city_buildings_panel(&city, &cbld, 1, 0);
+    CHECK(s_min_rect_x >= 90.0f, "city buildings panel did not slide (min_x=%f)", s_min_rect_x);
+
+    s_min_rect_x = 1e9f;
+    render_spaceship_panel(&ship, 0, 2, false);
+    CHECK(s_min_rect_x >= 90.0f, "spaceship panel did not slide (min_x=%f)", s_min_rect_x);
+
+    s_min_rect_x = 1e9f;
+    render_spaceship_panel(&ship, 0, 2, true);
+    CHECK(s_min_rect_x >= 90.0f, "spaceship launch dialog did not slide (min_x=%f)", s_min_rect_x);
+
+    render_set_slide(0.0f, 0.0f);
+    render_city_top(&city, 0);
+    render_spaceship_top(&ship, 0, 2);
+    render_busy_indicator(400);
+    render_busy_indicator(320);
+    CHECK(s_busy_reads == 0, "city/spaceship busy read game state (%d calls, first=%s)",
           s_busy_reads, s_first_bad_fn ? s_first_bad_fn : "?");
 
     render_deinit();

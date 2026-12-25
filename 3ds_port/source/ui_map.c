@@ -173,6 +173,25 @@ void map_toast(const char *text)
     s_toast_frames = TOAST_FRAMES;
 }
 
+void map_draw_toast(void)
+{
+    if (s_toast_frames > 0) {
+        float y_off = 0.0f;
+        if (g_options.anim_on) {
+            int elapsed = TOAST_FRAMES - s_toast_frames;
+            if (elapsed < UI_ANIM_TOAST_IN) {
+                float t = ui_anim_ease_out((float)elapsed / (float)UI_ANIM_TOAST_IN);
+                y_off = -34.0f * (1.0f - t);
+            } else if (s_toast_frames < UI_ANIM_TOAST_OUT) {
+                float t = ui_anim_ease_in((float)(UI_ANIM_TOAST_OUT - s_toast_frames)
+                                          / (float)UI_ANIM_TOAST_OUT);
+                y_off = -34.0f * t;
+            }
+        }
+        render_toast_at(s_toast_text, y_off);
+    }
+}
+
 void map_tick(bool busy)
 {
     if (s_toast_frames > 0) s_toast_frames--;
@@ -397,6 +416,7 @@ void map_reset(void)
     s_last_turn = 0;
     s_banner_active = false;
     s_turn_banner[0] = '\0';
+    city_panel_reset();
 }
 
 void map_refresh(void)

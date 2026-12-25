@@ -11,7 +11,7 @@
 // server is parked. Drawing uses what the last refresh saved.
 
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
-               UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES } UiMode;
+               UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES, UI_SPACESHIP } UiMode;
 
 // What the map and the panels share. Everything else is private to its file.
 typedef struct {
@@ -39,6 +39,7 @@ void map_keys(u32 kDown, u32 kHeld);
 void map_pan(void);
 void map_tick(bool busy); // counts down the toast, polls notices and menu requests
 void map_toast(const char *text); // shows a short banner on the bottom screen
+void map_draw_toast(void);       // draws the banner if active (for panels too)
 void map_touch(u32 kDown);
 void map_ignore_touch(void); // until the stylus goes down again
 void map_refresh(void);
@@ -48,8 +49,23 @@ void map_draw_top_cached(void);
 void map_draw_bottom_cached(void);
 void map_reset(void); // forget the last game
 
-// --- ui_panels.c: every other mode ---
+// --- ui_city.c: city panel (UI_CITY) ---
+typedef enum {
+    CITY_PAGE_BUILD = 0,
+    CITY_PAGE_CITIZENS,
+    CITY_PAGE_BUILDINGS,
+    CITY_PAGE_COUNT
+} CityPage;
+
 void open_city(int city_id);
+void city_panel_reset(void); // forget page and prompts between games
+void city_panel_keys(u32 kDown);
+void city_panel_touch(int px, int py);
+void city_panel_refresh(void);
+void city_panel_draw_top(void);
+void city_panel_draw_bottom(void);
+
+// --- ui_panels.c: every other mode ---
 void open_panel(UiMode mode);
 // Opens the unit menu for unit_id on tile (x, y). from_request is true for an
 // engine request (targets another tile, always opens the list); false for X
@@ -65,6 +81,7 @@ void panel_touch(void); // call only on the frame the stylus goes down
 void panel_refresh(void);
 void panel_draw_top(void);
 void panel_draw_bottom(void);
+void panel_mark_opened(void); // resets slide animation timer for external panel openers
 
 // --- Lists, shared by the panels and the load list (PANEL_* in render.h) ---
 int clamp_scroll(int scroll, int n, int visible);

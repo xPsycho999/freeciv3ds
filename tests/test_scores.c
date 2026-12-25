@@ -106,6 +106,12 @@ void freeciv_request_city_production(int city_id, int kind, int value) {}
 void freeciv_request_city_buy(int city_id) {}
 void freeciv_request_city_worklist_append(int city_id, int kind, int value) {}
 void freeciv_request_city_worklist_remove(int city_id, int index) {}
+int get_city_buildings(int city_id, CityBuilding *out, int max) { return 0; }
+void get_city_tiles(int city_id, CityTilesInfo *out) { memset(out, 0, sizeof(*out)); }
+int get_city_specialists(int city_id, CitySpecialist *out, int max) { return 0; }
+void freeciv_request_city_sell(int city_id, int building_id) {}
+void freeciv_request_city_toggle_tile(int city_id, int tile_id) {}
+void freeciv_request_city_change_specialist(int city_id, int from, int to) {}
 int get_researchable(TechOption *out, int max) { return 0; }
 int get_tech_tree(TechNode *out, int max) { return 0; }
 void freeciv_request_set_research(int tech) {}
@@ -141,6 +147,9 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sx, int sy, 
 void render_city_top(const CityInfo *info, int gs) {}
 void render_city_panel(const CityInfo *info, const BuildOption *o, int n, int s,
                        const WorklistEntry *w, int wn, bool q) {}
+void render_city_citizens_panel(const CityInfo *info, const CityTilesInfo *t,
+                                const CitySpecialist *sp, int spn) {}
+void render_city_buildings_panel(const CityInfo *info, const CityBuilding *b, int n, int s) {}
 void render_civ_top(const CivInfo *civ, const char *title) {}
 void render_research_panel(const TechOption *o, int n, int s) {}
 void render_tech_tree_panel(const TechNode *n, int c, int s) {}
@@ -166,6 +175,11 @@ void render_scores_panel(const GameResult *res)
     s_drew_scores_bot = true;
     s_drawn_result = *res;
 }
+void get_spaceship(int player_id, SpaceshipInfo *out) { memset(out, 0, sizeof(*out)); out->player_id = -1; out->turns_left = -1; }
+int get_spaceship_players(int *out_ids, int max) { return 0; }
+void freeciv_request_spaceship_launch(void) {}
+void render_spaceship_top(const SpaceshipInfo *ship, int idx, int count) {}
+void render_spaceship_panel(const SpaceshipInfo *ship, int idx, int count, bool asking) {}
 
 // --- Helpers -----------------------------------------------------------------
 static void frame(u32 kDown, u32 kHeld)

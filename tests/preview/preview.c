@@ -10,9 +10,12 @@
 #include <unistd.h>
 
 #include "city.h"
+#include "cityturn.h"
 #include "game.h"
+#include "improvement.h"
 #include "map.h"
 #include "player.h"
+#include "specialist.h"
 #include "srv_main.h"
 #include "tile.h"
 
@@ -25,6 +28,9 @@
 #include "options.h"
 #include "render.h"
 #include "render_iso.h"
+#include "render_spaceship.h"
+#include "spacerace.h"
+#include "spaceship.h"
 #include "ui.h"
 #include "ui_anim.h"
 #include "view.h"
@@ -38,7 +44,7 @@ extern struct player *get_pov_player(void);
 #define MAX_PANELS 16
 
 static struct {
-    int turns, scale, seed, tile_x, tile_y, frame, pressed;
+    int turns, scale, seed, tile_x, tile_y, city_size, frame, pressed;
     bool reveal, showcase, found_city, has_tile, anim_on, has_anim;
     const char *prefix, *panels[MAX_PANELS], *player_name;
     int n_panels;
@@ -307,6 +313,59 @@ static void fill_sample_scores(GameEndState state, const char *reason)
 static void draw_scores_top(void) { render_scores_top(&s_sample_result); }
 static void draw_scores_bot(void) { render_scores_panel(&s_sample_result); }
 
+static SpaceshipInfo s_sample_ship;
+static int s_sample_ship_idx, s_sample_ship_count;
+static bool s_sample_ship_ask;
+static void draw_ship_top(void) { render_spaceship_top(&s_sample_ship, s_sample_ship_idx, s_sample_ship_count); }
+static void draw_ship_bot(void) { render_spaceship_panel(&s_sample_ship, s_sample_ship_idx, s_sample_ship_count, s_sample_ship_ask); }
+
+static void spaceship_pictures(void)
+{
+    struct player *pov = get_pov_player();
+    struct player_spaceship saved = pov->spaceship;
+    int pov_id = player_number(pov);
+
+    // Empty ship.
+    spaceship_init(&pov->spaceship);
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_idx = 0; s_sample_ship_count = 1; s_sample_ship_ask = false;
+    picture("spaceship-empty", draw_ship_top, draw_ship_bot);
+
+    // Half-built ship.
+    spaceship_init(&pov->spaceship);
+    pov->spaceship.state = SSHIP_STARTED;
+    pov->spaceship.structurals = 16;
+    pov->spaceship.components = 6;
+    pov->spaceship.modules = 4;
+    client_process_pending_actions();
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_idx = 0; s_sample_ship_count = 2; s_sample_ship_ask = false;
+    picture("spaceship-half", draw_ship_top, draw_ship_bot);
+
+    // Full ship + launch confirmation question.
+    spaceship_init(&pov->spaceship);
+    pov->spaceship.state = SSHIP_STARTED;
+    pov->spaceship.structurals = NUM_SS_STRUCTURALS;
+    pov->spaceship.components = NUM_SS_COMPONENTS;
+    pov->spaceship.modules = NUM_SS_MODULES;
+    client_process_pending_actions();
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_idx = 0; s_sample_ship_count = 2; s_sample_ship_ask = false;
+    picture("spaceship-full", draw_ship_top, draw_ship_bot);
+
+    s_sample_ship_ask = true;
+    picture("spaceship-ask", draw_ship_top, draw_ship_bot);
+
+    // Launched ship with exhaust plumes and turns left.
+    pov->spaceship.state = SSHIP_LAUNCHED;
+    pov->spaceship.launch_year = game.info.year;
+    get_spaceship(pov_id, &s_sample_ship);
+    s_sample_ship_ask = false;
+    picture("spaceship-launched", draw_ship_top, draw_ship_bot);
+
+    pov->spaceship = saved;
+}
+
 static bool panel_picture(const char *panel)
 {
     if (!strcmp(panel, "victory")) {
@@ -322,6 +381,10 @@ static bool panel_picture(const char *panel)
     if (!strcmp(panel, "scores")) {
         fill_sample_scores(GAME_RUNNING, "");
         picture("scores", draw_scores_top, draw_scores_bot);
+        return true;
+    }
+    if (!strcmp(panel, "spaceship")) {
+        spaceship_pictures();
         return true;
     }
     if (!strcmp(panel, "unitmenu")) {
@@ -412,13 +475,53 @@ static bool panel_picture(const char *panel)
         return true;
     }
 
-    if (!strcmp(panel, "city")) {
-        if (!first_city()) {
+    if (!strcmp(panel, "city") || !strcmp(panel, "citizens") || !strcmp(panel, "buildings")) {
+        struct city *pcity = first_city();
+        if (!pcity) {
             fprintf(stderr, "preview: no city to open\n");
             return false;
         }
+        if (opt.city_size > 0) {
+            // Classic limits city growth without Aqueduct (8) and Sewer System (12).
+            if (opt.city_size > 8) {
+                static const char *const GROWTH_IMPRS[] = { "Aqueduct", "Sewer System" };
+                for (size_t k = 0; k < sizeof(GROWTH_IMPRS) / sizeof(GROWTH_IMPRS[0]); k++) {
+                    struct impr_type *imp = improvement_by_rule_name(GROWTH_IMPRS[k]);
+                    if (imp && !city_has_building(pcity, imp)) {
+                        city_add_improvement(pcity, imp);
+                    }
+                }
+            }
+            int cur = city_size_get(pcity);
+            if (opt.city_size > cur) {
+                for (int s = cur + 1; s <= opt.city_size; s++) {
+                    city_change_size(pcity, s, get_pov_player(), DEFAULT_SPECIALIST, "preview");
+                }
+            } else if (opt.city_size < cur) {
+                city_change_size(pcity, opt.city_size, get_pov_player(), DEFAULT_SPECIALIST, "preview");
+            }
+            if (!strcmp(panel, "buildings")) {
+                static const char *const IMPRS[] = { "Granary", "Temple", "Library", "Barracks",
+                                                     "Marketplace", "City Walls", "Pyramids" };
+                for (size_t k = 0; k < sizeof(IMPRS) / sizeof(IMPRS[0]); k++) {
+                    struct impr_type *imp = improvement_by_rule_name(IMPRS[k]);
+                    if (imp && !city_has_building(pcity, imp)) {
+                        city_add_improvement(pcity, imp);
+                    }
+                }
+            }
+            auto_arrange_workers(pcity);
+            city_refresh(pcity);
+        }
         ui_anim_set_frame(0);
-        open_city(first_city()->id);
+        open_city(pcity->id);
+        int tab = !strcmp(panel, "citizens") ? CITY_PAGE_CITIZENS
+                  : !strcmp(panel, "buildings") ? CITY_PAGE_BUILDINGS
+                                                : CITY_PAGE_BUILD;
+        s_touch = (touchPosition){ CITY_TAB_X(tab) + 12, CITY_TAB_Y + 10 };
+        panel_touch();
+        ui_anim_set_frame(0);
+        panel_mark_opened();
     } else {
         int i = 0, n = sizeof(PANELS) / sizeof(PANELS[0]);
         while (i < n && strcmp(panel, PANELS[i].name)) i++;
@@ -567,10 +670,10 @@ static void usage(void)
          "  --tile X,Y       centre the map here (default: first unit or city)\n"
          "  --reveal         reveal the whole map (still fogged outside your sight)\n"
          "  --showcase       edit the game so that three screens show nearly everything\n"
-         "  --panel NAME     also draw city, research, techtree, rates, government,\n"
+         "  --panel NAME     also draw city, citizens, buildings, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
-         "                   unitmenu, unitask, victory, defeat, scores, menu, load, newgame or\n"
-         "                   nations, menu-nosound, menu-fallback, loading, turn-busy,\n"
+         "                   unitmenu, unitask, victory, defeat, scores, spaceship, menu, load,\n"
+         "                   newgame, nations, menu-nosound, menu-fallback, loading, turn-busy,\n"
          "                   turn-saving, turn-banner or toast; can be repeated.\n"
          "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"
@@ -579,6 +682,7 @@ static void usage(void)
          "  --anim on|off    set Animations option (default on)\n"
          "  --pressed N      show start menu button N (0..2) pressed in\n"
          "  --player-name N  the name of that player for treaty and war\n"
+         "  --city-size N    grow/shrink the first city before city/citizens/buildings\n"
          "  --out PREFIX     start of the file names, in tests/build/preview/\n"
          "  --scale N        enlarge the PNGs N times\n"
          "  --seed N         map and game seed (1; 0 picks a random one)\n"
@@ -592,8 +696,8 @@ int main(int argc, char **argv)
         { "view", 1, 0, 'v' }, { "tile", 1, 0, 'c' }, { "reveal", 0, 0, 'r' },
         { "showcase", 0, 0, 'S' }, { "panel", 1, 0, 'p' }, { "out", 1, 0, 'o' },
         { "scale", 1, 0, 'x' }, { "seed", 1, 0, 'e' }, { "no-city", 0, 0, 'n' },
-        { "player-name", 1, 0, 'N' }, { "frame", 1, 0, 'f' },
-        { "anim", 1, 0, 'a' }, { "pressed", 1, 0, 'P' },
+        { "player-name", 1, 0, 'N' }, { "city-size", 1, 0, 'Z' },
+        { "frame", 1, 0, 'f' }, { "anim", 1, 0, 'a' }, { "pressed", 1, 0, 'P' },
         { "help", 0, 0, 'h' }, { 0 }
     };
     // Set by preview.sh: where to work, and where the .serv files are.
@@ -624,6 +728,7 @@ int main(int argc, char **argv)
         case 'e': opt.seed = atoi(optarg); break;
         case 'n': opt.found_city = false; break;
         case 'N': opt.player_name = optarg; break;
+        case 'Z': opt.city_size = atoi(optarg); break;
         case 'f': opt.frame = atoi(optarg); break;
         case 'a':
             opt.has_anim = true;

@@ -143,6 +143,12 @@ typedef struct {
     int  garrison_count;                          // # of pov-owned units in the city, clamped to CITY_MAX_GARRISON
     int  garrison_ids[CITY_MAX_GARRISON];          // server-side unit ids, parallel to garrison_names
     char garrison_names[CITY_MAX_GARRISON][32];
+    int  happy, content, unhappy, angry;           // from feel[CITIZEN_*][FEELING_FINAL]
+    bool celebrating;                              // city_celebrating()
+    bool is_happy;                                 // city_happy()
+    bool is_unhappy;                               // city_unhappy()
+    bool in_disorder;                              // pcity->anarchy != 0
+    bool did_sell;                                 // pcity->did_sell (1 sale per city and turn)
 } CityInfo;
 
 // One entry in a city's list of currently-buildable units/improvements.
@@ -348,6 +354,63 @@ typedef struct {
 // game ends, all scores are shown. !busy only.
 void get_game_result(GameResult *out);
 
+// Spaceship snapshot (filled by get_spaceship()).
+#define SPACESHIP_MAX_STRUCTURALS 32
+#define SPACESHIP_MAX_COMPONENTS  16
+#define SPACESHIP_MAX_MODULES     12
+#define SPACESHIP_MAX_PLAYERS     16
+
+typedef enum {
+    SPACESHIP_NONE,
+    SPACESHIP_BUILDING,
+    SPACESHIP_LAUNCHED,
+    SPACESHIP_ARRIVED
+} SpaceshipState;
+
+typedef struct {
+    SpaceshipState state;
+    int    player_id;
+    char   owner_name[48];
+    char   nation[48];
+    bool   is_self;
+    bool   has_capital;
+    bool   spacerace_enabled;
+    bool   can_launch;
+    int    structurals, structurals_built, max_structurals;
+    int    components_built, max_components;
+    int    fuel, max_fuel;
+    int    propulsion, max_propulsion;
+    int    modules_built, max_modules;
+    int    habitation, max_habitation;
+    int    life_support, max_life_support;
+    int    solar_panels, max_solar_panels;
+    u32    structure_mask;   // bit i set if structural i is placed
+    int    population;
+    int    mass;
+    int    support_pct;
+    int    energy_pct;
+    int    success_pct;
+    double travel_time;      // years (from spaceship_calc_derived())
+    int    launch_year;
+    int    arrival_year;     // set when launched, arrived, or fuel+prop > 0
+    char   arrival_text[24]; // formatted by textyear(), empty if unknown
+    int    turns_left;       // -1 if not launched, 0 if arrived
+} SpaceshipInfo;
+
+// Fill *out with player_id's spaceship. Freeciv's send_spaceship_info() sends
+// every player's full ship to all connections, so no embassy check applies.
+// !busy only.
+void get_spaceship(int player_id, SpaceshipInfo *out);
+
+// Fill out_ids[0..return) with the pov player first, then every other player
+// whose spaceship state is not SSHIP_NONE. !busy only.
+int get_spaceship_players(int *out_ids, int max);
+
+// Queue a launch request for the pov player's spaceship. The server thread
+// auto-places finished parts, calls handle_spaceship_launch(), and writes a
+// short result to freeciv_take_action_notice().
+void freeciv_request_spaceship_launch(void);
+
 // Terrain mock logic for the initial UI
 TerrainType get_tile_type(int x, int y);
 
@@ -355,6 +418,67 @@ TerrainType get_tile_type(int x, int y);
 // count as shallow.
 typedef enum { WATER_NONE, WATER_SHALLOW, WATER_DEEP } WaterDepth;
 WaterDepth get_tile_water(int x, int y);
+
+// One building or wonder that a city currently has.
+#define CITY_MAX_BUILDINGS 100
+typedef struct {
+    int  id;          // improvement_number()
+    char name[48];
+    int  upkeep;      // city_improvement_upkeep()
+    int  sell_gold;   // impr_sell_gold()
+    bool is_wonder;   // is_wonder()
+    bool can_sell;    // test_player_sell_building_now() == TR_SUCCESS
+    char reason[24];  // why can_sell is false, or empty
+} CityBuilding;
+
+// Tiles in a city's working radius, for the Citizens page.
+#define CITY_MAX_TILES 37 // radius_sq up to 10; classic (radius_sq=5) has 21
+
+typedef enum {
+    CITY_TILE_OFF = 0,    // off map or unknown
+    CITY_TILE_CENTER,     // the city itself (free worked; tap arranges all)
+    CITY_TILE_WORKED,     // worked by this city
+    CITY_TILE_FREE,       // available to work
+    CITY_TILE_OTHER_CITY, // worked by another city
+    CITY_TILE_BLOCKED     // enemy unit, foreign border, or unworkable
+} CityTileStatus;
+
+typedef struct {
+    int            dx, dy;     // offset from the city tile (native coords)
+    int            tile_id;    // tile_index() for freeciv_request_city_toggle_tile()
+    CityTileStatus status;
+    int            food, shields, trade;
+    TerrainType    terrain;
+    WaterDepth     water;
+    bool           has_river;
+    bool           has_irrigation;
+    bool           has_farmland;
+    bool           has_mine;
+    bool           has_road;
+    bool           has_rail;
+    bool           city_walls;
+} CityTile;
+
+typedef struct {
+    bool valid;
+    int  radius_sq;
+    int  count;
+    int  specialists; // city_specialists()
+    char city_style[32];
+    int  city_image;
+    CityTile tiles[CITY_MAX_TILES]; // sorted back-to-front by (dx + dy)
+} CityTilesInfo;
+
+// One normal specialist kind (classic has Entertainers, Scientists, Taxmen).
+#define CITY_MAX_SPECIALISTS 8
+typedef struct {
+    int  id;             // Specialist_type_id
+    char name[32];
+    char abbrev[8];
+    int  count;
+    int  lux, sci, gold; // per-specialist output
+    bool allowed;        // city_can_use_specialist()
+} CitySpecialist;
 
 // Fill *out with the terrain/unit/city state of tile (x, y).
 void get_tile_info(int x, int y, TileInfo *out);
@@ -372,6 +496,34 @@ int get_city_buildables(int city_id, BuildOption *out, int max);
 // Fill out[0..return) with city_id's current worklist, in build order.
 // Returns the count written, capped at max. !busy only.
 int get_city_worklist(int city_id, WorklistEntry *out, int max);
+
+// Fill out[0..return) with the buildings and wonders city_id has, with upkeep,
+// sell price, and whether the engine lets the player sell each one now.
+// Returns the count written, capped at max. !busy only.
+int get_city_buildings(int city_id, CityBuilding *out, int max);
+
+// Fill *out with the tiles in city_id's working radius, sorted back-to-front
+// by (dx + dy). out->valid is false if city_id doesn't resolve to a pov city.
+// !busy only.
+void get_city_tiles(int city_id, CityTilesInfo *out);
+
+// Fill out[0..return) with the normal specialist kinds, their counts in
+// city_id, their output, and whether city_can_use_specialist() allows each.
+// Returns the count written, capped at max. !busy only.
+int get_city_specialists(int city_id, CitySpecialist *out, int max);
+
+// Queue selling a building in city_id. Runs through the engine's sell test
+// and sets the action notice on sale or refusal.
+void freeciv_request_city_sell(int city_id, int building_id);
+
+// Queue toggling a tile in city_id's working radius: a worked tile becomes a
+// specialist, a free tile gets a worker from a specialist, and the city center
+// runs auto_arrange_workers(). Sets the action notice when refused.
+void freeciv_request_city_toggle_tile(int city_id, int tile_id);
+
+// Queue changing one specialist of type `from` to `to` in city_id. Sets the
+// action notice when refused.
+void freeciv_request_city_change_specialist(int city_id, int from, int to);
 
 // Queue appending (kind, value) - a BuildOption's pair, see above - to the
 // end of city_id's worklist. No-ops server-side if kind/value don't resolve
