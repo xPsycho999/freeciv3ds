@@ -24,6 +24,9 @@
 #include "actions.h"
 #include "citytools.h"
 #include "cityturn.h"
+#include "cityhand.h"
+#include "sanitycheck.h"
+#include "specialist.h"
 #include "shared.h"
 #include "research.h"
 #include "tech.h"
@@ -384,6 +387,9 @@ typedef enum {
     CMD_SET_GOVERNMENT,   // a=government id (Government_type_id)
     CMD_CITY_WORKLIST_APPEND,  // a=city_id, b=universals_n kind, c=value
     CMD_CITY_WORKLIST_REMOVE,  // a=city_id, b=index
+    CMD_CITY_SELL,             // a=city_id, b=building_id
+    CMD_CITY_TOGGLE_TILE,      // a=city_id, b=tile_index
+    CMD_CITY_CHANGE_SPECIALIST, // a=city_id, b=from, c=to
     CMD_DIPLOMACY_INIT,          // a=counterpart player id
     CMD_DIPLOMACY_CANCEL,        // a=counterpart player id
     CMD_DIPLOMACY_ADD_CLAUSE,    // a=counterpart, b=clause_type, c=value
@@ -504,6 +510,21 @@ void freeciv_request_city_worklist_append(int city_id, int kind, int value)
 void freeciv_request_city_worklist_remove(int city_id, int index)
 {
     enqueue_cmd(CMD_CITY_WORKLIST_REMOVE, city_id, index, 0, 0);
+}
+
+void freeciv_request_city_sell(int city_id, int building_id)
+{
+    enqueue_cmd(CMD_CITY_SELL, city_id, building_id, 0, 0);
+}
+
+void freeciv_request_city_toggle_tile(int city_id, int tile_id)
+{
+    enqueue_cmd(CMD_CITY_TOGGLE_TILE, city_id, tile_id, 0, 0);
+}
+
+void freeciv_request_city_change_specialist(int city_id, int from, int to)
+{
+    enqueue_cmd(CMD_CITY_CHANGE_SPECIALIST, city_id, from, to, 0);
 }
 
 void freeciv_request_diplomacy_init(int counterpart)
@@ -1909,6 +1930,84 @@ void freeciv3ds_process_pending_actions(void)
             }
             break;
         }
+        case CMD_CITY_SELL: {
+            struct city *pcity = player_city_by_number(pov, cmd.a);
+            struct impr_type *pimprove = improvement_by_number(cmd.b);
+            if (!pcity) {
+                fc_strlcpy(s_action_notice, "City not found", sizeof(s_action_notice));
+                break;
+            }
+            if (!pimprove) {
+                fc_strlcpy(s_action_notice, "Building not found", sizeof(s_action_notice));
+                break;
+            }
+            enum test_result res = test_player_sell_building_now(pov, pcity, pimprove);
+            if (res == TR_ALREADY_SOLD) {
+                fc_strlcpy(s_action_notice, "Already sold this turn", sizeof(s_action_notice));
+            } else if (res != TR_SUCCESS) {
+                if (is_wonder(pimprove)) {
+                    fc_strlcpy(s_action_notice, "Cannot sell a wonder", sizeof(s_action_notice));
+                } else if (!city_has_building(pcity, pimprove)) {
+                    fc_strlcpy(s_action_notice, "Not in this city", sizeof(s_action_notice));
+                } else {
+                    fc_strlcpy(s_action_notice, "Cannot sell that building", sizeof(s_action_notice));
+                }
+            } else {
+                const char *iname = improvement_name_translation(pimprove);
+                int price = impr_sell_gold(pimprove);
+                really_handle_city_sell(pov, pcity, pimprove);
+                fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                            "Sold %.18s (+%d g)", iname ? iname : "building", price);
+            }
+            break;
+        }
+        case CMD_CITY_TOGGLE_TILE: {
+            struct city *pcity = player_city_by_number(pov, cmd.a);
+            struct tile *ptile = index_to_tile(&(wld.map), cmd.b);
+            if (!pcity || !ptile || !city_map_includes_tile(pcity, ptile)) {
+                fc_strlcpy(s_action_notice, "Tile outside city radius", sizeof(s_action_notice));
+                break;
+            }
+            if (is_free_worked(pcity, ptile)) {
+                handle_city_make_specialist(pov, cmd.a, cmd.b);
+                fc_strlcpy(s_action_notice, "Workers arranged", sizeof(s_action_notice));
+            } else if (tile_worked(ptile) == pcity) {
+                handle_city_make_specialist(pov, cmd.a, cmd.b);
+            } else if (!city_can_work_tile(pcity, ptile)) {
+                struct player *towner = tile_owner(ptile);
+                if (tile_worked(ptile) != NULL && tile_worked(ptile) != pcity) {
+                    fc_strlcpy(s_action_notice, "Worked by another city", sizeof(s_action_notice));
+                } else if (towner != NULL && towner != pov && !gives_shared_tiles(towner, pov)) {
+                    fc_strlcpy(s_action_notice, "Owned by another nation", sizeof(s_action_notice));
+                } else if (unit_occupies_tile(ptile, pov) != NULL) {
+                    fc_strlcpy(s_action_notice, "Enemy unit on tile", sizeof(s_action_notice));
+                } else {
+                    fc_strlcpy(s_action_notice, "Cannot work this tile", sizeof(s_action_notice));
+                }
+            } else if (city_specialists(pcity) == 0) {
+                fc_strlcpy(s_action_notice, "No free specialist", sizeof(s_action_notice));
+            } else {
+                handle_city_make_worker(pov, cmd.a, cmd.b);
+            }
+            break;
+        }
+        case CMD_CITY_CHANGE_SPECIALIST: {
+            struct city *pcity = player_city_by_number(pov, cmd.a);
+            if (!pcity) {
+                fc_strlcpy(s_action_notice, "City not found", sizeof(s_action_notice));
+                break;
+            }
+            if (!is_normal_specialist_id(cmd.b) || !is_normal_specialist_id(cmd.c)) {
+                fc_strlcpy(s_action_notice, "Invalid specialist", sizeof(s_action_notice));
+            } else if (!city_can_use_specialist(pcity, cmd.c)) {
+                fc_strlcpy(s_action_notice, "Specialist not allowed", sizeof(s_action_notice));
+            } else if (pcity->specialists[cmd.b] == 0) {
+                fc_strlcpy(s_action_notice, "No specialist to change", sizeof(s_action_notice));
+            } else {
+                handle_city_change_specialist(pov, cmd.a, cmd.b, cmd.c);
+            }
+            break;
+        }
         // Diplomacy: each is a direct one-line call into
         // the matching network-facing handler - there's no lower-level
         // helper to bypass to here, since the treaty state machine itself
@@ -2399,6 +2498,15 @@ void get_city_info(int city_id, CityInfo *out)
     out->prod_cost = city_production_build_shield_cost(pcity);
     out->prod_turns = city_production_turns_to_build(pcity, TRUE);
     out->grow_turns = city_turns_to_grow(pcity);
+    out->happy = pcity->feel[CITIZEN_HAPPY][FEELING_FINAL];
+    out->content = pcity->feel[CITIZEN_CONTENT][FEELING_FINAL];
+    out->unhappy = pcity->feel[CITIZEN_UNHAPPY][FEELING_FINAL];
+    out->angry = pcity->feel[CITIZEN_ANGRY][FEELING_FINAL];
+    out->celebrating = city_celebrating(pcity);
+    out->is_happy = city_happy(pcity);
+    out->is_unhappy = city_unhappy(pcity);
+    out->in_disorder = pcity->anarchy != 0;
+    out->did_sell = pcity->did_sell;
 
     // Mirrors really_handle_city_buy()'s (server/cityhand.c) validity checks,
     // without performing the buy - so the panel can hide/disable the Buy
@@ -2503,6 +2611,160 @@ int get_city_worklist(int city_id, WorklistEntry *out, int max)
         universal_name_translation(&prod, out[n].name, sizeof(out[n].name));
         n++;
     }
+    return n;
+}
+
+int get_city_buildings(int city_id, CityBuilding *out, int max)
+{
+    struct player *pov = get_pov_player();
+    if (!pov) {
+        return 0;
+    }
+    struct city *pcity = player_city_by_number(pov, city_id);
+    if (!pcity) {
+        return 0;
+    }
+
+    int n = 0;
+    city_built_iterate(pcity, pimprove) {
+        if (n >= max) break;
+        CityBuilding *b = &out[n++];
+        memset(b, 0, sizeof(*b));
+        b->id = improvement_number(pimprove);
+        const char *iname = improvement_name_translation(pimprove);
+        fc_strlcpy(b->name, iname ? iname : "?", sizeof(b->name));
+        b->upkeep = city_improvement_upkeep(pcity, pimprove);
+        b->is_wonder = is_wonder(pimprove);
+        b->sell_gold = b->is_wonder ? 0 : impr_sell_gold(pimprove);
+
+        enum test_result res = test_player_sell_building_now(pov, pcity, pimprove);
+        b->can_sell = (res == TR_SUCCESS);
+        if (!b->can_sell) {
+            if (b->is_wonder) {
+                fc_strlcpy(b->reason, "wonder", sizeof(b->reason));
+            } else if (res == TR_ALREADY_SOLD) {
+                fc_strlcpy(b->reason, "sold this turn", sizeof(b->reason));
+            } else {
+                fc_strlcpy(b->reason, "cannot sell", sizeof(b->reason));
+            }
+        }
+    } city_built_iterate_end;
+    return n;
+}
+
+void get_city_tiles(int city_id, CityTilesInfo *out)
+{
+    memset(out, 0, sizeof(*out));
+    struct player *pov = get_pov_player();
+    if (!pov) {
+        return;
+    }
+    struct city *pcity = player_city_by_number(pov, city_id);
+    if (!pcity) {
+        return;
+    }
+
+    struct tile *ctile = city_tile(pcity);
+    int cx, cy;
+    index_to_native_pos(&cx, &cy, tile_index(ctile));
+    int rsq = city_map_radius_sq_get(pcity);
+    int r = 0;
+    while ((r + 1) * (r + 1) <= rsq) r++;
+
+    out->valid = true;
+    out->radius_sq = rsq;
+    out->specialists = city_specialists(pcity);
+    if (city_styles && pcity->style >= 0) {
+        fc_strlcpy(out->city_style, city_styles[pcity->style].graphic,
+                   sizeof(out->city_style));
+    }
+    out->city_image = get_city_bonus(pcity, EFT_CITY_IMAGE);
+
+    // Emit in ascending (dx + dy) order so isometric drawing is back-to-front.
+    for (int sum = -2 * r; sum <= 2 * r; sum++) {
+        for (int dx = -r; dx <= r; dx++) {
+            int dy = sum - dx;
+            if (dy < -r || dy > r || dx * dx + dy * dy > rsq) {
+                continue;
+            }
+            if (out->count >= CITY_MAX_TILES) {
+                return;
+            }
+            CityTile *ct = &out->tiles[out->count++];
+            memset(ct, 0, sizeof(*ct));
+            ct->dx = dx;
+            ct->dy = dy;
+            ct->tile_id = -1;
+
+            struct tile *ptile = port_native_tile(cx + dx, cy + dy);
+            if (!ptile || !city_map_includes_tile(pcity, ptile)
+                || tile_get_known(ptile, pov) == TILE_UNKNOWN) {
+                ct->status = CITY_TILE_OFF;
+                continue;
+            }
+            int tx, ty;
+            index_to_native_pos(&tx, &ty, tile_index(ptile));
+            ct->tile_id = tile_index(ptile);
+            ct->food = city_tile_output_now(pcity, ptile, O_FOOD);
+            ct->shields = city_tile_output_now(pcity, ptile, O_SHIELD);
+            ct->trade = city_tile_output_now(pcity, ptile, O_TRADE);
+            ct->terrain = get_tile_type(tx, ty);
+            ct->water = ct->terrain == TERRAIN_OCEAN ? get_tile_water(tx, ty) : WATER_NONE;
+            if (is_free_worked(pcity, ptile)) {
+                ct->status = CITY_TILE_CENTER;
+                ct->city_walls = get_city_bonus(pcity, EFT_VISIBLE_WALLS) > 0;
+            } else if (tile_worked(ptile) == pcity) {
+                ct->status = CITY_TILE_WORKED;
+            } else if (tile_worked(ptile) != NULL) {
+                ct->status = CITY_TILE_OTHER_CITY;
+            } else if (!city_can_work_tile(pcity, ptile)) {
+                ct->status = CITY_TILE_BLOCKED;
+            } else {
+                ct->status = CITY_TILE_FREE;
+            }
+            extra_type_iterate(pextra) {
+                if (tile_has_extra(ptile, pextra)) {
+                    const char *rname = extra_rule_name(pextra);
+                    if (strcasecmp(rname, "River") == 0) ct->has_river = true;
+                    else if (strcasecmp(rname, "Irrigation") == 0) ct->has_irrigation = true;
+                    else if (strcasecmp(rname, "Farmland") == 0) ct->has_farmland = true;
+                    else if (strcasecmp(rname, "Mine") == 0) ct->has_mine = true;
+                    else if (strcasecmp(rname, "Road") == 0) ct->has_road = true;
+                    else if (strcasecmp(rname, "Railroad") == 0) ct->has_rail = true;
+                }
+            } extra_type_iterate_end;
+        }
+    }
+}
+
+int get_city_specialists(int city_id, CitySpecialist *out, int max)
+{
+    struct player *pov = get_pov_player();
+    if (!pov) {
+        return 0;
+    }
+    struct city *pcity = player_city_by_number(pov, city_id);
+    if (!pcity) {
+        return 0;
+    }
+
+    int n = 0;
+    normal_specialist_type_iterate(sp) {
+        if (n >= max) break;
+        const struct specialist *psp = specialist_by_number(sp);
+        CitySpecialist *s = &out[n++];
+        memset(s, 0, sizeof(*s));
+        s->id = sp;
+        const char *sname = specialist_plural_translation(psp);
+        const char *sabbrev = specialist_abbreviation_translation(psp);
+        fc_strlcpy(s->name, sname ? sname : "?", sizeof(s->name));
+        fc_strlcpy(s->abbrev, sabbrev ? sabbrev : "?", sizeof(s->abbrev));
+        s->count = pcity->specialists[sp];
+        s->lux = get_specialist_output(pcity, sp, O_LUXURY);
+        s->sci = get_specialist_output(pcity, sp, O_SCIENCE);
+        s->gold = get_specialist_output(pcity, sp, O_GOLD);
+        s->allowed = city_can_use_specialist(pcity, sp);
+    } normal_specialist_type_iterate_end;
     return n;
 }
 
