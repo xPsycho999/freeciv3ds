@@ -24,6 +24,7 @@ done
 CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST $INC"
 $CC -Werror=frame-larger-than=8192 -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
+$CC -Werror=frame-larger-than=8192 -c 3ds_port/source/advice.c -o "$OUT/advice.o"
 $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
 gcc -g -O1 -Wall -Itests -I3ds_port/source tests/test_save_job.c 3ds_port/source/save_job.c -o "$OUT/test_save_job"
 gcc -g -O1 -Wall -Itests/preview -I3ds_port/source tests/test_map_anim.c 3ds_port/source/map_anim.c \
@@ -115,6 +116,7 @@ run newgame-custom start.serv 3 newgame
 export FC3DS_ROOT=$ROOT
 run again start.serv 0 again
 run hotseat start.serv 0 hotseat
+run advice start.serv 0 advice
 run end-win dev.serv 5 end-win
 run end-lose dev.serv 5 end-lose
 run spaceship-win dev.serv 5 spaceship-win
