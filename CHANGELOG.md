@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: hotseat
+
+New:
+
+- **Several people at one console:** New Game has a row "Players" for one to four people, with or without AI opponents, up to
+  six in total. Each person chooses a nation and has their own map, camera, messages and treaties. **A** ends the turn
+  of one person. A screen then shows only who is next, until that person taps Ready. The AI moves after the last one.
+- **Treaties between two people:** accept your offer and close it. The other person sees it on their turn, marked
+  "Offer" in the list, and accepts or refuses it. It stays over the end of a turn and in a saved game.
+- Who is out of the game is skipped. The game goes on until nobody of you is left or somebody wins.
+
 ## Unreleased
 
 New:

@@ -62,7 +62,7 @@ The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 
 This part of Freeciv is not in this client yet:
 
-- Multiplayer.
+- Multiplayer over a network. Up to four people can take turns at one console.
 
 ## How it works
 

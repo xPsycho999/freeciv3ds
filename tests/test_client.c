@@ -3959,6 +3959,7 @@ static void run_hotseat_turn(int turn)
     } else if (turn == 2) {
         CHECK(offer_for(1), "the offer is gone after the turn");
         CHECK(!is_ai(human(1)) && !is_ai(human(3)), "the AI took over");
+        save_as("hotseat-treaty"); // to try a treaty of two people in the emulator
         hand_over_to(2);
         kill_player(human(2));
     } else if (turn == 3) {

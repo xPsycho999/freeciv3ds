@@ -53,7 +53,8 @@ Not verified on hardware:
 ## Ideas, not started
 
 - **Multiplayer**, in this order:
-  1. Hotseat: 2 to 4 players on one console, with a screen between the turns that hides the map.
+  1. Hotseat is done: 2 to 4 people on one console (`ui_hotseat.c`). A saved game does not know whose turn it was, so
+     the first person starts after loading. Not tested on hardware yet: HOME on the screen between two people.
   2. 3DS to 3DS, over local wireless or Wi-Fi. One console runs the game. The others only show it and send commands, with
      a small protocol of our own and not the one of Freeciv.
   3. Experimental: a small DS program as a viewer for a 3DS without custom firmware. It is not known yet if such a console
