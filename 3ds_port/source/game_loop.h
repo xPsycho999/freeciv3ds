@@ -232,27 +232,52 @@ typedef struct {
     int  diplstate; // enum diplstate_type: DS_ARMISTICE=0,WAR=1,CEASEFIRE=2,PEACE=3,ALLIANCE=4,NO_CONTACT=5
 } PlayerOption;
 
+// Who gives a treaty clause (or both for a symmetric pact).
+typedef enum {
+    CLAUSE_FROM_SELF = 0,
+    CLAUSE_FROM_OTHER,
+    CLAUSE_FROM_BOTH
+} ClauseGiver;
+
 // One clause in an open treaty. desc is a
 // precomputed short label ("Peace", "50 Gold", ...) so the panel never
 // needs freeciv's per-clause-type formatting logic.
 #define DIPLO_MAX_CLAUSES 16
 typedef struct {
-    int  type;   // enum clause_type (common/diptreaty.h) - network-protocol-stable ids
-    int  value;
-    char desc[48];
+    int         type;   // enum clause_type (common/diptreaty.h) - network-protocol-stable ids
+    int         value;
+    ClauseGiver giver;
+    char        desc[48];
 } ClauseInfo;
 
-// Clause type ids for freeciv_request_diplomacy_add_clause()/_remove_clause()
+// Clause type ids for freeciv_request_diplomacy_add_clause*()/_remove_clause*()
 // - mirror common/diptreaty.h's enum clause_type, which that header documents
 // as "used in the network protocol" (so these numeric values are stable).
-// Only the four clause types the UI can add are named here;
-// ClauseInfo.type on the read side may be any of the full enum's values (an
-// AI counterpart, or a future pass, could propose others) - get_diplo_info()
-// renders those generically rather than the UI needing to know every id.
+#define DIPLO_CLAUSE_ADVANCE   0
 #define DIPLO_CLAUSE_GOLD      1
+#define DIPLO_CLAUSE_MAP       2
+#define DIPLO_CLAUSE_SEAMAP    3
 #define DIPLO_CLAUSE_CEASEFIRE 5
 #define DIPLO_CLAUSE_PEACE     6
+#define DIPLO_CLAUSE_ALLIANCE  7
+#define DIPLO_CLAUSE_VISION    8
 #define DIPLO_CLAUSE_EMBASSY   9
+
+// One row in the list of clauses that can be added to a treaty right now.
+// Mirrors UnitMenuItem: the UI passes type/value/giver back unchanged.
+// When is_gold is true, value holds the maximum gold the giver has.
+// When selectable is false, the row is an information notice only.
+typedef struct {
+    int         type;
+    int         value;
+    ClauseGiver giver;
+    bool        is_gold;
+    bool        selectable;
+    char        text[48];
+    char        note[24];
+} TreatyOption;
+
+#define MAX_TREATY_OPTIONS 100
 
 // Snapshot of the treaty meeting (if any) between the pov player and
 // counterpart_id. active=false (rest zeroed) if no meeting is open -
@@ -637,17 +662,28 @@ void freeciv_request_diplomacy_init(int counterpart);
 // (via handle_diplomacy_cancel_meeting_req()) otherwise.
 void freeciv_request_diplomacy_cancel(int counterpart);
 
-// Queue adding a clause to the pov/counterpart meeting, with pov always as
-// the giver (the supported clause set is either a symmetric pact -
-// Peace/Ceasefire, where "giver" doesn't matter - or a one-directional gift
-// *from* pov - Embassy/Gold). No-ops server-side (via
-// handle_diplomacy_create_clause_req()) if no meeting is open or the clause
-// is illegal (duplicate, already-held embassy, etc).
+// Fill out[0..return) with the clauses that can be added right now for giver
+// (CLAUSE_FROM_SELF, CLAUSE_FROM_OTHER, or CLAUSE_FROM_BOTH for pacts).
+// Never offers a clause the engine would reject. Without an embassy or team,
+// CLAUSE_FROM_OTHER hides the other side's gold and technologies and lists
+// info rows explaining why. !busy only.
+int get_treaty_options(int counterpart_id, ClauseGiver giver, TreatyOption *out, int max);
+
+// Queue adding a clause with an explicit giver. For pacts, pass
+// CLAUSE_FROM_BOTH (the engine treats pacts symmetrically).
+void freeciv_request_diplomacy_add_clause_from(int counterpart, ClauseGiver giver,
+                                               int clause_type, int value);
+
+// Queue removing a clause with an explicit giver. For pacts, pass
+// CLAUSE_FROM_BOTH so a pact proposed by the other side is removable too.
+void freeciv_request_diplomacy_remove_clause_from(int counterpart, ClauseGiver giver,
+                                                  int clause_type, int value);
+
+// Queue adding a clause to the pov/counterpart meeting, with pov as giver.
 void freeciv_request_diplomacy_add_clause(int counterpart, int clause_type, int value);
 
 // Queue removing a clause matching (clause_type, value, pov-as-giver) from
-// the pov/counterpart meeting. No-op (via
-// handle_diplomacy_remove_clause_req()) if no such clause exists.
+// the pov/counterpart meeting.
 void freeciv_request_diplomacy_remove_clause(int counterpart, int clause_type, int value);
 
 // Queue toggling the pov player's acceptance of the pov/counterpart treaty

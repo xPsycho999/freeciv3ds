@@ -29,6 +29,7 @@
 #include "citytools.h"
 #include "cityturn.h"
 #include "diplhand.h"
+#include "diptreaty.h"
 #include "effects.h"
 #include "extras.h"
 #include "game.h"
@@ -45,6 +46,7 @@
 #include "spaceship.h"
 #include "specialist.h"
 #include "srv_main.h"
+#include "techtools.h"
 #include "terrain.h"
 #include "tile.h"
 #include "unit.h"
@@ -1910,6 +1912,335 @@ static void test_declare_war(struct player *pov)
     test_attack_after_declaration(pov, ai);
 }
 
+// --- Full treaty clause tests (both directions) ------------------------------
+
+static int find_tradeable_tech(struct player *giver, struct player *receiver,
+                               Tech_type_id exclude)
+{
+    struct research *gr = research_get(giver);
+    struct research *rr = research_get(receiver);
+    advance_iterate(padvance) {
+        Tech_type_id t = advance_number(padvance);
+        if (t == A_NONE || t == exclude || !valid_advance_by_number(t)) continue;
+        if (research_invention_state(gr, t) == TECH_KNOWN
+            && research_invention_state(rr, t) != TECH_KNOWN
+            && research_invention_gettable(rr, t, game.info.tech_trade_allow_holes)) {
+            return t;
+        }
+    } advance_iterate_end;
+    return -1;
+}
+
+static int find_new_tech_to_grant(struct player *p1, struct player *p2)
+{
+    struct research *r1 = research_get(p1);
+    struct research *r2 = research_get(p2);
+    advance_iterate(padvance) {
+        Tech_type_id t = advance_number(padvance);
+        if (t == A_NONE || !valid_advance_by_number(t)) continue;
+        if (research_invention_state(r1, t) != TECH_KNOWN
+            && research_invention_state(r2, t) != TECH_KNOWN
+            && research_invention_gettable(r1, t, game.info.tech_trade_allow_holes)
+            && research_invention_gettable(r2, t, game.info.tech_trade_allow_holes)) {
+            return t;
+        }
+    } advance_iterate_end;
+    return -1;
+}
+
+static void accept_treaty_both(struct player *pov, struct player *ai)
+{
+    struct treaty *pt = find_treaty(pov, ai);
+    if (!pt) return;
+    bool ai_acc = (pt->plr0 == ai) ? pt->accept0 : pt->accept1;
+    if (!ai_acc) {
+        handle_diplomacy_accept_treaty_req(ai, player_number(pov));
+    }
+    freeciv_request_diplomacy_accept(player_number(ai));
+    client_process_pending_actions();
+}
+
+static void test_treaty_clauses(struct player *pov)
+{
+    struct player *ai = first_ai(pov);
+    if (!ai) {
+        printf("  skipped: no AI player for treaty tests\n");
+        return;
+    }
+    int pov_id = player_number(pov);
+    int ai_id = player_number(ai);
+
+    // Ensure contact and clean starting state.
+    enum diplstate_type orig_ds = player_diplstate_get(pov, ai)->type;
+    int orig_turns = player_diplstate_get(pov, ai)->turns_left;
+    int orig_contact = player_diplstate_get(pov, ai)->contact_turns_left;
+    int orig_pov_gold = pov->economic.gold;
+    int orig_ai_gold = ai->economic.gold;
+    bool orig_pov_embassy = player_has_real_embassy(pov, ai);
+    bool orig_ai_embassy = player_has_real_embassy(ai, pov);
+    bool orig_pov_vis = gives_shared_vision(pov, ai);
+    bool orig_ai_vis = gives_shared_vision(ai, pov);
+    int orig_love = ai->ai_common.love[player_index(pov)];
+
+    player_diplstate_get(pov, ai)->contact_turns_left = 20;
+    player_diplstate_get(ai, pov)->contact_turns_left = 20;
+    set_diplstate(pov, ai, DS_WAR, 0);
+    BV_CLR(pov->real_embassy, player_index(ai));
+    BV_CLR(ai->real_embassy, player_index(pov));
+    pov->economic.gold = 200;
+    ai->economic.gold = 150;
+
+    // Grant each side one unique tech the other lacks (and can get).
+    // dev-game finishes the whole tech tree; new-game always has fresh techs.
+    int t_pov = find_new_tech_to_grant(pov, ai);
+    if (t_pov >= 0) found_new_tech(research_get(pov), t_pov, FALSE, TRUE);
+    int t_ai = find_new_tech_to_grant(ai, pov);
+    if (t_ai >= 0) found_new_tech(research_get(ai), t_ai, FALSE, TRUE);
+    bool have_techs = (t_pov >= 0 && t_ai >= 0);
+    if (!have_techs) {
+        printf("  note: no unresearched tech pair left, skipping tech trade checks\n");
+    } else {
+        CHECK(t_pov != t_ai && find_tradeable_tech(pov, ai, -1) >= 0
+              && find_tradeable_tech(ai, pov, -1) >= 0, "need distinct tradeable techs");
+    }
+
+    // Open meeting.
+    if (find_treaty(pov, ai)) handle_diplomacy_cancel_meeting_req(pov, ai_id);
+    freeciv_request_diplomacy_init(ai_id);
+    client_process_pending_actions();
+    DiploInfo info;
+    get_diplo_info(ai_id, &info);
+    CHECK(info.active, "treaty meeting did not open");
+
+    // 1. Without embassy, other's gold and techs must be hidden with info rows.
+    TreatyOption opts[MAX_TREATY_OPTIONS];
+    int n = get_treaty_options(ai_id, CLAUSE_FROM_OTHER, opts, MAX_TREATY_OPTIONS);
+    bool saw_gold_info = false, saw_tech_info = false;
+    bool leaked_gold = false, leaked_tech = false;
+    for (int i = 0; i < n; i++) {
+        if (!opts[i].selectable && strstr(opts[i].text, "gold")) saw_gold_info = true;
+        if (!opts[i].selectable && strstr(opts[i].text, "tech")) saw_tech_info = true;
+        if (opts[i].selectable && opts[i].type == DIPLO_CLAUSE_GOLD) leaked_gold = true;
+        if (opts[i].selectable && opts[i].type == DIPLO_CLAUSE_ADVANCE) leaked_tech = true;
+    }
+    CHECK(!leaked_gold, "other's gold leaked without embassy");
+    CHECK(!leaked_tech, "other's techs leaked without embassy");
+    CHECK(saw_gold_info, "missing info row about embassy for gold");
+    CHECK(saw_tech_info, "missing info row about embassy for techs");
+
+    // 2. Establish embassy for pov->ai, verify other's gold and techs appear.
+    establish_embassy(pov, ai);
+    n = get_treaty_options(ai_id, CLAUSE_FROM_OTHER, opts, MAX_TREATY_OPTIONS);
+    bool has_ai_gold = false, has_ai_tech = false, has_ai_emb = false;
+    int ai_gold_max = 0;
+    for (int i = 0; i < n; i++) {
+        if (opts[i].selectable && opts[i].type == DIPLO_CLAUSE_GOLD) {
+            has_ai_gold = true;
+            ai_gold_max = opts[i].value;
+        }
+        if (opts[i].selectable && opts[i].type == DIPLO_CLAUSE_ADVANCE
+            && opts[i].value == t_ai) {
+            has_ai_tech = true;
+        }
+        if (opts[i].selectable && opts[i].type == DIPLO_CLAUSE_EMBASSY) {
+            has_ai_emb = true; // AI giving embassy to us (ai doesn't have embassy with pov)
+        }
+    }
+    CHECK(has_ai_gold && ai_gold_max == 150, "ai gold option=%d max=%d", has_ai_gold, ai_gold_max);
+    if (have_techs) {
+        CHECK(has_ai_tech, "ai unique tech missing from options with embassy");
+    }
+    CHECK(!has_ai_emb, "pov already has embassy with ai, should not offer embassy from ai");
+
+    // Self giving embassy to AI should be offered (AI doesn't have one with us).
+    n = get_treaty_options(ai_id, CLAUSE_FROM_SELF, opts, MAX_TREATY_OPTIONS);
+    CHECK(n > 0 && opts[0].type == DIPLO_CLAUSE_EMBASSY && opts[0].selectable,
+          "expected embassy first for self options");
+    int self_gold_max = 0;
+    bool has_self_tech = false;
+    for (int i = 0; i < n; i++) {
+        if (opts[i].type == DIPLO_CLAUSE_GOLD && opts[i].selectable) {
+            self_gold_max = opts[i].value;
+        }
+        if (have_techs && opts[i].type == DIPLO_CLAUSE_ADVANCE && opts[i].value == t_pov) {
+            has_self_tech = true;
+        }
+        // Nothing already known by AI may be offered.
+        if (opts[i].type == DIPLO_CLAUSE_ADVANCE && opts[i].selectable) {
+            CHECK(research_invention_state(research_get(ai), opts[i].value) != TECH_KNOWN,
+                  "offered tech %d that ai already knows", opts[i].value);
+            CHECK(research_invention_gettable(research_get(ai), opts[i].value,
+                  game.info.tech_trade_allow_holes),
+                  "offered ungettable tech %d", opts[i].value);
+        }
+    }
+    CHECK(self_gold_max == 200, "self gold max=%d, want 200", self_gold_max);
+    if (have_techs) {
+        CHECK(has_self_tech, "self unique tech missing from options");
+    }
+
+    // 3. Pacts at WAR: Ceasefire, Peace, Alliance (check against pplayer_can_make_treaty).
+    n = get_treaty_options(ai_id, CLAUSE_FROM_BOTH, opts, MAX_TREATY_OPTIONS);
+    for (int i = 0; i < n; i++) {
+        CHECK(opts[i].giver == CLAUSE_FROM_BOTH && opts[i].selectable,
+              "pact option %d has wrong giver %d", opts[i].type, opts[i].giver);
+    }
+
+    // 4. Gold limits: 0, -5, and > available must not be added.
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 0);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, -5);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 201);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_GOLD, 151);
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    CHECK(info.clause_count == 0, "illegal gold clauses added: count=%d", info.clause_count);
+
+    // 5. Add & remove clauses from both sides and an AI-proposed pact.
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 40);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_GOLD, 30);
+    if (have_techs) {
+        freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_ADVANCE, t_pov);
+        freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_ADVANCE, t_ai);
+    }
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    int want_count = have_techs ? 4 : 2;
+    CHECK(info.clause_count == want_count, "expected %d clauses, got %d",
+          want_count, info.clause_count);
+    int seen_self = 0, seen_other = 0;
+    for (int i = 0; i < info.clause_count; i++) {
+        if (info.clauses[i].giver == CLAUSE_FROM_SELF) seen_self++;
+        if (info.clauses[i].giver == CLAUSE_FROM_OTHER) seen_other++;
+    }
+    CHECK(seen_self == want_count / 2 && seen_other == want_count / 2,
+          "givers self=%d other=%d", seen_self, seen_other);
+
+    // Duplicates must no longer be offered in get_treaty_options.
+    n = get_treaty_options(ai_id, CLAUSE_FROM_SELF, opts, MAX_TREATY_OPTIONS);
+    for (int i = 0; i < n; i++) {
+        CHECK(!(opts[i].type == DIPLO_CLAUSE_GOLD && opts[i].selectable),
+              "gold still offered after being added");
+        if (have_techs) {
+            CHECK(!(opts[i].type == DIPLO_CLAUSE_ADVANCE && opts[i].value == t_pov),
+                  "tech still offered after being added");
+        }
+    }
+
+    // Remove clauses from both sides.
+    freeciv_request_diplomacy_remove_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 40);
+    freeciv_request_diplomacy_remove_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_GOLD, 30);
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    CHECK(info.clause_count == (have_techs ? 2 : 0),
+          "after removing both gold clauses, count=%d", info.clause_count);
+
+    // AI proposes ceasefire -> appears as CLAUSE_FROM_BOTH and is removable with CLAUSE_FROM_BOTH.
+    handle_diplomacy_create_clause_req(ai, pov_id, ai_id, CLAUSE_CEASEFIRE, 0);
+    get_diplo_info(ai_id, &info);
+    bool saw_pact = false;
+    for (int i = 0; i < info.clause_count; i++) {
+        if (info.clauses[i].type == DIPLO_CLAUSE_CEASEFIRE) {
+            saw_pact = true;
+            CHECK(info.clauses[i].giver == CLAUSE_FROM_BOTH, "pact giver=%d", info.clauses[i].giver);
+        }
+    }
+    CHECK(saw_pact, "AI-proposed ceasefire missing");
+    freeciv_request_diplomacy_remove_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_CEASEFIRE, 0);
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    for (int i = 0; i < info.clause_count; i++) {
+        CHECK(info.clauses[i].type != DIPLO_CLAUSE_CEASEFIRE, "AI-proposed ceasefire not removed");
+    }
+
+    // 6. Execute: tech for tech + gold both ways + embassy + ceasefire + maps + vision.
+    // First test AI reaction to tech-for-tech:
+    if (have_techs) {
+        get_diplo_info(ai_id, &info);
+        printf("  AI reaction (tech-for-tech): accept_other=%d\n", info.accept_other);
+    }
+    // Drain halfway so we stay under CMD_RING_SIZE (7 usable slots).
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 50);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_GOLD, 25);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_EMBASSY, 0);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_SEAMAP, 0);
+    client_process_pending_actions();
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_MAP, 0);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_VISION, 0);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_OTHER, DIPLO_CLAUSE_VISION, 0);
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_CEASEFIRE, 0);
+    client_process_pending_actions();
+
+    int pov_gold_before = pov->economic.gold;
+    int ai_gold_before = ai->economic.gold;
+    int pov_known_before = 0, ai_sea_before = 0;
+    whole_map_iterate(&(wld.map), ptile) {
+        if (tile_get_known(ptile, pov) != TILE_UNKNOWN) pov_known_before++;
+        if (is_ocean_tile(ptile) && tile_get_known(ptile, ai) != TILE_UNKNOWN) ai_sea_before++;
+    } whole_map_iterate_end;
+    int fee = game.server.diplgoldcost;
+    accept_treaty_both(pov, ai);
+
+    get_diplo_info(ai_id, &info);
+    CHECK(!info.active, "meeting should close after both accept");
+    int pov_known_after = 0, ai_sea_after = 0;
+    whole_map_iterate(&(wld.map), ptile) {
+        if (tile_get_known(ptile, pov) != TILE_UNKNOWN) pov_known_after++;
+        if (is_ocean_tile(ptile) && tile_get_known(ptile, ai) != TILE_UNKNOWN) ai_sea_after++;
+    } whole_map_iterate_end;
+    CHECK(pov_known_after > pov_known_before,
+          "world map did not reveal tiles (%d -> %d)", pov_known_before, pov_known_after);
+    CHECK(ai_sea_after >= ai_sea_before,
+          "seamap reduced known ocean (%d -> %d)", ai_sea_before, ai_sea_after);
+    if (have_techs) {
+        CHECK(research_invention_state(research_get(ai), t_pov) == TECH_KNOWN, "ai did not get tech");
+        CHECK(research_invention_state(research_get(pov), t_ai) == TECH_KNOWN, "pov did not get tech");
+    }
+    CHECK(player_has_real_embassy(ai, pov), "ai did not get embassy");
+    CHECK(gives_shared_vision(pov, ai), "ai did not get shared vision");
+    CHECK(gives_shared_vision(ai, pov), "pov did not get shared vision");
+    CHECK(player_diplstate_get(pov, ai)->type == DS_CEASEFIRE, "ceasefire not applied");
+    int want_pov_gold = pov_gold_before - 50 + (25 * (100 - fee) / 100);
+    int want_ai_gold = ai_gold_before - 25 + (50 * (100 - fee) / 100);
+    CHECK(pov->economic.gold == want_pov_gold, "pov gold=%d want=%d", pov->economic.gold, want_pov_gold);
+    CHECK(ai->economic.gold == want_ai_gold, "ai gold=%d want=%d", ai->economic.gold, want_ai_gold);
+
+    // Test AI reaction to gold gift and alliance, and apply Peace -> Alliance.
+    freeciv_request_diplomacy_init(ai_id);
+    client_process_pending_actions();
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_SELF, DIPLO_CLAUSE_GOLD, 50);
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    printf("  AI reaction (50 gold gift): accept_other=%d\n", info.accept_other);
+
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_PEACE, 0);
+    client_process_pending_actions();
+    accept_treaty_both(pov, ai);
+    CHECK(player_diplstate_get(pov, ai)->type == DS_ARMISTICE, "peace should enter armistice");
+
+    set_diplstate(pov, ai, DS_PEACE, 0);
+    freeciv_request_diplomacy_init(ai_id);
+    client_process_pending_actions();
+    freeciv_request_diplomacy_add_clause_from(ai_id, CLAUSE_FROM_BOTH, DIPLO_CLAUSE_ALLIANCE, 0);
+    client_process_pending_actions();
+    get_diplo_info(ai_id, &info);
+    printf("  AI reaction (alliance at peace): accept_other=%d\n", info.accept_other);
+    accept_treaty_both(pov, ai);
+    CHECK(player_diplstate_get(pov, ai)->type == DS_ALLIANCE, "alliance not applied");
+
+    // Restore player state.
+    if (find_treaty(pov, ai)) handle_diplomacy_cancel_meeting_req(pov, ai_id);
+    if (!orig_pov_vis && gives_shared_vision(pov, ai)) remove_shared_vision(pov, ai);
+    if (!orig_ai_vis && gives_shared_vision(ai, pov)) remove_shared_vision(ai, pov);
+    if (!orig_pov_embassy) BV_CLR(pov->real_embassy, player_index(ai));
+    if (!orig_ai_embassy) BV_CLR(ai->real_embassy, player_index(pov));
+    pov->economic.gold = orig_pov_gold;
+    ai->economic.gold = orig_ai_gold;
+    ai->ai_common.love[player_index(pov)] = orig_love;
+    set_diplstate(pov, ai, orig_ds, orig_turns);
+    player_diplstate_get(pov, ai)->contact_turns_left = orig_contact;
+    player_diplstate_get(ai, pov)->contact_turns_left = orig_contact;
+}
+
 static int find_building(const CityBuilding *list, int n, int id)
 {
     for (int i = 0; i < n; i++) {
@@ -3185,6 +3516,7 @@ void freeciv3ds_process_pending_actions(void)
         test_unit_events(pov);
         test_ships(pov);
         test_declare_war(pov);
+        test_treaty_clauses(pov);
         test_city_pages(pov);
         test_spaceship(pov);
         test_unit_menu(pov);
