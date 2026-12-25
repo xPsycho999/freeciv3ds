@@ -83,6 +83,13 @@ void fc3ds_server_pump(void);
 // "Processing..." indicator instead of rendering the map.
 bool fc3ds_server_is_busy(void);
 
+// Counts the steps that were started. A short step begins and ends between two frames, so
+// is_busy() alone doesn't show that something has changed.
+unsigned fc3ds_server_steps(void);
+
+// Something is queued, and the next fc3ds_server_pump() starts a step.
+bool fc3ds_server_has_work(void);
+
 // ---- work submission ----
 
 // Ends the current phase/turn.

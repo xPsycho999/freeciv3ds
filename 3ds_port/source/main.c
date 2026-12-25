@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "guest.h"
+#include "multiplayer.h"
 #include "game_loop.h"
 #include "engine_times.h"
 #include "fc3ds_server.h"
@@ -205,7 +207,7 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
 
     // From here on, only while the server is parked: these read game state.
     if (!busy) {
-        hotseat_tick();
+        if (!mp_playing()) hotseat_tick();
         if (ui.mode == UI_MAP && (kHeld & KEY_TOUCH)) map_touch(kDown);
         if (mode_at_start != UI_MAP && ui.mode == mode_at_start && (kDown & KEY_TOUCH)) {
             panel_touch();
@@ -221,7 +223,14 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
 // here or later may read it.
 static void leave_game(void)
 {
-    fc3ds_server_return_to_menu();
+    if (mp_state() == MP_FAILED) {
+        // A guest whose host is gone. The menu shows why. The engine here never started.
+    } else if (guest_on()) {
+        mp_leave();
+    } else {
+        mp_leave();
+        fc3ds_server_return_to_menu();
+    }
     ui = (UiState)UI_START;
     map_reset();
     hotseat_reset();
@@ -233,6 +242,22 @@ static void leave_game(void)
     perf_summary();
     perf_printf("back to the start menu");
     perf_save();
+}
+
+// The user name of the console, for the others in a game over the network.
+static void set_console_name(void)
+{
+    u16 name16[16] = { 0 }; // 10 characters and what follows them in the block
+    u8 name8[40] = { 0 };
+    if (R_SUCCEEDED(cfguInit())) {
+        if (R_SUCCEEDED(CFGU_GetConfigInfoBlk2(0x1C, 0x000A0000, name16))) {
+            name16[10] = 0;
+            ssize_t n = utf16_to_utf8(name8, name16, NET_NAME_LEN - 1);
+            if (n > 0 && n < NET_NAME_LEN) name8[n] = 0;
+        }
+        cfguExit();
+    }
+    mp_set_name((const char *)name8);
 }
 
 int main(int argc, char* argv[])
@@ -305,6 +330,7 @@ int main(int argc, char* argv[])
 
     // The server thread waits until the start menu has picked a game.
     init_freeciv(isNew3DS);
+    set_console_name();
 
     bool in_game = false;
     PerfKind kind = PERF_MENU;
@@ -316,6 +342,7 @@ int main(int argc, char* argv[])
                    logic_ms + C3D_GetProcessingTime(), C3D_GetDrawingTime());
         last = now;
         ui_anim_tick();
+        mp_poll((uint32_t)osGetTime());
         hidScanInput();
         u32 kDown = hidKeysDown();
         u32 kHeld = hidKeysHeld();
@@ -329,7 +356,7 @@ int main(int argc, char* argv[])
             draw_menu(top, bottom, audio_status);
         } else {
             bool busy = run_game_frame(kDown, kHeld);
-            if (ui.leave && !busy) {
+            if ((ui.leave && !busy) || mp_state() == MP_FAILED) {
                 leave_game();
                 in_game = false;
                 continue; // drawing would read the game
@@ -349,6 +376,7 @@ int main(int argc, char* argv[])
     // server thread's own exit() into threadExit(). Then the normal return
     // does a clean libctru shutdown (proper APT close handshake), which
     // returns to the Homebrew Launcher without a crash or hang.
+    mp_leave(); // so that the others notice at once
     save_list_wait();
     perf_summary();
     perf_printf("end");

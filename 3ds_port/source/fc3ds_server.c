@@ -40,6 +40,7 @@ static LightEvent s_ev_start_chosen;
 static char s_pending_load_filename[512];
 static const char *s_pending_script = "romfs:/start.serv";
 static bool s_pending_has_load = false;
+static unsigned s_steps = 0; // main thread only
 
 static aptHookCookie s_apt_cookie;
 
@@ -275,11 +276,22 @@ void fc3ds_server_pump(void)
         return; // nothing to do - stay parked, zero CPU
     }
     s_work_pending = false;
+    s_steps++;
     // Consume the park signal before releasing the server - otherwise
     // is_busy() would keep reporting "parked" (stale) the instant the
     // server starts running again, since RESET_STICKY doesn't self-clear.
     LightEvent_Clear(&s_ev_parked);
     LightEvent_Signal(&s_ev_go);
+}
+
+unsigned fc3ds_server_steps(void)
+{
+    return s_steps;
+}
+
+bool fc3ds_server_has_work(void)
+{
+    return s_work_pending;
 }
 
 void fc3ds_server_pause(void)

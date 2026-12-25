@@ -615,8 +615,20 @@ static bool enqueue_cmd_for(int who, PendingCmdKind kind, int a, int b, int c, i
     return true;
 }
 
+static bool (*s_send_order)(const GameCommand *cmd) = NULL;
+
+void freeciv_send_orders_to(bool (*send)(const GameCommand *cmd))
+{
+    s_send_order = send;
+}
+
 static void enqueue_cmd(PendingCmdKind kind, int a, int b, int c, int d)
 {
+    if (s_send_order) {
+        GameCommand cmd = { kind, a, b, c, d };
+        s_send_order(&cmd);
+        return;
+    }
     enqueue_cmd_for(s_human_id, kind, a, b, c, d);
 }
 
@@ -650,20 +662,8 @@ void freeciv_request_unit_move(int unit_id, MoveDir dir)
 
 void freeciv_request_unit_goto(int unit_id, int tile_x, int tile_y)
 {
-    if (s_game_over || map_is_empty()) {
-        return;
-    }
-    // tile_index() is stable map topology, not per-turn game state - safe to
-    // read from the main thread the same way get_tile_info()'s x/y ->
-    // port_native_tile() lookup already is. tile_x/tile_y are native (the
-    // whole port operates in native space); tile_index() is coordinate-system
-    // agnostic, so the server-side drain handler needs no change. The unit/path
-    // validity checks that depend on live game state happen there, never here.
-    struct tile *dst = port_native_tile(tile_x, tile_y);
-    if (!dst) {
-        return;
-    }
-    enqueue_cmd(CMD_UNIT_GOTO, unit_id, tile_index(dst), 0, 0);
+    // Without a look at the map, which a guest doesn't have (guest.c).
+    enqueue_cmd(CMD_UNIT_GOTO, unit_id, tile_x, tile_y, 0);
 }
 
 void freeciv_request_unit_action(int unit_id, UnitActionKind kind)
@@ -2583,7 +2583,7 @@ void freeciv3ds_process_pending_actions(void)
         }
         case CMD_UNIT_GOTO: {
             struct unit *punit = game_unit_by_number(cmd.a);
-            struct tile *dst_tile = index_to_tile(&(wld.map), cmd.b);
+            struct tile *dst_tile = port_native_tile(cmd.b, cmd.c);
             if (punit && unit_owner(punit) == pov && dst_tile && freeciv3ds_unit_rest(punit) <= 0) {
                 // Mirror the client's goto->orders flow (client/goto.c's
                 // make_path_orders()/send_goto_path()) rather than stepping
@@ -2957,6 +2957,29 @@ static bool offer_waits(const struct player *who, const struct player *other)
     }
     bool first = ptreaty->plr0 == who;
     return first ? (ptreaty->accept1 && !ptreaty->accept0) : (ptreaty->accept0 && !ptreaty->accept1);
+}
+
+int get_human_ids(int *out, int max)
+{
+    int n = 0;
+    players_iterate(pplayer) {
+        if (!is_ai(pplayer) && !is_barbarian(pplayer) && n < max) {
+            out[n++] = player_number(pplayer);
+        }
+    } players_iterate_end;
+    return n;
+}
+
+bool is_human_alive(int player_id)
+{
+    const struct player *pplayer = player_by_number(player_id);
+    return pplayer && pplayer->is_alive;
+}
+
+int get_pov_player_id(void)
+{
+    const struct player *pov = get_pov_player();
+    return pov ? player_number(pov) : -1;
 }
 
 bool get_next_human(bool new_turn, HumanInfo *out)

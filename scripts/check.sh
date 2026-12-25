@@ -66,6 +66,11 @@ $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c 3ds_port/source/newgame.c -o "$OUT/newgame.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
+$CC -c tests/test_remote.c -o "$OUT/test_remote.o"
+for f in remote host guest multiplayer net_link turns; do
+  $CC -Werror=frame-larger-than=8192 -c "3ds_port/source/$f.c" -o "$OUT/$f.o"
+done
+GUEST_WRAPPED=$(sed -n 's/^REMOTE_CALL(\(.*\))$/-Wl,--wrap=\1/p' 3ds_port/source/remote_calls.h)
 # These replace the library's copies, which were built without the hooks.
 $CC -c "$FC/server/sernet.c" -o "$OUT/sernet.o"
 $CC -c "$FC/server/notify.c" -o "$OUT/notify.o"
@@ -73,7 +78,7 @@ $CC -c "$FC/server/unittools.c" -o "$OUT/unittools.o"
 $CC -c "$FC/server/unithand.c" -o "$OUT/unithand.o"
 $CC -c "$FC/server/srv_main.c" -o "$OUT/srv_main.o"
 # libtool adds whatever libraries this machine's Freeciv was configured with.
-(cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -o "$OUT/test_client" "$OUT"/*.o \
+(cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -o "$OUT/test_client" $GUEST_WRAPPED "$OUT"/*.o \
    ./libfreeciv-srv.la ../common/libfreeciv.la ../dependencies/cvercmp/libcvercmp.la -lm)
 
 # The same data as on the console, with the core nations only.
@@ -128,6 +133,7 @@ export FC3DS_ROOT=$ROOT
 run again start.serv 0 again
 run hotseat start.serv 0 hotseat
 run advice start.serv 0 advice
+run remote start.serv 0 remote
 run end-win dev.serv 5 end-win
 run end-lose dev.serv 5 end-lose
 run spaceship-win dev.serv 5 spaceship-win

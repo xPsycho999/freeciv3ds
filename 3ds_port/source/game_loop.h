@@ -851,6 +851,10 @@ int  get_human_count(void); // also those who are out of the game
 // The next living person after the pov player in this turn, or the first one of a
 // new turn. Returns false if there is none.
 bool get_next_human(bool new_turn, HumanInfo *out);
+// The player numbers of all people, in the order of the turns, also of those who are out.
+int get_human_ids(int *out, int max);
+bool is_human_alive(int player_id);
+int get_pov_player_id(void); // -1 before the game
 // "Player 2, Romans", or empty if there is only one person.
 void get_person_title(char *buf, size_t n);
 // The names of those who are out of the game, separated by commas.
@@ -870,7 +874,7 @@ void freeciv_set_turn_rules(int only_player, int unit_rest_s);
 
 typedef enum {
     CMD_UNIT_MOVE,        // a=unit_id, b=direction8
-    CMD_UNIT_GOTO,        // a=unit_id, b=dest tile index (tile_index())
+    CMD_UNIT_GOTO,        // a=unit_id, b=native x, c=native y
     CMD_UNIT_ACTION,      // a=unit_id, b=UnitActionKind
     CMD_UNIT_MENU,        // a=unit_id, b=menu command, c=target, d=sub_target
     CMD_CITY_PRODUCTION,  // a=city_id, b=universals_n kind, c=value
@@ -902,6 +906,9 @@ typedef struct {
 // Gives an order in the name of a person at another console, where it may be wrong
 // or forged. False if it is refused, or if there is no room for it right now.
 bool freeciv_push_command(int player_id, const GameCommand *cmd);
+// Every freeciv_request_*() then goes to send instead of the engine, for a guest without
+// one. NULL ends it.
+void freeciv_send_orders_to(bool (*send)(const GameCommand *cmd));
 
 // Diagnostic: fills the pov player's name (up to name_len), whether it's AI,
 // and its player index; returns its unit count (-1 if there is no pov player).

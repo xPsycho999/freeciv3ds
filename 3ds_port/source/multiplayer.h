@@ -47,6 +47,8 @@ typedef struct {
     MpSeat        seats[MP_MAX_SEATS];
 } MpLobby;
 
+void mp_set_name(const char *name); // of this console, once at the start of the program
+
 MpState mp_state(void);
 const char *mp_error(void);   // one short sentence for the player
 const MpLobby *mp_lobby(void); // valid from MP_LOBBY on
@@ -70,5 +72,13 @@ bool mp_start(void);
 
 // Every frame, from the start of the program.
 void mp_poll(uint32_t now_ms);
+
+// --- In the game ---
+bool mp_playing(void);  // also on the host
+bool mp_end_turn(void); // this person is ready. False if it is not such a game
+// What the player waits for and the time that is left, or empty.
+void mp_status(char *buf, size_t n);
+// Lets the network work until *done is true, for guest.c.
+void mp_wait_for(const bool *done, int max_ms);
 
 #endif // MULTIPLAYER_H

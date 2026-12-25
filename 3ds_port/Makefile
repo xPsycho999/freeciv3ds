@@ -55,6 +55,9 @@ CFLAGS	+=	$(INCLUDE) -D__3DS__
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
+# The functions that guest.c answers on a guest.
+GUEST_WRAPPED := $(shell sed -n -e 's/^REMOTE_CALL.\(.*\).$$/\1/p' $(TOPDIR)/source/remote_calls.h)
+
 # The functions of the engine that fc3ds_server.c changes, or engine_times.c measures.
 ENGINE_WRAPPED := save_game fc_thread_start fc_thread_wait savegame_load real_sanity_check real_sanity_check_city real_sanity_check_tile \
 	 dai_assess_danger_player dai_manage_units dai_manage_cities dai_manage_tech \
@@ -64,7 +67,7 @@ ENGINE_WRAPPED := save_game fc_thread_start fc_thread_wait savegame_load real_sa
 
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=exit -Wl,--wrap=abort \
-		$(foreach f,$(ENGINE_WRAPPED),-Wl,--wrap=$(f))
+		$(foreach f,$(ENGINE_WRAPPED) $(GUEST_WRAPPED),-Wl,--wrap=$(f))
 
 LIBS	:=
 

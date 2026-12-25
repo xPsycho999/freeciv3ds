@@ -58,6 +58,7 @@
 #include "game_loop.h"
 #include "minimap_frame.h"
 #include "nations.h"
+#include "test_remote.h"
 #include "newgame.h"
 #include "options.h"
 #include "view.h"
@@ -78,7 +79,8 @@ static int s_checks, s_failures, s_turns;
 } while (0)
 
 void fc3ds_server_start(bool is_new_3ds) {}
-void fc3ds_server_mark_work_pending(void) {}
+void remote_test_work(void);
+void fc3ds_server_mark_work_pending(void) { remote_test_work(); }
 
 static struct unit *find_unit(struct tile *ptile, const char *name, int not_id)
 {
@@ -3295,7 +3297,7 @@ static void finish(void)
 }
 
 // The engine calls this when a victory or a defeat ends the game.
-static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN, MODE_HOTSEAT,
+static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN, MODE_HOTSEAT, MODE_REMOTE,
     MODE_END_LOSE, MODE_SPACESHIP_WIN, MODE_SPACESHIP_AI_WIN, MODE_ADVICE } s_mode = MODE_NORMAL;
 
 static void check_spaceship_end_result(bool expect_win)
@@ -4053,7 +4055,7 @@ static void run_hotseat_turn(int turn)
         test_hotseat_messages();
         test_hotseat_commands();
         test_orders_of_several();
-    test_turn_rules();
+        test_turn_rules();
         test_hotseat_treaty();
         hand_over_to(3);
     } else if (turn == 2) {
@@ -4506,6 +4508,10 @@ void freeciv3ds_process_pending_actions(void)
     if (server_state() != S_S_RUNNING || map_is_empty() || !pov) {
         return;
     }
+    if (s_mode == MODE_REMOTE) {
+        if (remote_test_parked(client_process_pending_actions)) force_end_of_sniff = TRUE;
+        return;
+    }
     if (s_mode == MODE_ADVICE) {
         if (game.info.turn != last_turn) {
             last_turn = game.info.turn;
@@ -4609,6 +4615,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[3], "again") == 0)      s_mode = MODE_AGAIN;
         else if (strcmp(argv[3], "hotseat") == 0)    s_mode = MODE_HOTSEAT;
         else if (strcmp(argv[3], "advice") == 0)     s_mode = MODE_ADVICE;
+        else if (strcmp(argv[3], "remote") == 0)     s_mode = MODE_REMOTE;
     }
     s_first_script = argv[1];
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -4617,6 +4624,7 @@ int main(int argc, char **argv)
         test_minimap_frame();
         test_minimap_iso();
     }
+    const char *remote_script = s_mode == MODE_REMOTE ? remote_test_lobby(argv[1]) : NULL;
     srv_init();
     init_game_seed();
     srvarg.ruleset = "classic"; // as in fc3ds_server.c
@@ -4643,7 +4651,7 @@ int main(int argc, char **argv)
               "newgame_write_script failed for custom config");
         srvarg.script_filename = ng_path;
     } else {
-        srvarg.script_filename = argv[1];
+        srvarg.script_filename = remote_script ? (char *)remote_script : argv[1];
     }
     srvarg.port = 5600 + getpid() % 4000;
     srv_main();

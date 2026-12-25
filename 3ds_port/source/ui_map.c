@@ -7,6 +7,7 @@
 #include "game_loop.h"
 #include "map_anim.h"
 #include "options.h"
+#include "multiplayer.h"
 #include "render.h"
 #include "render_anim.h"
 #include "render_iso.h"
@@ -82,7 +83,7 @@ void map_shortcuts(u32 kDown)
     if (ui.mode == UI_MAP && (kDown & KEY_A)) {
         if (map_game_ended()) {
             map_toast("The game is over");
-        } else if (!hotseat_end_turn()) {
+        } else if (!mp_end_turn() && !hotseat_end_turn()) {
             fc3ds_server_request_end_turn();
         }
     }
@@ -557,7 +558,8 @@ void map_refresh(void)
     if (ui.mode == UI_MAP || ui.mode == UI_UNIT_MENU) {
         get_civ_info(&s_hud.civ);
         s_hud.message_count = get_message_lines(s_hud.messages, HUD_MESSAGE_LINES);
-        get_person_title(s_hud.person, sizeof(s_hud.person));
+        mp_status(s_hud.person, sizeof(s_hud.person));
+        if (!s_hud.person[0]) get_person_title(s_hud.person, sizeof(s_hud.person));
     }
     advice_tick_refresh(s_result.turn, ui.mode == UI_MAP);
 }
