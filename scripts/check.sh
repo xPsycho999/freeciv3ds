@@ -39,7 +39,10 @@ gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test
     3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
     3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c tests/stub_advice.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_newgame.c \
-    3ds_port/source/ui_menu.c 3ds_port/source/ui_anim.c 3ds_port/source/newgame.c -o "$OUT/test_newgame"
+    3ds_port/source/ui_menu.c tests/stub_lobby.c 3ds_port/source/ui_anim.c 3ds_port/source/newgame.c -o "$OUT/test_newgame"
+gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_lobby.c \
+    3ds_port/source/ui_menu.c 3ds_port/source/ui_lobby.c 3ds_port/source/ui_anim.c \
+    3ds_port/source/newgame.c 3ds_port/source/turns.c 3ds_port/source/options.c -o "$OUT/test_lobby"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_scores.c \
     3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
     3ds_port/source/ui_spaceship.c tests/stub_treaty.c tests/stub_hotseat.c tests/stub_advice.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_scores"
@@ -56,7 +59,7 @@ gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test
     3ds_port/source/ui_treaty.c -o "$OUT/test_treaty_ui"
 python3 tests/preview/gen.py 3ds_port/gfx "$FC/data/themes/gui-sdl2/human/DejaVuSans.ttf" "$OUT"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I"$OUT" -I3ds_port/source tests/test_anim.c \
-    3ds_port/source/ui_anim.c 3ds_port/source/menu_scene.c 3ds_port/source/ui_menu.c \
+    3ds_port/source/ui_anim.c 3ds_port/source/menu_scene.c 3ds_port/source/ui_menu.c tests/stub_lobby.c \
     3ds_port/source/newgame.c 3ds_port/source/options.c 3ds_port/source/turns.c 3ds_port/source/view.c \
     3ds_port/source/render.c 3ds_port/source/render_city.c 3ds_port/source/render_spaceship.c \
     3ds_port/source/render_treaty.c \
@@ -97,6 +100,8 @@ echo "== unit menu: $("$OUT/test_unit_menu" | tail -3 | tr '\n' ' ')"
 "$OUT/test_unit_menu" > /dev/null || status=1
 echo "== new game: $("$OUT/test_newgame" | tail -3 | tr '\n' ' ')"
 "$OUT/test_newgame" > /dev/null || status=1
+echo "== lobby: $("$OUT/test_lobby" | tail -3 | tr '\n' ' ')"
+"$OUT/test_lobby" > /dev/null || status=1
 echo "== scores: $("$OUT/test_scores" | tail -3 | tr '\n' ' ')"
 "$OUT/test_scores" > /dev/null || status=1
 echo "== anim: $("$OUT/test_anim" | tail -3 | tr '\n' ' ')"
