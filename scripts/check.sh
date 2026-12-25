@@ -25,6 +25,8 @@ CC="gcc -g -O1 -Wall -Wno-format -Wno-unused-result -DHAVE_CONFIG_H -DFC3DS_TEST
 $CC -Werror=frame-larger-than=8192 -Dfreeciv3ds_process_pending_actions=client_process_pending_actions \
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
 $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
+gcc -g -O1 -Wall -Itests/preview -I3ds_port/source tests/test_map_anim.c 3ds_port/source/map_anim.c \
+    3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_map_anim"
 gcc -g -O1 -Wall -I3ds_port/source tests/test_perf.c 3ds_port/source/perf_log.c -o "$OUT/test_perf"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \
     3ds_port/source/ui_map.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
@@ -66,6 +68,8 @@ export FREECIV_DATA_PATH=$FC/data HOME=$OUT
 status=0
 echo "== view: $("$OUT/test_view" | tail -3 | tr '\n' ' ')"
 "$OUT/test_view" > /dev/null || status=1
+echo "== map anim: $("$OUT/test_map_anim" | tail -3 | tr '\n' ' ')"
+"$OUT/test_map_anim" > /dev/null || status=1
 echo "== perf log: $("$OUT/test_perf" "$OUT" | tail -3 | tr '\n' ' ')"
 "$OUT/test_perf" "$OUT" > /dev/null || status=1
 echo "== map input: $("$OUT/test_ui_map" | tail -3 | tr '\n' ' ')"
