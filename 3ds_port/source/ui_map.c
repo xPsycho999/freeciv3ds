@@ -27,10 +27,17 @@ typedef enum { WANT_NONE, WANT_MENU, WANT_DISBAND } MenuWish;
 static MenuWish s_want_action = WANT_NONE;
 
 // Saved by map_refresh() for drawing.
-static TileInfo s_sel_info;
-static bool     s_have_sel = false;
-static HudInfo  s_hud;
-static int      s_goto_x = -1, s_goto_y = -1; // unit_id's destination, -1 if none
+static TileInfo     s_sel_info;
+static bool         s_have_sel = false;
+static HudInfo      s_hud;
+static int          s_goto_x = -1, s_goto_y = -1; // unit_id's destination, -1 if none
+static GameResult   s_result;
+static GameEndState s_shown_result = GAME_RUNNING;
+
+static bool game_ended(void)
+{
+    return s_result.state == GAME_WON || s_result.state == GAME_LOST;
+}
 
 static void center_camera(int x, int y)
 {
@@ -62,7 +69,11 @@ void map_shortcuts(u32 kDown)
 {
     // Not from a panel: the turn would run behind it.
     if (ui.mode == UI_MAP && (kDown & KEY_A)) {
-        fc3ds_server_request_end_turn();
+        if (game_ended()) {
+            map_toast("The game is over");
+        } else {
+            fc3ds_server_request_end_turn();
+        }
     }
 
     // SELECT: back to your own units. Runs before this frame's busy check in
@@ -168,8 +179,25 @@ void map_tick(bool busy)
     }
     int req_unit, req_x, req_y;
     bool have_req = freeciv_take_menu_request(&req_unit, &req_x, &req_y);
+    get_game_result(&s_result);
+    if (s_result.state == GAME_RUNNING) {
+        s_shown_result = GAME_RUNNING;
+    } else if (s_result.state != s_shown_result) {
+        s_shown_result = s_result.state;
+        s_want_action = WANT_NONE;
+        ui.goto_armed = false;
+        open_panel(UI_SCORES);
+        return;
+    }
     if (ui.mode != UI_MAP) {
         s_want_action = WANT_NONE;
+        return;
+    }
+    if (game_ended()) {
+        if (s_want_action != WANT_NONE) {
+            s_want_action = WANT_NONE;
+            map_toast("The game is over");
+        }
         return;
     }
     if (have_req) {
@@ -214,6 +242,10 @@ static void action_bar_tap(int py)
     case ACTIONBAR_DIP: open_panel(UI_DIPLOMACY);  break;
     case ACTIONBAR_MSG: open_panel(UI_MESSAGES);   break;
     case ACTIONBAR_SAV: {
+        if (game_ended()) {
+            map_toast("The game is over");
+            break;
+        }
         char name[SAVE_NAME_BUF];
         if (ask_save_name(name, sizeof(name))) {
             freeciv_request_save_game(name);
@@ -225,7 +257,11 @@ static void action_bar_tap(int py)
     }
     case ACTIONBAR_OPT: panel_open_options(true); break;
     case ACTIONBAR_GOTO:
-        if (ui.unit_id >= 0) ui.goto_armed = true;
+        if (game_ended()) {
+            map_toast("The game is over");
+        } else if (ui.unit_id >= 0) {
+            ui.goto_armed = true;
+        }
         break;
     default:
         break;

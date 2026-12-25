@@ -195,9 +195,10 @@ void render_government_panel(const GovOption *opts, int n, int scroll, int curre
 #define MESSAGES_ROWS_VISIBLE 14
 #define MESSAGES_BTN_X        55
 #define MESSAGES_BTN_W        210
-#define MESSAGES_BTN_H        40
-#define MESSAGES_OLDER_Y      70
-#define MESSAGES_NEWER_Y      130
+#define MESSAGES_BTN_H        36
+#define MESSAGES_OLDER_Y      48
+#define MESSAGES_NEWER_Y      96
+#define MESSAGES_SCORES_Y     156
 void render_messages_top(const MessageLine *lines, int n, int scroll);
 void render_messages_panel(int n, int scroll);
 
@@ -280,5 +281,9 @@ void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n
                             int scroll, int selected);
 // Shares the diplomacy stage-3 Yes/No layout (DIPLO_YESNO_*).
 void render_unit_menu_ask(const char *question, const char *note);
+
+// ---- Scores / game end panel ----
+void render_scores_top(const GameResult *res);
+void render_scores_panel(const GameResult *res);
 
 #endif // RENDER_H
