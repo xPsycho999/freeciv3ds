@@ -48,7 +48,7 @@ void open_city(int city_id);
 void open_panel(UiMode mode);
 // Opens the unit menu for unit_id on tile (x, y). from_request is true for an
 // engine request (targets another tile, always opens the list); false for X
-// on the unit's own tile (may run a lone action or show a toast instead).
+// on the unit's own tile (shows a toast instead if there is only Disband).
 void open_unit_menu(int unit_id, int x, int y, bool from_request);
 // Asks to confirm the Disband row (the last row on the unit's own tile).
 void open_unit_disband(int unit_id, int x, int y);

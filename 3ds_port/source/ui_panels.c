@@ -727,10 +727,6 @@ void open_unit_menu(int unit_id, int x, int y, bool from_request)
             map_toast(msg);
             return;
         }
-        if (n == 2 && !items[0].confirm && items[1].confirm) {
-            freeciv_request_unit_menu(unit_id, &items[0]);
-            return;
-        }
     } else if (n <= 0) {
         return;
     }

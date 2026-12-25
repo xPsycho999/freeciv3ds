@@ -311,7 +311,7 @@ static void test_open_when_parked_and_x_twice(void)
           s_sent_n, s_sent_item.command);
 }
 
-static void test_shortcuts_one_row_and_only_disband(void)
+static void test_one_row_and_only_disband(void)
 {
     // Only Disband -> toast, no menu.
     reset_state("Warriors");
@@ -323,14 +323,17 @@ static void test_shortcuts_one_row_and_only_disband(void)
     CHECK(strcmp(s_last_toast, "Warriors: nothing to do here") == 0,
           "toast='%s'", s_last_toast);
 
-    // Exactly one non-confirm row + Disband -> do it at once without menu.
-    reset_state("Settlers");
-    s_menu[0] = make_item(1, "Found City", "", false);
+    // One other row: X only shows it. Warriors must not start to explore by a
+    // single press.
+    reset_state("Warriors");
+    s_menu[0] = make_item(1, "Explore automatically", "", false);
     s_menu[1] = make_item(9, "Disband", "", true);
     s_menu_n = 2;
     frame(KEY_X, KEY_X);
-    CHECK(ui.mode == UI_MAP, "single action should run without opening menu");
-    CHECK(s_sent_n == 1 && s_sent_item.command == 1, "single action was not sent");
+    CHECK(ui.mode == UI_UNIT_MENU && s_sent_n == 0, "one press of X ran the only action");
+    frame(KEY_X, KEY_X);
+    CHECK(ui.mode == UI_MAP && s_sent_n == 1 && s_sent_item.command == 1,
+          "X twice didn't run the only action");
 
     // One confirm row + Disband -> must open menu so player can confirm.
     reset_state("Warriors");
@@ -531,7 +534,7 @@ static void test_list_changes_and_unit_death(void)
 int main(void)
 {
     test_open_when_parked_and_x_twice();
-    test_shortcuts_one_row_and_only_disband();
+    test_one_row_and_only_disband();
     test_scroll_and_tap();
     test_confirm_and_y_disband();
     test_engine_request();
