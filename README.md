@@ -63,9 +63,8 @@ These parts of Freeciv have no controls in this client yet:
 
 - **Units:** airlifts, paradrops, and the actions of Spies that need a second choice, such as which
   building to sabotage or which technology to steal.
-- **Cities:** selling buildings, and choosing which tiles the citizens work.
 - **Diplomacy:** treaties about technologies, maps or alliances.
-- **Game:** the spaceship, and multiplayer.
+- **Game:** multiplayer.
 
 ## How it works
 

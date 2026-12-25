@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+New:
+
+- **City pages:** Build, Citizens and Buildings. Tap a tile to put a citizen on it or take it off, tap the city to let
+  the game arrange them, and change specialists. Sell a building, one each turn and city, after a question. The top
+  screen shows happy, content, unhappy and angry citizens.
+- **Spaceship:** finished parts are placed by themselves. The Spaceship button on the Scores panel shows your ship and
+  the ships of others, with the chance of success and the arrival year, and launches it after a question.
+
 ## v0.4.0 (2026-12-25)
 
 New:
