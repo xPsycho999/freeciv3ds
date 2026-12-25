@@ -2,6 +2,7 @@
 
 #include <3ds.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
 #include "fc_config.h"
 #include "fc_types.h"
@@ -30,8 +31,8 @@ static volatile bool s_work_pending = false;
 // re-arm it.
 static LightEvent s_ev_start_chosen;
 static char s_pending_load_filename[512];
+static const char *s_pending_script = "romfs:/start.serv";
 static bool s_pending_has_load = false;
-static bool s_pending_is_dev = false;
 
 static aptHookCookie s_apt_cookie;
 
@@ -93,9 +94,7 @@ static void fc3ds_server_coro(void *arg)
     // srv_main() runs this script on every launch, also for a loaded game.
     // start.serv must not run then: its `aitoggle Human` would hand the human
     // player back to the AI. See load.serv.
-    srvarg.script_filename = s_pending_has_load ? "romfs:/load.serv"
-                            : s_pending_is_dev   ? "romfs:/dev.serv"
-                            : "romfs:/start.serv";
+    srvarg.script_filename = (char *)(s_pending_has_load ? "romfs:/load.serv" : s_pending_script);
 
     // Never returns: falls out via server_quit() -> exit(), which
     // __wrap_exit() (main.c) turns into threadExit() for this thread while
@@ -114,7 +113,7 @@ void fc3ds_server_start(bool is_new_3ds)
     s_ready = false;
     s_work_pending = false;
     s_pending_has_load = false;
-    s_pending_is_dev = false;
+    s_pending_script = "romfs:/start.serv";
     s_pending_load_filename[0] = '\0';
 
     s32 priority = 0;
@@ -128,10 +127,24 @@ void fc3ds_server_start(bool is_new_3ds)
     aptHook(&s_apt_cookie, fc3ds_apt_hook, NULL);
 }
 
-void fc3ds_server_begin_new_game(bool dev)
+void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg)
 {
     s_pending_has_load = false;
-    s_pending_is_dev = dev;
+    if (dev) {
+        s_pending_script = "romfs:/dev.serv";
+    } else if (cfg) {
+        mkdir("sdmc:/3ds", 0777);
+        mkdir("sdmc:/3ds/freeciv", 0777);
+        if (newgame_write_script(cfg, "romfs:/start.serv", NEWGAME_SCRIPT_PATH)) {
+            s_pending_script = NEWGAME_SCRIPT_PATH;
+        } else {
+            printf("fc3ds_server: could not write %s, falling back to romfs:/start.serv\n",
+                   NEWGAME_SCRIPT_PATH);
+            s_pending_script = "romfs:/start.serv";
+        }
+    } else {
+        s_pending_script = "romfs:/start.serv";
+    }
     LightEvent_Signal(&s_ev_start_chosen);
 }
 

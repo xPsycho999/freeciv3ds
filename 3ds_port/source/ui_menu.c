@@ -2,16 +2,54 @@
 
 #include "fc3ds_server.h"
 #include "game_loop.h"
+#include "newgame.h"
 #include "render.h"
 
 // The server thread waits for one of the fc3ds_server_begin_*() calls below
 // before it touches any Freeciv state, so nothing here may read game state or
 // call fc3ds_server_pump()/fc3ds_server_is_busy().
 
-static bool s_load_list = false; // showing the load list instead of the menu
+typedef enum {
+    MENU_START,
+    MENU_LOAD,
+    MENU_NEWGAME,
+    MENU_NATIONS
+} MenuScreen;
+
+static MenuScreen s_screen = MENU_START;
 static SaveFile s_files[MAX_SAVE_FILES];
 static int s_file_count = 0;
 static int s_scroll = 0;
+
+static NewGameConfig s_newgame;
+static bool s_newgame_inited = false;
+static int s_setup_row = NEWGAME_ROW_START;
+static int s_nation_sel = 0;
+static int s_nation_scroll = 0;
+
+static void ensure_newgame_init(void)
+{
+    if (!s_newgame_inited) {
+        newgame_defaults(&s_newgame);
+        s_newgame_inited = true;
+    }
+}
+
+static void open_nation_picker(void)
+{
+    int total = newgame_nation_count() + 1;
+    s_nation_sel = s_newgame.nation;
+    if (s_nation_sel < 0 || s_nation_sel >= total) {
+        s_nation_sel = 0;
+    }
+    if (s_nation_sel < s_nation_scroll) {
+        s_nation_scroll = s_nation_sel;
+    } else if (s_nation_sel >= s_nation_scroll + PANEL_ROWS_VISIBLE) {
+        s_nation_scroll = s_nation_sel - PANEL_ROWS_VISIBLE + 1;
+    }
+    s_nation_scroll = clamp_scroll(s_nation_scroll, total, PANEL_ROWS_VISIBLE);
+    s_screen = MENU_NATIONS;
+}
 
 static bool menu_touch(int px, int py, bool dev)
 {
@@ -19,13 +57,19 @@ static bool menu_touch(int px, int py, bool dev)
         return false;
     }
     if (py >= STARTMENU_NEW_Y && py < STARTMENU_NEW_Y + STARTMENU_BTN_H) {
-        fc3ds_server_begin_new_game(dev);
-        return true;
+        if (dev) {
+            fc3ds_server_begin_new_game(true, NULL);
+            return true;
+        }
+        ensure_newgame_init();
+        s_setup_row = NEWGAME_ROW_START;
+        s_screen = MENU_NEWGAME;
+        return false;
     }
     if (py >= STARTMENU_LOAD_Y && py < STARTMENU_LOAD_Y + STARTMENU_BTN_H) {
         s_file_count = get_save_files(s_files, MAX_SAVE_FILES);
         s_scroll = 0;
-        s_load_list = true;
+        s_screen = MENU_LOAD;
     }
     if (py >= STARTMENU_OPT_Y && py < STARTMENU_OPT_Y + STARTMENU_BTN_H) {
         panel_open_options(false);
@@ -36,7 +80,7 @@ static bool menu_touch(int px, int py, bool dev)
 static bool load_list_touch(int py)
 {
     if (py >= PANEL_FOOTER_Y) {
-        s_load_list = false;
+        s_screen = MENU_START;
         return false;
     }
     int row = hit_test_scroll_list(py, s_scroll, s_file_count);
@@ -45,6 +89,48 @@ static bool load_list_touch(int py)
     }
     fc3ds_server_begin_load_game(s_files[row].filename);
     return true;
+}
+
+static bool newgame_touch(int px, int py)
+{
+    if (py >= PANEL_FOOTER_Y) {
+        s_screen = MENU_START;
+        return false;
+    }
+    if (px >= NEWGAME_START_X && px < NEWGAME_START_X + NEWGAME_START_W
+        && py >= NEWGAME_START_Y && py < NEWGAME_START_Y + NEWGAME_START_H) {
+        s_setup_row = NEWGAME_ROW_START;
+        fc3ds_server_begin_new_game(false, &s_newgame);
+        return true;
+    }
+    int rel_y = py - NEWGAME_LIST_Y;
+    if (rel_y < 0) {
+        return false;
+    }
+    int row = rel_y / NEWGAME_ROW_H;
+    if (row >= 0 && row < NEWGAME_ROW_START) {
+        s_setup_row = row;
+        if (row == NEWGAME_ROW_NATION) {
+            open_nation_picker();
+        } else {
+            newgame_step_row(&s_newgame, (NewGameRow)row, +1);
+        }
+    }
+    return false;
+}
+
+static void nations_touch(int py)
+{
+    if (py >= PANEL_FOOTER_Y) {
+        s_screen = MENU_NEWGAME;
+        return;
+    }
+    int total = newgame_nation_count() + 1;
+    int row = hit_test_scroll_list(py, s_nation_scroll, total);
+    if (row >= 0) {
+        s_newgame.nation = row;
+        s_screen = MENU_NEWGAME;
+    }
 }
 
 bool menu_input(u32 kDown, u32 kHeld)
@@ -60,15 +146,69 @@ bool menu_input(u32 kDown, u32 kHeld)
         touchPosition touch;
         hidTouchRead(&touch);
         bool dev = (kHeld & KEY_L) && (kHeld & KEY_R); // quick test game, see dev.serv
-        if (s_load_list ? load_list_touch(touch.py) : menu_touch(touch.px, touch.py, dev)) {
-            return true;
+        switch (s_screen) {
+        case MENU_START:
+            if (menu_touch(touch.px, touch.py, dev)) return true;
+            break;
+        case MENU_LOAD:
+            if (load_list_touch(touch.py)) return true;
+            break;
+        case MENU_NEWGAME:
+            if (newgame_touch(touch.px, touch.py)) return true;
+            break;
+        case MENU_NATIONS:
+            nations_touch(touch.py);
+            break;
         }
+        return false;
     }
-    if (s_load_list) {
+
+    if (s_screen == MENU_LOAD) {
         if (kDown & KEY_DUP)   s_scroll--;
         if (kDown & KEY_DDOWN) s_scroll++;
         s_scroll = clamp_scroll(s_scroll, s_file_count, PANEL_ROWS_VISIBLE);
-        if (kDown & KEY_B) s_load_list = false;
+        if (kDown & KEY_B) s_screen = MENU_START;
+    } else if (s_screen == MENU_NEWGAME) {
+        if (kDown & KEY_DUP) {
+            s_setup_row = (s_setup_row + NEWGAME_ROW_COUNT - 1) % NEWGAME_ROW_COUNT;
+        }
+        if (kDown & KEY_DDOWN) {
+            s_setup_row = (s_setup_row + 1) % NEWGAME_ROW_COUNT;
+        }
+        if (s_setup_row < NEWGAME_ROW_START) {
+            if (kDown & KEY_DLEFT) {
+                newgame_step_row(&s_newgame, (NewGameRow)s_setup_row, -1);
+            }
+            if (kDown & (KEY_DRIGHT | KEY_A | KEY_X)) {
+                newgame_step_row(&s_newgame, (NewGameRow)s_setup_row, +1);
+            }
+        } else if (kDown & KEY_A) {
+            fc3ds_server_begin_new_game(false, &s_newgame);
+            return true;
+        }
+        if (kDown & KEY_B) {
+            s_screen = MENU_START;
+        }
+    } else if (s_screen == MENU_NATIONS) {
+        int total = newgame_nation_count() + 1;
+        if (kDown & KEY_DUP)   s_nation_sel--;
+        if (kDown & KEY_DDOWN) s_nation_sel++;
+        if (kDown & KEY_L) s_nation_sel -= PANEL_ROWS_VISIBLE;
+        if (kDown & KEY_R) s_nation_sel += PANEL_ROWS_VISIBLE;
+        if (s_nation_sel < 0) s_nation_sel = 0;
+        if (s_nation_sel >= total) s_nation_sel = total - 1;
+        if (s_nation_sel < s_nation_scroll) {
+            s_nation_scroll = s_nation_sel;
+        } else if (s_nation_sel >= s_nation_scroll + PANEL_ROWS_VISIBLE) {
+            s_nation_scroll = s_nation_sel - PANEL_ROWS_VISIBLE + 1;
+        }
+        s_nation_scroll = clamp_scroll(s_nation_scroll, total, PANEL_ROWS_VISIBLE);
+        if (kDown & (KEY_A | KEY_X)) {
+            s_newgame.nation = s_nation_sel;
+            s_screen = MENU_NEWGAME;
+        } else if (kDown & KEY_B) {
+            s_screen = MENU_NEWGAME;
+        }
     }
     return false;
 }
@@ -79,6 +219,17 @@ void menu_draw_top(AudioStatus audio)
         panel_draw_top();
         return;
     }
+    if (s_screen == MENU_NEWGAME || s_screen == MENU_NATIONS) {
+        ensure_newgame_init();
+        if (s_screen == MENU_NATIONS) {
+            NewGameConfig preview = s_newgame;
+            preview.nation = s_nation_sel;
+            render_newgame_top(&preview, NEWGAME_ROW_NATION);
+        } else {
+            render_newgame_top(&s_newgame, s_setup_row);
+        }
+        return;
+    }
     render_start_top(audio);
 }
 
@@ -86,9 +237,22 @@ void menu_draw_bottom(void)
 {
     if (ui.mode == UI_OPTIONS) {
         panel_draw_bottom();
-    } else if (s_load_list) {
+        return;
+    }
+    switch (s_screen) {
+    case MENU_LOAD:
         render_load_picker(s_files, s_file_count, s_scroll);
-    } else {
+        break;
+    case MENU_NEWGAME:
+        ensure_newgame_init();
+        render_newgame_setup(&s_newgame, s_setup_row);
+        break;
+    case MENU_NATIONS:
+        render_nation_picker(s_nation_sel, s_nation_scroll, newgame_nation_count() + 1);
+        break;
+    case MENU_START:
+    default:
         render_start_menu();
+        break;
     }
 }

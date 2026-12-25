@@ -2,6 +2,7 @@
 #define FC3DS_SERVER_H
 
 #include <3ds.h>
+#include "newgame.h"
 
 // Cooperative-scheduling controller for the in-process Freeciv server.
 //
@@ -32,12 +33,11 @@ void fc3ds_server_start(bool is_new_3ds);
 // necessarily reached its wait point: the release is a sticky signal, not a
 // rendezvous.
 
-// Begin a fresh game: same setup Freeciv always did (ruleset load + map
-// generation). dev selects romfs:/dev.serv (tiny map, 1 AI, tech pre-granted
-// for a non-Anarchy government) instead of the normal
-// romfs:/start.serv, for fast on-device testing of features that are slow
-// to reach on the default game (AI contact, non-Anarchy revolution).
-void fc3ds_server_begin_new_game(bool dev);
+// Begin a fresh game. dev selects romfs:/dev.serv (tiny map, 1 AI, tech
+// pre-granted for a non-Anarchy government) for fast on-device testing.
+// Otherwise cfg is written to sdmc:/3ds/freeciv/newgame.serv from
+// romfs:/start.serv; if cfg is NULL or writing fails, romfs:/start.serv runs.
+void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg);
 
 // Begin by loading an existing save instead of generating a new game.
 // filename is a bare name (no path component - matches save_game()'s own

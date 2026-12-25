@@ -55,7 +55,7 @@ void audio_play(SoundID id) {}
 void fc3ds_server_start(bool is_new_3ds) {}
 void fc3ds_server_mark_work_pending(void) {}
 void fc3ds_server_request_end_turn(void) {}
-void fc3ds_server_begin_new_game(bool dev) {}
+void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg) {}
 void fc3ds_server_begin_load_game(const char *filename) {}
 bool fc3ds_server_is_busy(void) { return false; }
 
@@ -222,11 +222,20 @@ static bool panel_picture(const char *panel)
         { "government", UI_GOVERNMENT }, { "diplomacy", UI_DIPLOMACY },
         { "messages", UI_MESSAGES }, { "options", UI_OPTIONS },
     };
-    if (!strcmp(panel, "menu") || !strcmp(panel, "load")) {
-        menu_input(KEY_B, 0); // leave the load list
+    if (!strcmp(panel, "menu") || !strcmp(panel, "load")
+        || !strcmp(panel, "newgame") || !strcmp(panel, "nations")) {
+        menu_input(KEY_B, 0); // leave sub-screen
+        menu_input(KEY_B, 0); // leave setup if open
         if (!strcmp(panel, "load")) {
             s_touch = (touchPosition){ STARTMENU_BTN_X + 1, STARTMENU_LOAD_Y + 1 };
             menu_input(KEY_TOUCH, 0);
+        } else if (!strcmp(panel, "newgame") || !strcmp(panel, "nations")) {
+            s_touch = (touchPosition){ STARTMENU_BTN_X + 1, STARTMENU_NEW_Y + 1 };
+            menu_input(KEY_TOUCH, 0);
+            if (!strcmp(panel, "nations")) {
+                s_touch = (touchPosition){ 100, NEWGAME_LIST_Y + NEWGAME_ROW_NATION * NEWGAME_ROW_H + 5 };
+                menu_input(KEY_TOUCH, 0);
+            }
         }
         picture(panel, start_top, menu_draw_bottom);
         return true;
@@ -382,7 +391,8 @@ static void usage(void)
          "  --showcase       edit the game so that three screens show nearly everything\n"
          "  --panel NAME     also draw city, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
-         "                   unitmenu, unitask, menu or load; can be repeated. The treaty\n"
+         "                   unitmenu, unitask, menu, load, newgame or nations; can be repeated.\n"
+         "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"
          "                   question open; treaty-senate has a senate that blocks the cancel\n"
          "  --player-name N  the name of that player for treaty and war\n"
