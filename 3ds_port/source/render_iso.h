@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #include "game_loop.h"
+#include "map_anim.h"
 
 // The isometric map, drawn with sprites from Freeciv's amplio2 tileset.
 // view.h says where the tiles are.
@@ -56,6 +57,10 @@ void render_iso_map(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_i
 // Redraws the last frame collected by render_iso_map() without reading the game.
 void render_iso_draw_cached(void);
 bool render_iso_has_cache(void);
+// For map_anim.c: the visibility of a tile of the last frame (0 if it is not there),
+// and a change to it, so that a busy turn can move units on the cached map.
+int render_iso_probe(int x, int y);
+void render_iso_cache_edit(const MapEdit *e);
 void render_iso_forget_cache(void);
 
 // --- The layers, in drawing order. Tiles are in back to front order. ---
@@ -72,5 +77,7 @@ void iso_draw_extras_save(const IsoTile *tiles, int n);
 void iso_draw_extras_cached(const IsoTile *tiles, int n);
 // render_iso_objects.c: cities, units, the selection and the goto marker.
 void iso_draw_pieces(const IsoTile *tiles, int n, int sel_x, int sel_y, int goto_x, int goto_y);
+// A unit that map_anim.c moves over the map, above everything else.
+void iso_anim_unit(const MapDraw *d);
 
 #endif // RENDER_ISO_H

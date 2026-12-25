@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 
+#include "render_anim.h"
 #include "view.h"
 
 // A mountain is taller than its tile and reaches into the rows above.
@@ -14,6 +15,7 @@ static IsoTile s_tiles[ISO_MAX_TILES];
 static int s_last_n = 0;
 static int s_last_sel_x = -1, s_last_sel_y = -1;
 static int s_last_goto_x = -1, s_last_goto_y = -1;
+static int s_last_cam_x, s_last_cam_y;
 static bool s_have_cache = false;
 
 static const IsoSource s_game_source = {
@@ -123,7 +125,10 @@ void render_iso_map(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_i
     iso_terrain_save_cache(c.n);
     iso_draw_extras_save(s_tiles, c.n);
     iso_draw_pieces(s_tiles, c.n, sel_x, sel_y, goto_x, goto_y);
+    render_anim_draw(cam_x, cam_y, iso_anim_unit);
 
+    s_last_cam_x = cam_x;
+    s_last_cam_y = cam_y;
     s_last_n = c.n;
     s_last_sel_x = sel_x;
     s_last_sel_y = sel_y;
@@ -141,4 +146,29 @@ void render_iso_draw_cached(void)
     iso_draw_extras_cached(s_tiles, s_last_n);
     iso_draw_pieces(s_tiles, s_last_n, s_last_sel_x, s_last_sel_y,
                     s_last_goto_x, s_last_goto_y);
+    render_anim_draw(s_last_cam_x, s_last_cam_y, iso_anim_unit);
+}
+
+static IsoTile *find_tile(int x, int y)
+{
+    for (int i = 0; i < s_last_n; i++) {
+        if (s_tiles[i].x == x && s_tiles[i].y == y) {
+            return &s_tiles[i];
+        }
+    }
+    return NULL;
+}
+
+int render_iso_probe(int x, int y)
+{
+    const IsoTile *t = s_have_cache ? find_tile(x, y) : NULL;
+    return t ? t->info.visibility : 0;
+}
+
+void render_iso_cache_edit(const MapEdit *e)
+{
+    IsoTile *t = s_have_cache ? find_tile(e->x, e->y) : NULL;
+    if (t) {
+        map_edit_apply(&t->info, e);
+    }
 }
