@@ -94,6 +94,10 @@ static void draw_menu(C3D_RenderTarget *top, C3D_RenderTarget *bottom, AudioStat
 
 static void draw_game(C3D_RenderTarget *top, C3D_RenderTarget *bottom, bool busy)
 {
+    // The same while the server is busy: these show through at unknown tiles
+    // and behind the text, so other colours would flash on every turn.
+    const u32 top_bg = C2D_Color32(0x18, 0x24, 0x38, 0xFF);
+    const u32 bottom_bg = C2D_Color32(0x10, 0x10, 0x10, 0xFF);
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     if (busy && ui.mode == UI_MAP) {
         // Keep the last map frame (or the menu landscape before the first turn)
@@ -101,15 +105,14 @@ static void draw_game(C3D_RenderTarget *top, C3D_RenderTarget *bottom, bool busy
         ProcessingReason reason = !fc3ds_server_is_ready() ? PROC_LOADING
                                   : ui.saving              ? PROC_SAVING
                                                            : PROC_TURN;
-        u32 bg = C2D_Color32(0x14, 0x1C, 0x28, 0xFF);
-        begin_screen(top, GSP_SCREEN_HEIGHT_TOP, bg);
+        begin_screen(top, GSP_SCREEN_HEIGHT_TOP, top_bg);
         if (reason == PROC_LOADING) {
             menu_scene_draw_top(g_options.anim_on);
         } else {
             map_draw_top_cached();
         }
         render_busy_strip(SCREEN_WIDTH_TOP, SCREEN_HEIGHT_TOP, reason, s_busy_start, g_options.anim_on);
-        begin_screen(bottom, GSP_SCREEN_HEIGHT_BOTTOM, bg);
+        begin_screen(bottom, GSP_SCREEN_HEIGHT_BOTTOM, bottom_bg);
         if (reason == PROC_LOADING) {
             menu_scene_draw_bottom(g_options.anim_on);
         } else {
@@ -118,10 +121,10 @@ static void draw_game(C3D_RenderTarget *top, C3D_RenderTarget *bottom, bool busy
         render_busy_strip(SCREEN_WIDTH_BOT, SCREEN_HEIGHT_BOT, reason, s_busy_start, g_options.anim_on);
     } else {
         bool map = ui.mode == UI_MAP;
-        begin_screen(top, GSP_SCREEN_HEIGHT_TOP, C2D_Color32(0x18, 0x24, 0x38, 0xFF));
+        begin_screen(top, GSP_SCREEN_HEIGHT_TOP, top_bg);
         if (map) map_draw_top(); else panel_draw_top();
         if (busy) render_busy_indicator(SCREEN_WIDTH_TOP);
-        begin_screen(bottom, GSP_SCREEN_HEIGHT_BOTTOM, C2D_Color32(0x10, 0x10, 0x10, 0xFF));
+        begin_screen(bottom, GSP_SCREEN_HEIGHT_BOTTOM, bottom_bg);
         if (map) map_draw_bottom(); else panel_draw_bottom();
         if (busy) render_busy_indicator(SCREEN_WIDTH_BOT);
     }
