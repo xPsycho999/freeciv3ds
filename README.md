@@ -6,34 +6,39 @@ Civilization-style strategy game.
 The Freeciv **server core** — the full game engine, rulesets, map generator and AI, with no desktop
 client — is cross-compiled to the 3DS's ARM11 processor. A custom `libctru`/`citro2d` client renders
 the game across the console's two screens and reads the engine's state **in-process** (there is no
-network client): the whole thing runs as a single ~16 MB `.3dsx` homebrew app. It runs on the
+network client): the whole thing runs as a single ~18 MB `.3dsx` homebrew app. It runs on the
 [Azahar](https://azahar-emu.org/) emulator and on real 3DS hardware with custom firmware (developed and
 tested on a New 3DS — see [Hardware](#hardware)).
 
 > **Status:** playable end-to-end. You can start or load a game, explore, found and manage cities,
 > research tech, change government, conduct diplomacy with the AI, and play turns through to a
-> decision — all on the handheld.
+> decision — all on the handheld. Some of Freeciv's commands are still missing: see
+> [What is missing](#what-is-missing).
 
 <p align="center">
-  <img src="docs/screenshots/map.png" width="32%" alt="The map with an Explorer selected, and gold, research, minimap and messages on the top screen">
-  <img src="docs/screenshots/city.png" width="32%" alt="A city: its output and garrison on the top screen, what it can build on the bottom screen">
-  <img src="docs/screenshots/diplomacy.png" width="32%" alt="A ceasefire treaty with another nation">
+  <img src="docs/screenshots/map.png" width="24%" alt="The isometric map with an Explorer selected, and gold, research and minimap on the top screen">
+  <img src="docs/screenshots/map-overhead.png" width="24%" alt="The overhead map, the other view in the options">
+  <img src="docs/screenshots/city.png" width="24%" alt="A city: its output and garrison on the top screen, what it can build on the bottom screen">
+  <img src="docs/screenshots/diplomacy.png" width="24%" alt="A ceasefire treaty with another nation">
 </p>
 
-What's new: [CHANGELOG.md](CHANGELOG.md)
+This page describes the current source. The latest release is v0.3.0. What is new since then is under
+"Unreleased" in the [CHANGELOG](CHANGELOG.md), such as the isometric map.
 
 ## Features
 
-- **Real, playable game loop** — start menu (New Game / Load Game), a generated overhead map with one
+- **Real, playable game loop** — start menu (New Game / Load Game), a generated map with one
   human civ and several AI opponents, and turn advancement (**A** = End Turn) with the AI taking its
   turns, founding cities and waging war.
-- **Two-screen UI** — the bottom screen renders the map (`citro2d`, 60 FPS): terrain with
-  cardinal-matched tiling, per-type unit and city sprites, coastlines, fog-of-war, owner-tinted
-  borders, and road/rail/river/resource/hut/pollution overlays. The top screen is a HUD: gold,
+- **Two map views** — an isometric map with Freeciv's `amplio2` art, and an overhead map with its
+  `trident` art. **OPT** on the action bar or Options in the start menu switches between them, also in
+  a running game. Both show coastlines, rivers, roads, resources, borders and fog of war. The
+  isometric one also has soft edges between terrains, and cities that differ by size, style and walls.
+- **Two-screen UI** — the bottom screen shows the map (`citro2d`). The top screen is a HUD: gold,
   research, the selected tile's terrain and yields, minimap, and Freeciv's
   newest messages, with a scrollable history.
 - **Unit control** — D-Pad / Circle-Pad pan; touch selects a tile 1:1; touch your own unit to arm it,
-  D-Pad moves it (8 directions, corner = diagonal), moving into an enemy attacks/conquers. **Multi-turn
+  D-Pad moves it (8 directions, corner = diagonal) and wakes it if it is fortified or working, moving into an enemy attacks/conquers. **Multi-turn
   goto**: arm a unit, tap **GOTO**, tap a destination — the engine's own pathfinder routes it and
   continues across turns until it arrives.
 - **City & civilization management** — tap a city for its production / buy / worklist / garrison
@@ -45,6 +50,18 @@ What's new: [CHANGELOG.md](CHANGELOG.md)
 - **HOME suspend/resume safe** — the app parks the engine before the OS freezes it.
 - **Dev quick-game preset** — hold **L+R** while tapping New Game for a tiny, fast-starting test world
   (small map, one AI nearby, tech pre-granted).
+
+## What is missing
+
+These parts of Freeciv have no controls in this client yet:
+
+- **Units:** the special actions of Caravans, Diplomats and Spies, upgrades, automatic workers and
+  explorers, and airlifts. X picks the first job a Worker can do on a tile: road, then irrigation, then
+  mine.
+- **Cities:** selling buildings, and choosing which tiles the citizens work.
+- **Diplomacy:** treaties about technologies, maps or alliances.
+- **Game:** the spaceship, a screen for victory or defeat, choosing your nation, the map size or the
+  number of opponents, loading a save without a restart, and multiplayer.
 
 ## How it works
 
@@ -66,9 +83,9 @@ single console:
 
 | Path | Contents |
 |---|---|
-| `3ds_port/` | The custom 3DS client — source (`source/`: `main.c` runs the frame, `ui_*.c` the screens, `render.c` draws, `game_loop.c` talks to the engine), Makefile, sprite art (`gfx/`), and server config (`romfs/*.serv`). **This is the port.** |
+| `3ds_port/` | The custom 3DS client — source (`source/`: `main.c` runs the frame, `ui_*.c` the screens, `render*.c` draw, `game_loop.c` talks to the engine), Makefile, sprite art (`gfx/`), and server config (`romfs/*.serv`). **This is the port.** |
 | `port-patches/` | What's applied to upstream Freeciv: `freeciv-core.patch` (build / headless glue, sound-event hooks) and the ARM configure script. |
-| `scripts/`, `3ds_port/crop.sh` | Asset pipeline: slices sprite art out of Freeciv's GPL `trident` tileset and converts its sounds to WAV. Also `setup.sh` (build everything) and `check.sh` (tests in `tests/`). |
+| `scripts/`, `3ds_port/crop.sh` | Asset pipeline: slices sprite art out of Freeciv's GPL `trident` and `amplio2` tilesets (`extract_tiles.py`, `extract_iso_tiles.py`) and converts its sounds to WAV. Also `setup.sh` (build everything), `check.sh` (tests in `tests/`) and `preview.sh` (pictures of the screens). |
 
 The upstream `freeciv/` source clone and all build artifacts are not tracked (see `.gitignore`).
 
@@ -84,8 +101,8 @@ scripts/preview.sh   # draws the client's screens into tests/build/preview/*.png
 ```
 
 After changing the client, `scripts/setup.sh` again only rebuilds what changed. Elsewhere, install
-devkitPro's `3ds-dev` (on Arch, `setup_dkp.sh` does that) and `3ds-portlibs`, and follow the steps in `scripts/setup.sh`. Changing the
-sprite art also needs ImageMagick and Python with Pillow, and the audio pipeline needs `ffmpeg`.
+devkitPro's `3ds-dev` (on Arch, `setup_dkp.sh` does that) and `3ds-portlibs`, and follow the steps in
+`scripts/setup.sh`. Changing the sprite art also needs ImageMagick and Python with Pillow, and the audio pipeline needs `ffmpeg`.
 
 - **Freeciv core:** `port-patches/freeciv-core.patch` is made against upstream commit `691fe4d`
   (2026-07-02) and doesn't apply to newer checkouts as is.
@@ -133,8 +150,8 @@ thread to a spare core; on older hardware both are skipped.
 ## License
 
 Freeciv is licensed under the GNU General Public License, version 2 or later. This port links the
-Freeciv engine and uses its sounds and art derived from its `trident` and `amplio2` tilesets, so it is distributed under the
-**GPL-2.0-or-later** as well (see `3ds_port/LICENSE`).
+Freeciv engine and uses its sounds and art derived from its `trident` and `amplio2` tilesets, so it is
+distributed under the **GPL-2.0-or-later** as well (see `3ds_port/LICENSE`).
 
 ## Acknowledgements
 
