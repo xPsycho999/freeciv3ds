@@ -23,6 +23,7 @@
 #include "unittools.h"
 #include "actions.h"
 #include "citytools.h"
+#include "cityturn.h"
 #include "shared.h"
 #include "research.h"
 #include "tech.h"
@@ -286,6 +287,7 @@ typedef enum {
     CMD_UNIT_MOVE,        // a=unit_id, b=direction8
     CMD_UNIT_GOTO,        // a=unit_id, b=dest tile index (tile_index())
     CMD_UNIT_ACTION,      // a=unit_id, b=UnitActionKind
+    CMD_UNIT_MENU,        // a=unit_id, b=menu command, c=target, d=sub_target
     CMD_CITY_PRODUCTION,  // a=city_id, b=universals_n kind, c=value
     CMD_CITY_BUY,         // a=city_id
     CMD_SET_RESEARCH,     // a=tech id
@@ -495,6 +497,14 @@ static bool try_stack_actions(struct player *pov, struct unit *punit, struct til
 // by freeciv_take_action_notice() only while the server is parked.
 static char s_action_notice[40];
 
+// Menu request left by move_or_fight() when a D-Pad step targets a tile with
+// menu actions (such as a foreign city for a Diplomat or Caravan). Written on
+// the server thread, read while parked.
+static bool s_menu_req;
+static int s_menu_req_unit;
+static int s_menu_req_x;
+static int s_menu_req_y;
+
 // --- Land units on ships -----------------------------------------------------
 
 static bool enemy_at(const struct player *pov, const struct tile *ptile)
@@ -563,19 +573,43 @@ static bool explain_refusal(struct player *pov, const struct unit *punit,
     return true;
 }
 
-// X with a ship on the unit's tile: get aboard, or get off again. A step onto
-// the ship or off it does the same at sea, but in a port there is no step.
-static bool try_ship_action(struct player *pov, struct unit *punit)
+// Finds the ship punit can board or leave on its current tile, or NULL.
+static struct unit *ship_action_target(const struct unit *punit, action_id *act_out,
+                                       const char **label_out, const char **done_out)
 {
     struct unit *ptrans = unit_transport_get(punit);
     action_id act = ACTION_TRANSPORT_DEBOARD;
+    const char *label = "Leave %s";
     const char *done = "Left the %s";
     if (!ptrans) {
         ptrans = transporter_for_unit(punit);
         act = ACTION_TRANSPORT_BOARD;
+        label = "Board %s";
         done = "Boarded the %s";
     }
     if (!ptrans || !is_action_enabled_unit_on_unit(&(wld.map), act, punit, ptrans)) {
+        return NULL;
+    }
+    if (act_out) {
+        *act_out = act;
+    }
+    if (label_out) {
+        *label_out = label;
+    }
+    if (done_out) {
+        *done_out = done;
+    }
+    return ptrans;
+}
+
+// X with a ship on the unit's tile: get aboard, or get off again. A step onto
+// the ship or off it does the same at sea, but in a port there is no step.
+static bool try_ship_action(struct player *pov, struct unit *punit)
+{
+    action_id act;
+    const char *done;
+    struct unit *ptrans = ship_action_target(punit, &act, NULL, &done);
+    if (!ptrans) {
         return false;
     }
     char notice[sizeof(s_action_notice)];
@@ -584,6 +618,632 @@ static bool try_ship_action(struct player *pov, struct unit *punit)
         fc_strlcpy(s_action_notice, notice, sizeof(s_action_notice));
     }
     return true;
+}
+
+// --- The unit menu -----------------------------------------------------------
+
+enum {
+    // 0 .. ACTION_COUNT - 1 are Freeciv action_id values directly.
+    MENU_CMD_SHIP = 1000,
+    MENU_CMD_AUTO_WORK,
+    MENU_CMD_AUTO_EXPLORE,
+    MENU_CMD_AUTO_STOP,
+    MENU_CMD_DISBAND
+};
+
+enum menu_confirm_kind {
+    MENU_CF_NONE,
+    MENU_CF_YES,
+    MENU_CF_CONSUMED
+};
+
+enum menu_price_kind {
+    MENU_PRICE_NONE,
+    MENU_PRICE_UPGRADE,
+    MENU_PRICE_INCITE,
+    MENU_PRICE_BRIBE_UNIT,
+    MENU_PRICE_BRIBE_STACK
+};
+
+typedef struct {
+    action_id ids[2];
+    const char *text;
+    enum menu_confirm_kind confirm;
+    enum menu_price_kind price;
+} MenuActionSpec;
+
+// Ordered as the menu should appear. Variant slots (*_ESC, *_STAY) share one
+// entry so only the first enabled variant produces a row.
+static const MenuActionSpec s_menu_actions[] = {
+    { { ACTION_FOUND_CITY, ACTION_NONE }, "Found City", MENU_CF_NONE, MENU_PRICE_NONE },
+    { { ACTION_JOIN_CITY, ACTION_NONE }, "Join City", MENU_CF_NONE, MENU_PRICE_NONE },
+    { { ACTION_HELP_WONDER, ACTION_NONE }, "Help Wonder", MENU_CF_NONE, MENU_PRICE_NONE },
+    { { ACTION_MARKETPLACE, ACTION_NONE }, "Enter Marketplace", MENU_CF_NONE, MENU_PRICE_NONE },
+    { { ACTION_TRADE_ROUTE, ACTION_NONE }, "Establish Trade Route", MENU_CF_NONE, MENU_PRICE_NONE },
+    { { ACTION_DISBAND_UNIT_RECOVER, ACTION_NONE }, "Disband for Shields", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_ESTABLISH_EMBASSY, ACTION_ESTABLISH_EMBASSY_STAY }, "Establish Embassy", MENU_CF_CONSUMED, MENU_PRICE_NONE },
+    { { ACTION_SPY_SABOTAGE_CITY, ACTION_SPY_SABOTAGE_CITY_ESC }, "Sabotage City", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_SPY_SABOTAGE_CITY_PRODUCTION, ACTION_SPY_SABOTAGE_CITY_PRODUCTION_ESC }, "Sabotage Production", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_SPY_STEAL_TECH, ACTION_SPY_STEAL_TECH_ESC }, "Steal Tech", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_SPY_INCITE_CITY, ACTION_SPY_INCITE_CITY_ESC }, "Incite City", MENU_CF_YES, MENU_PRICE_INCITE },
+    { { ACTION_SPY_POISON, ACTION_SPY_POISON_ESC }, "Poison City", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_SPY_BRIBE_UNIT, ACTION_NONE }, "Bribe Unit", MENU_CF_YES, MENU_PRICE_BRIBE_UNIT },
+    { { ACTION_SPY_BRIBE_STACK, ACTION_NONE }, "Bribe Stack", MENU_CF_YES, MENU_PRICE_BRIBE_STACK },
+    { { ACTION_SPY_SABOTAGE_UNIT, ACTION_SPY_SABOTAGE_UNIT_ESC }, "Sabotage Unit", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_SPY_ATTACK, ACTION_NONE }, "Eliminate Spy", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_NUKE, ACTION_NONE }, "Explode Nuclear", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_NUKE_CITY, ACTION_NONE }, "Nuke City", MENU_CF_YES, MENU_PRICE_NONE },
+    { { ACTION_NUKE_UNITS, ACTION_NONE }, "Nuke Units", MENU_CF_YES, MENU_PRICE_NONE },
+};
+
+static const MenuActionSpec s_menu_late_actions[] = {
+    { { ACTION_UPGRADE_UNIT, ACTION_NONE }, "Upgrade Unit", MENU_CF_NONE, MENU_PRICE_UPGRADE },
+    { { ACTION_HOME_CITY, ACTION_NONE }, "Set Home City", MENU_CF_NONE, MENU_PRICE_NONE },
+};
+
+static const struct {
+    action_id ids[2];
+    const char *text;
+} s_menu_terrain_actions[] = {
+    { { ACTION_CULTIVATE, ACTION_CULTIVATE2 }, "Cultivate" },
+    { { ACTION_PLANT, ACTION_PLANT2 }, "Plant" },
+    { { ACTION_TRANSFORM_TERRAIN, ACTION_TRANSFORM_TERRAIN2 }, "Transform Terrain" },
+};
+
+static bool menu_has_text(const UnitMenuItem *out, int n, const char *text)
+{
+    for (int i = 0; i < n; i++) {
+        if (strcmp(out[i].text, text) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void menu_push(UnitMenuItem *out, int *n, int limit,
+                      int command, int target, int sub_target, int x, int y,
+                      const char *text, const char *note, bool confirm)
+{
+    if (*n >= limit || !text || !text[0] || menu_has_text(out, *n, text)) {
+        return;
+    }
+    UnitMenuItem *item = &out[*n];
+    memset(item, 0, sizeof(*item));
+    item->command = command;
+    item->target = target;
+    item->sub_target = sub_target;
+    item->x = x;
+    item->y = y;
+    fc_strlcpy(item->text, text, sizeof(item->text));
+    // Keep menu labels within the 30-character UI limit.
+    if (strlen(item->text) > 30) {
+        item->text[30] = '\0';
+    }
+    if (note && note[0]) {
+        fc_strlcpy(item->note, note, sizeof(item->note));
+    }
+    item->confirm = confirm;
+    (*n)++;
+}
+
+static void menu_format_price(struct player *pov, struct unit *punit,
+                              struct city *tcity, struct unit *tunit,
+                              struct tile *ptile, action_id act_id,
+                              enum menu_price_kind kind, char *buf, size_t bufsz)
+{
+    buf[0] = '\0';
+    switch (kind) {
+    case MENU_PRICE_UPGRADE:
+        if (tcity && is_action_enabled_unit_on_city(&(wld.map), act_id, punit, tcity)) {
+            const struct unit_type *to = can_upgrade_unittype(pov, unit_type_get(punit));
+            if (to) {
+                int cost = unit_upgrade_price(pov, unit_type_get(punit), to);
+                fc_snprintf(buf, bufsz, "%d gold", cost);
+            }
+        }
+        break;
+    case MENU_PRICE_INCITE:
+        if (tcity && player_can_see_city_externals(pov, tcity)
+            && is_action_enabled_unit_on_city(&(wld.map), act_id, punit, tcity)) {
+            int cost = city_incite_cost(pov, tcity);
+            if (cost < INCITE_IMPOSSIBLE_COST) {
+                fc_snprintf(buf, bufsz, "%d gold", cost);
+            }
+        }
+        break;
+    case MENU_PRICE_BRIBE_UNIT:
+        if (tunit && can_player_see_unit(pov, tunit)
+            && is_action_enabled_unit_on_unit(&(wld.map), act_id, punit, tunit)) {
+            int cost = unit_bribe_cost(tunit, pov, punit);
+            fc_snprintf(buf, bufsz, "%d gold", cost);
+        }
+        break;
+    case MENU_PRICE_BRIBE_STACK:
+        if (ptile && can_player_see_tile(pov, ptile)
+            && is_action_enabled_unit_on_stack(&(wld.map), act_id, punit, ptile)) {
+            int cost = stack_bribe_cost(ptile, pov, punit);
+            fc_snprintf(buf, bufsz, "%d gold", cost);
+        }
+        break;
+    case MENU_PRICE_NONE:
+        break;
+    }
+}
+
+static int menu_target_for_action(const struct action *paction,
+                                  int unit_id, struct city *tcity,
+                                  struct unit *tunit, struct tile *ptile)
+{
+    switch (action_get_target_kind(paction)) {
+    case ATK_CITY:
+        return tcity ? tcity->id : -1;
+    case ATK_UNIT:
+        return tunit ? tunit->id : -1;
+    case ATK_STACK:
+    case ATK_TILE:
+    case ATK_EXTRAS:
+        return ptile ? tile_index(ptile) : -1;
+    case ATK_SELF:
+        return unit_id;
+    case ATK_COUNT:
+        return -1;
+    }
+    return -1;
+}
+
+static void menu_add_action_specs(struct player *pov, struct unit *punit,
+                                  struct city *tcity, struct unit *tunit,
+                                  struct tile *ptile, int x, int y,
+                                  const MenuActionSpec *specs, int count,
+                                  UnitMenuItem *out, int *n, int limit)
+{
+    for (int i = 0; i < count && *n < limit; i++) {
+        for (int v = 0; v < 2; v++) {
+            action_id act_id = specs[i].ids[v];
+            if (act_id == ACTION_NONE || !action_id_exists(act_id)) {
+                continue;
+            }
+            const struct action *paction = action_by_number(act_id);
+            // Freeciv asserts in actres_possible() if TRADE_ROUTE/MARKETPLACE
+            // is queried for a unit without a home city.
+            if ((paction->result == ACTRES_TRADE_ROUTE
+                 || paction->result == ACTRES_MARKETPLACE)
+                && !unit_home(punit)) {
+                continue;
+            }
+            int target = menu_target_for_action(paction, punit->id, tcity, tunit, ptile);
+            if (target < 0) {
+                continue;
+            }
+            struct act_prob prob = action_prob_unit_vs_tgt(&(wld.map), paction, punit,
+                                                           tcity, tunit, ptile, NULL);
+            if (!action_prob_possible(prob)) {
+                continue;
+            }
+            bool confirm = (specs[i].confirm == MENU_CF_YES)
+                           || (specs[i].confirm == MENU_CF_CONSUMED
+                               && utype_is_consumed_by_action(paction, unit_type_get(punit)));
+            char note[sizeof(out[0].note)];
+            menu_format_price(pov, punit, tcity, tunit, ptile, act_id,
+                              specs[i].price, note, sizeof(note));
+            menu_push(out, n, limit, (int)act_id, target, -1, x, y,
+                      specs[i].text, note, confirm);
+            break;
+        }
+    }
+}
+
+static void menu_add_extra_actions(struct unit *punit, struct city *tcity,
+                                   struct unit *tunit, struct tile *ptile,
+                                   int x, int y, const action_id ids[2],
+                                   enum extra_cause cause,
+                                   enum extra_rmcause rmcause,
+                                   bool must_exist, const char *verb,
+                                   bool confirm,
+                                   UnitMenuItem *out, int *n, int limit)
+{
+    extra_type_iterate(pextra) {
+        if (*n >= limit) {
+            break;
+        }
+        bool match = must_exist
+                     ? (tile_has_extra(ptile, pextra)
+                        && (rmcause == ERM_NONE || is_extra_removed_by(pextra, rmcause)))
+                     : is_extra_caused_by(pextra, cause);
+        if (!match) {
+            continue;
+        }
+        for (int v = 0; v < 2; v++) {
+            action_id act_id = ids[v];
+            if (act_id == ACTION_NONE || !action_id_exists(act_id)) {
+                continue;
+            }
+            const struct action *paction = action_by_number(act_id);
+            struct act_prob prob = action_prob_unit_vs_tgt(&(wld.map), paction, punit,
+                                                           tcity, tunit, ptile, pextra);
+            if (!action_prob_possible(prob)) {
+                continue;
+            }
+            char text[sizeof(out[0].text)];
+            fc_snprintf(text, sizeof(text), "%s %s", verb, extra_rule_name(pextra));
+            menu_push(out, n, limit, (int)act_id, tile_index(ptile),
+                      extra_index(pextra), x, y, text, "", confirm);
+            break;
+        }
+    } extra_type_iterate_end;
+}
+
+static bool menu_is_action_enabled(struct player *pov, struct unit *punit,
+                                   const struct action *paction,
+                                   struct city *tcity, struct unit *tunit,
+                                   struct tile *ttile, struct extra_type *textra)
+{
+    const struct civ_map *nmap = &(wld.map);
+    switch (action_get_target_kind(paction)) {
+    case ATK_CITY:
+        return tcity && is_action_enabled_unit_on_city(nmap, paction->id, punit, tcity);
+    case ATK_UNIT:
+        return tunit && is_action_enabled_unit_on_unit(nmap, paction->id, punit, tunit);
+    case ATK_STACK:
+        return ttile && is_action_enabled_unit_on_stack(nmap, paction->id, punit, ttile);
+    case ATK_TILE:
+        return ttile && is_action_enabled_unit_on_tile(nmap, paction->id, punit, ttile, textra);
+    case ATK_EXTRAS:
+        return ttile && is_action_enabled_unit_on_extras(nmap, paction->id, punit, ttile, textra);
+    case ATK_SELF:
+        return is_action_enabled_unit_on_self(nmap, paction->id, punit);
+    case ATK_COUNT:
+        return false;
+    }
+    return false;
+}
+
+static void menu_set_result_notice(struct player *pov, action_id act_id,
+                                   int unit_id, int old_city_id,
+                                   int old_gold, int old_shields,
+                                   const char *tgt_city_name,
+                                   const char *tgt_unit_name,
+                                   const char *extra_name,
+                                   bool ok)
+{
+    const struct action *paction = action_by_number(act_id);
+    struct unit *after_unit = game_unit_by_number(unit_id);
+    struct city *after_city = old_city_id >= 0 ? game_city_by_number(old_city_id) : NULL;
+
+    switch (paction->result) {
+    case ACTRES_FOUND_CITY:
+        if (!after_unit && after_city) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                        "Founded %s", city_name_get(after_city));
+        } else if (!after_unit) {
+            fc_strlcpy(s_action_notice, "City founded", sizeof(s_action_notice));
+        } else {
+            fc_strlcpy(s_action_notice, "Can't found a city here", sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_JOIN_CITY:
+        fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                    ok ? "Joined %s" : "Can't join %s", tgt_city_name);
+        break;
+    case ACTRES_HELP_WONDER:
+        if (ok && after_city) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                        "+%d shields to %s", after_city->shield_stock - old_shields,
+                        city_name_get(after_city));
+        } else {
+            fc_strlcpy(s_action_notice, ok ? "Helped build wonder" : "Can't help wonder",
+                       sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_DISBAND_UNIT_RECOVER:
+        if (ok && after_city) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                        "+%d shields to %s", after_city->shield_stock - old_shields,
+                        city_name_get(after_city));
+        } else {
+            fc_strlcpy(s_action_notice, ok ? "Disbanded for shields" : "Can't disband here",
+                       sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_MARKETPLACE:
+        if (ok) {
+            int gain = pov->economic.gold - old_gold;
+            if (gain > 0) {
+                fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                            "Sold goods (+%d gold)", gain);
+            } else {
+                fc_strlcpy(s_action_notice, "Sold goods", sizeof(s_action_notice));
+            }
+        } else {
+            fc_strlcpy(s_action_notice, "Can't enter marketplace", sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_TRADE_ROUTE:
+        if (ok) {
+            int gain = pov->economic.gold - old_gold;
+            if (gain > 0) {
+                fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                            "Trade route (+%d gold)", gain);
+            } else {
+                fc_strlcpy(s_action_notice, "Trade route established", sizeof(s_action_notice));
+            }
+        } else {
+            fc_strlcpy(s_action_notice, "Can't trade here", sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_ESTABLISH_EMBASSY:
+        fc_strlcpy(s_action_notice, ok ? "Embassy established" : "Can't establish embassy",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_SABOTAGE_CITY:
+        fc_strlcpy(s_action_notice, ok ? "City sabotaged" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_SABOTAGE_CITY_PRODUCTION:
+        fc_strlcpy(s_action_notice, ok ? "Production sabotaged" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_STEAL_TECH:
+        fc_strlcpy(s_action_notice, ok ? "Technology stolen" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_INCITE_CITY:
+        fc_strlcpy(s_action_notice, ok ? "City incited!" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_POISON:
+        fc_strlcpy(s_action_notice, ok ? "City poisoned" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_BRIBE_UNIT:
+        if (ok) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                        "Bribed %s", tgt_unit_name);
+        } else {
+            fc_strlcpy(s_action_notice, "The mission failed", sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_SPY_BRIBE_STACK:
+        fc_strlcpy(s_action_notice, ok ? "Stack bribed" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_SABOTAGE_UNIT:
+        fc_strlcpy(s_action_notice, ok ? "Unit sabotaged" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_SPY_ATTACK:
+        // spy_attack() returns TRUE even when the attacking spy dies.
+        if (!after_unit) {
+            fc_strlcpy(s_action_notice, "The spy was caught", sizeof(s_action_notice));
+        } else {
+            fc_strlcpy(s_action_notice, ok ? "Spy attack done" : "The mission failed",
+                       sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_NUKE:
+    case ACTRES_NUKE_UNITS:
+        fc_strlcpy(s_action_notice, ok ? "Nuclear strike!" : "Can't nuke there",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_ROAD:
+    case ACTRES_IRRIGATE:
+    case ACTRES_MINE:
+    case ACTRES_BASE:
+        fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                    ok ? "Building: %s" : "Can't build %s", extra_name);
+        break;
+    case ACTRES_CLEAN:
+        fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                    ok ? "Cleaning: %s" : "Can't clean %s", extra_name);
+        break;
+    case ACTRES_CULTIVATE:
+        fc_strlcpy(s_action_notice, ok ? "Cultivating" : "Can't cultivate here",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_PLANT:
+        fc_strlcpy(s_action_notice, ok ? "Planting forest" : "Can't plant here",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_TRANSFORM_TERRAIN:
+        fc_strlcpy(s_action_notice, ok ? "Transforming terrain" : "Can't transform here",
+                   sizeof(s_action_notice));
+        break;
+    case ACTRES_PILLAGE:
+        fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                    ok ? "Pillaging: %s" : "Can't pillage %s", extra_name);
+        break;
+    case ACTRES_UPGRADE_UNIT:
+        if (ok && after_unit) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                        "Upgraded to %s", unit_rule_name(after_unit));
+        } else {
+            fc_strlcpy(s_action_notice, ok ? "Unit upgraded" : "Can't upgrade unit",
+                       sizeof(s_action_notice));
+        }
+        break;
+    case ACTRES_HOME_CITY:
+        if (ok) {
+            fc_snprintf(s_action_notice, sizeof(s_action_notice),
+                        "Home city: %s", tgt_city_name);
+        } else {
+            fc_strlcpy(s_action_notice, "Can't set home city", sizeof(s_action_notice));
+        }
+        break;
+    default:
+        fc_strlcpy(s_action_notice, ok ? "Done" : "The mission failed",
+                   sizeof(s_action_notice));
+        break;
+    }
+}
+
+static void do_unit_menu(struct player *pov, int unit_id, int command,
+                         int target, int sub_target)
+{
+    struct unit *punit = game_unit_by_number(unit_id);
+    if (!punit || unit_owner(punit) != pov) {
+        return;
+    }
+
+    if (command == MENU_CMD_SHIP) {
+        if (!try_ship_action(pov, punit)) {
+            fc_strlcpy(s_action_notice, "Can't board or leave ship",
+                       sizeof(s_action_notice));
+        }
+        return;
+    }
+    if (command == MENU_CMD_AUTO_WORK) {
+        handle_unit_server_side_agent_set(pov, unit_id, SSA_AUTOWORKER);
+        punit = game_unit_by_number(unit_id);
+        fc_strlcpy(s_action_notice,
+                   (punit && punit->ssa_controller == SSA_AUTOWORKER)
+                       ? "Automatic work on" : "Can't work automatically",
+                   sizeof(s_action_notice));
+        return;
+    }
+    if (command == MENU_CMD_AUTO_EXPLORE) {
+        handle_unit_server_side_agent_set(pov, unit_id, SSA_AUTOEXPLORE);
+        punit = game_unit_by_number(unit_id);
+        // do_explore() can move onto a hut and kill the unit.
+        fc_strlcpy(s_action_notice,
+                   (!punit || punit->ssa_controller == SSA_AUTOEXPLORE)
+                       ? "Exploring automatically" : "Can't explore automatically",
+                   sizeof(s_action_notice));
+        return;
+    }
+    if (command == MENU_CMD_AUTO_STOP) {
+        if (punit->activity == ACTIVITY_EXPLORE) {
+            unit_activity_handling(punit, ACTIVITY_IDLE, ACTION_NONE);
+        }
+        handle_unit_server_side_agent_set(pov, unit_id, SSA_NONE);
+        fc_strlcpy(s_action_notice, "Automatic work stopped", sizeof(s_action_notice));
+        return;
+    }
+    if (command == MENU_CMD_DISBAND) {
+        char uname[32];
+        fc_strlcpy(uname, unit_rule_name(punit), sizeof(uname));
+        wipe_unit(punit, ULR_DISBANDED, NULL);
+        fc_snprintf(s_action_notice, sizeof(s_action_notice), "%s disbanded", uname);
+        return;
+    }
+
+    if (command < 0 || command >= ACTION_COUNT || !action_id_exists((action_id)command)) {
+        return;
+    }
+    action_id act_id = (action_id)command;
+    const struct action *paction = action_by_number(act_id);
+    struct city *tcity = NULL;
+    struct unit *tunit = NULL;
+    struct tile *ttile = NULL;
+    struct extra_type *textra = NULL;
+
+    switch (action_get_target_kind(paction)) {
+    case ATK_CITY:
+        tcity = game_city_by_number(target);
+        ttile = tcity ? city_tile(tcity) : NULL;
+        break;
+    case ATK_UNIT:
+        tunit = game_unit_by_number(target);
+        ttile = tunit ? unit_tile(tunit) : NULL;
+        break;
+    case ATK_STACK:
+    case ATK_TILE:
+    case ATK_EXTRAS:
+        ttile = index_to_tile(&(wld.map), target);
+        tcity = ttile ? tile_city(ttile) : NULL;
+        break;
+    case ATK_SELF:
+        ttile = unit_tile(punit);
+        break;
+    case ATK_COUNT:
+        return;
+    }
+    if (sub_target >= 0 && sub_target < MAX_EXTRA_TYPES) {
+        textra = extra_by_number(sub_target);
+    }
+
+    if ((paction->result == ACTRES_TRADE_ROUTE || paction->result == ACTRES_MARKETPLACE)
+        && !unit_home(punit)) {
+        fc_strlcpy(s_action_notice, "Can't trade here", sizeof(s_action_notice));
+        return;
+    }
+
+    if (!menu_is_action_enabled(pov, punit, paction, tcity, tunit, ttile, textra)) {
+        if (paction->result == ACTRES_UPGRADE_UNIT
+            && unit_upgrade_test(&(wld.map), punit, FALSE) == UU_NO_MONEY) {
+            fc_strlcpy(s_action_notice, "Not enough gold", sizeof(s_action_notice));
+        } else if (paction->result == ACTRES_FOUND_CITY && ttile) {
+            if (tile_city(ttile)) {
+                fc_strlcpy(s_action_notice, "There is already a city here",
+                           sizeof(s_action_notice));
+            } else if (citymindist_prevents_city_on_tile(&(wld.map), ttile)) {
+                fc_strlcpy(s_action_notice, "Too close to another city",
+                           sizeof(s_action_notice));
+            } else if (punit->moves_left <= 0) {
+                fc_strlcpy(s_action_notice, "No moves left this turn",
+                           sizeof(s_action_notice));
+            } else {
+                fc_strlcpy(s_action_notice, "Can't found a city here",
+                           sizeof(s_action_notice));
+            }
+        } else {
+            fc_strlcpy(s_action_notice, "Can't do that now", sizeof(s_action_notice));
+        }
+        return;
+    }
+
+    // Refuse unaffordable gold actions before waking a busy unit.
+    int need_gold = 0;
+    if (paction->result == ACTRES_SPY_INCITE_CITY && tcity) {
+        need_gold = city_incite_cost(pov, tcity);
+    } else if (paction->result == ACTRES_SPY_BRIBE_UNIT && tunit) {
+        need_gold = unit_bribe_cost(tunit, pov, punit);
+    } else if (paction->result == ACTRES_SPY_BRIBE_STACK && ttile) {
+        need_gold = stack_bribe_cost(ttile, pov, punit);
+    } else if (paction->result == ACTRES_UPGRADE_UNIT) {
+        const struct unit_type *to = can_upgrade_unittype(pov, unit_type_get(punit));
+        if (to) {
+            need_gold = unit_upgrade_price(pov, unit_type_get(punit), to);
+        }
+    }
+    if (need_gold > pov->economic.gold) {
+        fc_strlcpy(s_action_notice, "Not enough gold", sizeof(s_action_notice));
+        return;
+    }
+
+    if ((paction->result == ACTRES_TRADE_ROUTE || paction->result == ACTRES_MARKETPLACE)
+        && tcity) {
+        struct city *home = player_city_by_number(pov, punit->homecity);
+        if (!home || !unit_current_goods(punit, home) || !can_cities_trade(home, tcity)) {
+            fc_strlcpy(s_action_notice, "Can't trade here", sizeof(s_action_notice));
+            return;
+        }
+    }
+
+    int old_gold = pov->economic.gold;
+    int old_city_id = tcity ? tcity->id : -1;
+    int old_shields = tcity ? tcity->shield_stock : 0;
+    char tgt_city_name[48];
+    char tgt_unit_name[32];
+    char extra_name[32];
+    fc_strlcpy(tgt_city_name, tcity ? city_name_get(tcity) : "", sizeof(tgt_city_name));
+    fc_strlcpy(tgt_unit_name, tunit ? unit_rule_name(tunit) : "", sizeof(tgt_unit_name));
+    fc_strlcpy(extra_name, textra ? extra_rule_name(textra) : "", sizeof(extra_name));
+
+    const char *name = "";
+    if (paction->result == ACTRES_FOUND_CITY && ttile) {
+        name = city_name_suggestion(pov, ttile);
+    }
+
+    // Wake fortified/sentried/working units only after all checks passed.
+    if (punit->activity != ACTIVITY_IDLE) {
+        unit_activity_handling(punit, ACTIVITY_IDLE, ACTION_NONE);
+    }
+
+    int sub_id = (sub_target >= 0) ? sub_target : 0;
+    bool ok = unit_perform_action(pov, unit_id, target, sub_id, name,
+                                  act_id, ACT_REQ_PLAYER);
+    menu_set_result_notice(pov, act_id, unit_id, old_city_id, old_gold, old_shields,
+                           tgt_city_name, tgt_unit_name, extra_name, ok);
 }
 
 // Resolve "move punit onto dst" into attack/conquer-city/capture if dst is
@@ -618,10 +1278,39 @@ static void move_or_fight(struct player *pov, struct unit *punit, struct tile *d
             return;
         }
     }
+    bool foreign_city = tcity && city_owner(tcity) != pov;
+    bool foreign_unit = false;
+    if (dst->units) {
+        unit_list_iterate(dst->units, u) {
+            if (unit_owner(u) != pov && can_player_see_unit(pov, u)) {
+                foreign_unit = true;
+                break;
+            }
+        } unit_list_iterate_end;
+    }
+    if (foreign_city || foreign_unit) {
+        int dx, dy;
+        index_to_native_pos(&dx, &dy, tile_index(dst));
+        UnitMenuItem probe[MAX_UNIT_MENU];
+        int n = get_unit_menu(punit->id, dx, dy, probe, MAX_UNIT_MENU);
+        // Do not hijack a plain move into an allied city just for Disband Unit Recover.
+        if (n > 0 && !(n == 1 && probe[0].command == ACTION_DISBAND_UNIT_RECOVER)) {
+            s_menu_req = true;
+            s_menu_req_unit = punit->id;
+            s_menu_req_x = dx;
+            s_menu_req_y = dy;
+            return;
+        }
+    }
     if (punit->moves_left <= 0) {
         // It keeps what it is doing: a press that can't move it must not stop a job.
         fc_strlcpy(s_action_notice, "No moves left this turn", sizeof(s_action_notice));
         return;
+    }
+    // A manual D-Pad step ends automatic work or exploring; the engine only
+    // clears SSA_AUTOEXPLORE when activity changes to IDLE.
+    if (punit->ssa_controller != SSA_NONE) {
+        handle_unit_server_side_agent_set(pov, punit->id, SSA_NONE);
     }
     // The engine only moves idle units, and refuses the others without a message.
     // So wake a fortified, sentried or working one first, as handle_unit_orders()
@@ -779,16 +1468,138 @@ static void do_diplomacy_cancel_pact(struct player *pov, int counterpart)
 
 int get_unit_menu(int unit_id, int x, int y, UnitMenuItem *out, int max)
 {
-    return 0;
+    if (map_is_empty() || !out || max <= 0 || unit_id < 0) {
+        return 0;
+    }
+    struct player *pov = get_pov_player();
+    struct unit *punit = game_unit_by_number(unit_id);
+    struct tile *ptile = port_native_tile(x, y);
+    if (!pov || !punit || unit_owner(punit) != pov || !ptile
+        || tile_get_known(ptile, pov) == TILE_UNKNOWN) {
+        return 0;
+    }
+
+    bool same_tile = (unit_tile(punit) == ptile);
+    // Reserve the last slot for Disband on the unit's own tile.
+    int limit = same_tile ? (max - 1) : max;
+    int n = 0;
+
+    struct city *tcity = tile_city(ptile);
+    struct unit *tunit = NULL;
+    if (ptile->units) {
+        unit_list_iterate(ptile->units, u) {
+            if (unit_owner(u) != pov && can_player_see_unit(pov, u)) {
+                tunit = u;
+                break;
+            }
+        } unit_list_iterate_end;
+    }
+
+    menu_add_action_specs(pov, punit, tcity, tunit, ptile, x, y,
+                          s_menu_actions, ARRAY_SIZE(s_menu_actions),
+                          out, &n, limit);
+
+    if (same_tile) {
+        action_id ship_act;
+        const char *label;
+        struct unit *ptrans = ship_action_target(punit, &ship_act, &label, NULL);
+        if (ptrans) {
+            char text[sizeof(out[0].text)];
+            fc_snprintf(text, sizeof(text), label, unit_rule_name(ptrans));
+            menu_push(out, &n, limit, MENU_CMD_SHIP, ptrans->id, -1, x, y,
+                      text, "", false);
+        }
+
+        static const action_id road_ids[2] = { ACTION_ROAD, ACTION_ROAD2 };
+        static const action_id irr_ids[2] = { ACTION_IRRIGATE, ACTION_IRRIGATE2 };
+        static const action_id mine_ids[2] = { ACTION_MINE, ACTION_MINE2 };
+        static const action_id base_ids[2] = { ACTION_BASE, ACTION_BASE2 };
+        static const action_id clean_ids[2] = { ACTION_CLEAN, ACTION_CLEAN2 };
+        static const action_id pillage_ids[2] = { ACTION_PILLAGE, ACTION_PILLAGE2 };
+
+        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, road_ids,
+                               EC_ROAD, ERM_NONE, false, "Build", false, out, &n, limit);
+        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, irr_ids,
+                               EC_IRRIGATION, ERM_NONE, false, "Build", false, out, &n, limit);
+        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, mine_ids,
+                               EC_MINE, ERM_NONE, false, "Build", false, out, &n, limit);
+        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, base_ids,
+                               EC_BASE, ERM_NONE, false, "Build", false, out, &n, limit);
+        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, clean_ids,
+                               EC_NONE, ERM_CLEAN, true, "Clean", false, out, &n, limit);
+
+        for (int i = 0; i < ARRAY_SIZE(s_menu_terrain_actions) && n < limit; i++) {
+            for (int v = 0; v < 2; v++) {
+                action_id act_id = s_menu_terrain_actions[i].ids[v];
+                if (act_id == ACTION_NONE || !action_id_exists(act_id)) {
+                    continue;
+                }
+                const struct action *paction = action_by_number(act_id);
+                if (action_prob_possible(action_prob_unit_vs_tgt(&(wld.map), paction,
+                                                                 punit, tcity, tunit,
+                                                                 ptile, NULL))) {
+                    menu_push(out, &n, limit, (int)act_id, tile_index(ptile), -1, x, y,
+                              s_menu_terrain_actions[i].text, "", false);
+                    break;
+                }
+            }
+        }
+
+        menu_add_extra_actions(punit, tcity, tunit, ptile, x, y, pillage_ids,
+                               EC_NONE, ERM_NONE, true, "Pillage", true, out, &n, limit);
+    }
+
+    menu_add_action_specs(pov, punit, tcity, tunit, ptile, x, y,
+                          s_menu_late_actions, ARRAY_SIZE(s_menu_late_actions),
+                          out, &n, limit);
+
+    if (same_tile) {
+        if (punit->ssa_controller == SSA_AUTOWORKER
+            || punit->ssa_controller == SSA_AUTOEXPLORE) {
+            menu_push(out, &n, limit, MENU_CMD_AUTO_STOP, unit_id, -1, x, y,
+                      "Stop automatic work", "", false);
+        } else {
+            if (can_unit_do_autoworker(punit)) {
+                menu_push(out, &n, limit, MENU_CMD_AUTO_WORK, unit_id, -1, x, y,
+                          "Work automatically", "", false);
+            }
+            if (can_unit_do_activity(&(wld.map), punit, ACTIVITY_EXPLORE,
+                                     activity_default_action(ACTIVITY_EXPLORE))) {
+                menu_push(out, &n, limit, MENU_CMD_AUTO_EXPLORE, unit_id, -1, x, y,
+                          "Explore automatically", "", false);
+            }
+        }
+        menu_push(out, &n, max, MENU_CMD_DISBAND, unit_id, -1, x, y,
+                  "Disband", "", true);
+    }
+
+    return n;
 }
 
 void freeciv_request_unit_menu(int unit_id, const UnitMenuItem *item)
 {
+    if (!item || unit_id < 0) {
+        return;
+    }
+    enqueue_cmd(CMD_UNIT_MENU, unit_id, item->command, item->target, item->sub_target);
 }
 
 bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
 {
-    return false;
+    if (!s_menu_req) {
+        return false;
+    }
+    if (unit_id) {
+        *unit_id = s_menu_req_unit;
+    }
+    if (x) {
+        *x = s_menu_req_x;
+    }
+    if (y) {
+        *y = s_menu_req_y;
+    }
+    s_menu_req = false;
+    return true;
 }
 
 void freeciv3ds_process_pending_actions(void)
@@ -879,6 +1690,9 @@ void freeciv3ds_process_pending_actions(void)
                     pkt.length = len;
                     pkt.dest_tile = tile_index(old_tile);
 
+                    if (punit->ssa_controller != SSA_NONE) {
+                        handle_unit_server_side_agent_set(pov, punit->id, SSA_NONE);
+                    }
                     handle_unit_orders(pov, &pkt);
                     // Refused at the first step: the orders are gone again.
                     punit = game_unit_by_number(unit_id);
@@ -914,6 +1728,9 @@ void freeciv3ds_process_pending_actions(void)
             }
             break;
         }
+        case CMD_UNIT_MENU:
+            do_unit_menu(pov, cmd.a, cmd.b, cmd.c, cmd.d);
+            break;
         case CMD_CITY_PRODUCTION:
             // Self-validating: no-ops on an illegal kind/value or a
             // non-pov/nonexistent city_id.
@@ -1343,7 +2160,12 @@ void tile_info_show_unit(TileInfo *info, int x, int y, int unit_id)
     } else {
         info->unit_carry[0] = '\0';
     }
-    if (punit->activity == ACTIVITY_IDLE) {
+    if (punit->ssa_controller == SSA_AUTOWORKER) {
+        fc_strlcpy(info->unit_activity, "Auto work", sizeof(info->unit_activity));
+    } else if (punit->ssa_controller == SSA_AUTOEXPLORE
+               || punit->activity == ACTIVITY_EXPLORE) {
+        fc_strlcpy(info->unit_activity, "Exploring", sizeof(info->unit_activity));
+    } else if (punit->activity == ACTIVITY_IDLE) {
         info->unit_activity[0] = '\0';
     } else {
         fc_strlcpy(info->unit_activity,

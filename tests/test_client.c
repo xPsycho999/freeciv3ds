@@ -14,8 +14,12 @@
 #include <unistd.h>
 
 #include "actions.h"
+#include "road.h"
+#include "workertask.h"
+#include "autoworkers.h"
 #include "city.h"
 #include "citytools.h"
+#include "cityturn.h"
 #include "effects.h"
 #include "extras.h"
 #include "game.h"
@@ -25,10 +29,13 @@
 #include "maphand.h"
 #include "movement.h"
 #include "player.h"
+#include "research.h"
+#include "specialist.h"
 #include "srv_main.h"
 #include "terrain.h"
 #include "tile.h"
 #include "unit.h"
+#include "unittype.h"
 #include "unittools.h"
 
 #include "game_loop.h"
@@ -891,6 +898,870 @@ static void test_attack_after_declaration(struct player *pov, struct player *ai)
     set_diplstate(pov, ai, saved, saved_turns);
 }
 
+// --- The unit menu -----------------------------------------------------------
+
+static int menu_find(const UnitMenuItem *items, int n, const char *text)
+{
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(items[i].text, text)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void menu_check_invariants(const UnitMenuItem *items, int n, const char *ctx)
+{
+    CHECK(n >= 0 && n <= MAX_UNIT_MENU, "%s: %d rows out of bounds", ctx, n);
+    for (int i = 0; i < n; i++) {
+        size_t tlen = strlen(items[i].text);
+        size_t nlen = strlen(items[i].note);
+        CHECK(tlen > 0 && tlen <= 30, "%s: row %d text \"%s\" len %d",
+              ctx, i, items[i].text, (int)tlen);
+        CHECK(nlen < sizeof(items[i].note), "%s: row %d note too long", ctx, i);
+        for (int j = i + 1; j < n; j++) {
+            CHECK(strcmp(items[i].text, items[j].text) != 0,
+                  "%s: duplicate row \"%s\"", ctx, items[i].text);
+        }
+    }
+}
+
+static int menu_for(struct unit *punit, struct tile *ptile, UnitMenuItem *items, const char *ctx)
+{
+    int x, y;
+    index_to_native_pos(&x, &y, tile_index(ptile));
+    int n = get_unit_menu(punit->id, x, y, items, MAX_UNIT_MENU);
+    menu_check_invariants(items, n, ctx);
+    return n;
+}
+
+static const char *menu_pick(int unit_id, const UnitMenuItem *item, char *notice, size_t sz)
+{
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, sz);
+    notice[0] = '\0';
+    freeciv_request_unit_menu(unit_id, item);
+    client_process_pending_actions();
+    freeciv_take_action_notice(notice, sz);
+    return notice;
+}
+
+static bool is_buildable_land(const struct tile *ptile)
+{
+    return ptile && tile_terrain(ptile) && !is_ocean_tile(ptile)
+           && !terrain_has_flag(tile_terrain(ptile), TER_NO_CITIES)
+           && !tile_city(ptile) && !unit_list_size(ptile->units);
+}
+
+// Finds two land tiles separated by at least min_dist, no cities/units.
+static bool find_two_land_tiles(int min_dist, struct tile **a_out, struct tile **b_out)
+{
+    struct tile *a = NULL;
+    whole_map_iterate(&(wld.map), ptile) {
+        if (!a && is_buildable_land(ptile)) {
+            a = ptile;
+        }
+    } whole_map_iterate_end;
+    if (!a) {
+        return false;
+    }
+    struct tile *b = NULL;
+    whole_map_iterate(&(wld.map), ptile) {
+        if (!b && is_buildable_land(ptile) && real_map_distance(a, ptile) >= min_dist) {
+            b = ptile;
+        }
+    } whole_map_iterate_end;
+    if (!b) {
+        return false;
+    }
+    *a_out = a;
+    *b_out = b;
+    return true;
+}
+
+static void wipe_tile_units(struct tile *ptile)
+{
+    while (unit_list_size(ptile->units)) {
+        wipe_unit(unit_list_get(ptile->units, 0), ULR_DISBANDED, NULL);
+    }
+}
+
+static struct city *make_city(struct player *owner, struct tile *ptile, const char *name)
+{
+    create_city(owner, ptile, name, owner);
+    return tile_city(ptile);
+}
+
+static void test_menu_found_and_join(struct player *pov)
+{
+    // Keep distance from existing cities and avoid TER_NO_CITIES so founding is legal.
+    struct tile *spot = NULL;
+    whole_map_iterate(&(wld.map), t) {
+        if (!spot && is_buildable_land(t)
+            && !citymindist_prevents_city_on_tile(&(wld.map), t)) {
+            spot = t;
+        }
+    } whole_map_iterate_end;
+    if (!spot) {
+        return;
+    }
+    map_show_tile(pov, spot);
+    struct unit *s = create_unit(pov, spot, unit_type_by_rule_name("Settlers"), 0, 0, -1);
+    CHECK(s != NULL, "no Settlers for menu found test");
+    if (!s) {
+        return;
+    }
+    UnitMenuItem items[MAX_UNIT_MENU];
+    UnitMenuItem nm_items[MAX_UNIT_MENU];
+    char notice[64];
+    int n = menu_for(s, spot, items, "settlers open land");
+    int idx = menu_find(items, n, "Found City");
+    CHECK(idx >= 0 && !items[idx].confirm, "Settlers menu missing Found City");
+    CHECK(n > 0 && !strcmp(items[n - 1].text, "Disband") && items[n - 1].confirm,
+          "Disband must be last with confirm");
+
+    // Without moves left, Found City is absent but Disband remains.
+    int saved_moves = s->moves_left;
+    s->moves_left = 0;
+    int nm = menu_for(s, spot, nm_items, "settlers no moves");
+    CHECK(menu_find(nm_items, nm, "Found City") < 0, "Found City offered with 0 moves");
+    CHECK(nm > 0 && !strcmp(nm_items[nm - 1].text, "Disband"), "Disband missing with 0 moves");
+    s->moves_left = saved_moves;
+
+    if (idx >= 0) {
+        int sid = s->id;
+        menu_pick(sid, &items[idx], notice, sizeof(notice));
+        CHECK(!game_unit_by_number(sid) && tile_city(spot) != NULL,
+              "Found City menu item did not found a city (notice \"%s\")", notice);
+    }
+    struct city *c = tile_city(spot);
+    if (c) {
+        int size_before = city_size_get(c);
+        struct unit *s2 = create_unit(pov, spot, unit_type_by_rule_name("Settlers"), 0, c->id, -1);
+        int nj = menu_for(s2, spot, items, "settlers in own city");
+        CHECK(menu_find(items, nj, "Found City") < 0, "Found City offered on city tile");
+        int jidx = menu_find(items, nj, "Join City");
+        CHECK(jidx >= 0 && !items[jidx].confirm, "Join City missing on own city");
+        if (jidx >= 0) {
+            int s2id = s2->id;
+            menu_pick(s2id, &items[jidx], notice, sizeof(notice));
+            CHECK(!game_unit_by_number(s2id) && city_size_get(c) > size_before,
+                  "Join City failed (notice \"%s\")", notice);
+        }
+        // At add_to_size_limit, Join City is absent.
+        city_change_size(c, game.info.add_to_size_limit, pov, DEFAULT_SPECIALIST, "test");
+        struct unit *s3 = create_unit(pov, spot, unit_type_by_rule_name("Settlers"), 0, c->id, -1);
+        int nl = menu_for(s3, spot, items, "settlers full city");
+        CHECK(menu_find(items, nl, "Join City") < 0, "Join City offered at size limit");
+        wipe_unit(s3, ULR_DISBANDED, NULL);
+        wipe_tile_units(spot);
+        remove_city(c);
+    }
+}
+
+static void test_menu_caravan(struct player *pov, struct player *ai)
+{
+    struct tile *ta = NULL, *tb = NULL;
+    if (!find_two_land_tiles(2, &ta, &tb)) {
+        return;
+    }
+    struct city *home = make_city(pov, ta, "3DS Trade Home");
+    struct city *foreign = make_city(ai, tb, "3DS Trade Dst");
+    if (!home || !foreign) {
+        if (home) remove_city(home);
+        if (foreign) remove_city(foreign);
+        return;
+    }
+    map_show_tile(pov, ta);
+    map_show_tile(pov, tb);
+
+    struct unit_type *caravan_ut = unit_type_by_rule_name("Caravan");
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+
+    // Help Wonder on own city building a wonder.
+    struct impr_type *pyramids = improvement_by_rule_name("Pyramids");
+    if (pyramids && caravan_ut) {
+        home->production = universal_by_number(VUT_IMPROVEMENT, improvement_number(pyramids));
+        home->shield_stock = 0;
+        struct unit *cv = create_unit(pov, ta, caravan_ut, 0, home->id, -1);
+        int n = menu_for(cv, ta, items, "caravan wonder");
+        int widx = menu_find(items, n, "Help Wonder");
+        CHECK(widx >= 0 && !items[widx].confirm, "Help Wonder missing on wonder city");
+        if (widx >= 0) {
+            int cid = cv->id;
+            menu_pick(cid, &items[widx], notice, sizeof(notice));
+            CHECK(!game_unit_by_number(cid) && home->shield_stock > 0,
+                  "Help Wonder did not add shields (notice \"%s\")", notice);
+        }
+        if (game_unit_by_number(cv->id)) {
+            wipe_unit(cv, ULR_DISBANDED, NULL);
+        }
+    }
+
+    // Trade on an adjacent foreign city (at peace).
+    MoveDir dir = MOVE_DIR_NORTH;
+    struct tile *adj = free_neighbour(tb, &dir);
+    if (adj && caravan_ut) {
+        map_show_tile(pov, adj);
+        enum diplstate_type saved = player_diplstate_get(pov, ai)->type;
+        int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+        set_diplstate(pov, ai, DS_ALLIANCE, 0);
+
+        // With home city: menu offers trade/marketplace, and D-Pad opens menu.
+        struct unit *cv = create_unit(pov, adj, caravan_ut, 0, home->id, -1);
+        int n = menu_for(cv, tb, items, "caravan foreign city");
+        int tidx = menu_find(items, n, "Establish Trade Route");
+        int midx = menu_find(items, n, "Enter Marketplace");
+        CHECK(tidx >= 0 || midx >= 0, "Caravan has neither trade route nor marketplace");
+        // Check D-Pad toward the allied foreign city asks for menu instead of moving.
+        int req_u = -1, req_x = -1, req_y = -1;
+        freeciv_take_menu_request(&req_u, &req_x, &req_y); // clear any old one
+        MoveDir to_city = MOVE_DIR_NORTH;
+        static const enum direction8 dirs[8] = { DIR8_NORTH, DIR8_NORTHEAST, DIR8_EAST,
+            DIR8_SOUTHEAST, DIR8_SOUTH, DIR8_SOUTHWEST, DIR8_WEST, DIR8_NORTHWEST };
+        for (int d = 0; d < 8; d++) {
+            if (mapstep(&(wld.map), adj, dirs[d]) == tb) {
+                to_city = (MoveDir)d;
+                break;
+            }
+        }
+        freeciv_request_unit_move(cv->id, to_city);
+        client_process_pending_actions();
+        bool got_req = freeciv_take_menu_request(&req_u, &req_x, &req_y);
+        int tx, ty;
+        index_to_native_pos(&tx, &ty, tile_index(tb));
+        CHECK(got_req && req_u == cv->id && req_x == tx && req_y == ty,
+              "Caravan bumping tradeable allied city did not request menu");
+        CHECK(unit_tile(cv) == adj, "Caravan moved instead of opening trade menu");
+        int pick = tidx >= 0 ? tidx : midx;
+        if (pick >= 0) {
+            int gold_before = pov->economic.gold;
+            int cvid = cv->id;
+            menu_pick(cvid, &items[pick], notice, sizeof(notice));
+            CHECK(!game_unit_by_number(cvid) && pov->economic.gold >= gold_before,
+                  "Caravan trade failed (notice \"%s\")", notice);
+        } else {
+            wipe_unit(cv, ULR_DISBANDED, NULL);
+        }
+
+        // Without home city: cannot trade, so bumping allied foreign city moves in.
+        struct unit *cv2 = create_unit(pov, adj, caravan_ut, 0, 0, -1);
+        int n2 = menu_for(cv2, tb, items, "caravan homeless foreign");
+        CHECK(menu_find(items, n2, "Establish Trade Route") < 0
+              && menu_find(items, n2, "Enter Marketplace") < 0,
+              "Homeless caravan offered trade action");
+        freeciv_request_unit_move(cv2->id, to_city);
+        client_process_pending_actions();
+        CHECK(!freeciv_take_menu_request(&req_u, &req_x, &req_y),
+              "Homeless caravan opened menu on allied city");
+        CHECK(unit_tile(cv2) == tb, "Homeless caravan did not move into allied city");
+        wipe_unit(cv2, ULR_DISBANDED, NULL);
+
+        set_diplstate(pov, ai, saved, saved_turns);
+    }
+
+    // Disband for Shields on own city producing a building.
+    struct impr_type *granary = improvement_by_rule_name("Granary");
+    if (granary) {
+        home->production = universal_by_number(VUT_IMPROVEMENT, improvement_number(granary));
+        home->shield_stock = 0;
+        struct unit *w = create_unit(pov, ta, unit_type_by_rule_name("Warriors"), 0, home->id, -1);
+        int n = menu_for(w, ta, items, "warriors recover");
+        int ridx = menu_find(items, n, "Disband for Shields");
+        CHECK(ridx >= 0 && items[ridx].confirm, "Disband for Shields missing or not confirm");
+        if (ridx >= 0) {
+            int wid = w->id;
+            menu_pick(wid, &items[ridx], notice, sizeof(notice));
+            CHECK(!game_unit_by_number(wid) && home->shield_stock > 0,
+                  "Disband for Shields failed (notice \"%s\")", notice);
+        } else {
+            wipe_unit(w, ULR_DISBANDED, NULL);
+        }
+    }
+
+    wipe_tile_units(ta);
+    wipe_tile_units(tb);
+    remove_city(home);
+    remove_city(foreign);
+}
+
+static void test_menu_diplomat_and_spy(struct player *pov, struct player *ai)
+{
+    struct tile *ctile = NULL;
+    whole_map_iterate(&(wld.map), t) {
+        if (!ctile && is_buildable_land(t)) {
+            ctile = t;
+        }
+    } whole_map_iterate_end;
+    MoveDir unused_dir = MOVE_DIR_NORTH;
+    struct tile *adj = ctile ? free_neighbour(ctile, &unused_dir) : NULL;
+    if (!ctile || !adj) {
+        return;
+    }
+    struct city *fcity = make_city(ai, ctile, "3DS Dip Target");
+    if (!fcity) {
+        return;
+    }
+    // A capital with a Palace cannot be incited in classic.
+    struct impr_type *palace = improvement_by_rule_name("Palace");
+    if (palace && city_has_building(fcity, palace)) {
+        city_remove_improvement(fcity, palace);
+    }
+    city_change_size(fcity, 3, ai, DEFAULT_SPECIALIST, "test");
+    map_show_tile(pov, ctile);
+    map_show_tile(pov, adj);
+
+    enum diplstate_type saved_ds = player_diplstate_get(pov, ai)->type;
+    int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+    bool had_embassy = BV_ISSET(pov->real_embassy, player_index(ai));
+    int saved_gold = pov->economic.gold;
+    BV_CLR(pov->real_embassy, player_index(ai));
+    set_diplstate(pov, ai, DS_PEACE, 0);
+
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+    struct unit_type *dip_ut = unit_type_by_rule_name("Diplomat");
+    struct unit_type *spy_ut = unit_type_by_rule_name("Spy");
+
+    // Diplomat next to foreign city at peace without embassy.
+    struct unit *dip = create_unit(pov, adj, dip_ut, 0, 0, -1);
+    int n = menu_for(dip, ctile, items, "diplomat peace city");
+    int eidx = menu_find(items, n, "Establish Embassy");
+    int sidx = menu_find(items, n, "Steal Tech");
+    int iidx = menu_find(items, n, "Incite City");
+    CHECK(eidx >= 0 && items[eidx].confirm, "Diplomat Establish Embassy missing or not confirm");
+    CHECK(sidx >= 0 && items[sidx].confirm, "Diplomat Steal Tech missing");
+    CHECK(iidx >= 0 && items[iidx].confirm && strstr(items[iidx].note, "gold"),
+          "Diplomat Incite City missing or without gold note (\"%s\")",
+          iidx >= 0 ? items[iidx].note : "");
+    CHECK(menu_find(items, n, "Investigate City") < 0, "Investigate City must be omitted");
+
+    // D-Pad bump into foreign city requests the menu and leaves no notice.
+    static const enum direction8 dirs[8] = { DIR8_NORTH, DIR8_NORTHEAST, DIR8_EAST,
+        DIR8_SOUTHEAST, DIR8_SOUTH, DIR8_SOUTHWEST, DIR8_WEST, DIR8_NORTHWEST };
+    MoveDir to_city = MOVE_DIR_NORTH;
+    for (int d = 0; d < 8; d++) {
+        if (mapstep(&(wld.map), adj, dirs[d]) == ctile) {
+            to_city = (MoveDir)d;
+            break;
+        }
+    }
+    int req_u = -1, req_x = -1, req_y = -1;
+    freeciv_take_menu_request(&req_u, &req_x, &req_y);
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, sizeof(notice));
+    notice[0] = '\0';
+    freeciv_request_unit_move(dip->id, to_city);
+    client_process_pending_actions();
+    int cx, cy;
+    index_to_native_pos(&cx, &cy, tile_index(ctile));
+    CHECK(freeciv_take_menu_request(&req_u, &req_x, &req_y)
+          && req_u == dip->id && req_x == cx && req_y == cy,
+          "Diplomat bump did not request menu");
+    CHECK(!freeciv_take_action_notice(notice, sizeof(notice)),
+          "Diplomat bump menu request left notice \"%s\"", notice);
+
+    // Establish Embassy creates real embassy and consumes the Diplomat.
+    if (eidx >= 0) {
+        int did = dip->id;
+        menu_pick(did, &items[eidx], notice, sizeof(notice));
+        CHECK(player_has_real_embassy(pov, ai), "Establish Embassy did not create embassy");
+        CHECK(!game_unit_by_number(did), "Diplomat survived Establish Embassy Stay");
+        CHECK(!strcmp(notice, "Embassy established"), "Embassy notice \"%s\"", notice);
+    }
+
+    // Incite without enough gold leaves "Not enough gold" and keeps the unit.
+    set_diplstate(pov, ai, DS_WAR, 0);
+    pov->economic.gold = 0;
+    struct unit *dip2 = create_unit(pov, adj, dip_ut, 0, 0, -1);
+    int n2 = menu_for(dip2, ctile, items, "diplomat war city");
+    CHECK(menu_find(items, n2, "Establish Embassy") < 0, "Embassy offered after already held");
+    CHECK(menu_find(items, n2, "Sabotage City") >= 0, "Sabotage City missing at war");
+    int i2 = menu_find(items, n2, "Incite City");
+    if (i2 >= 0) {
+        int d2id = dip2->id;
+        menu_pick(d2id, &items[i2], notice, sizeof(notice));
+        CHECK(!strcmp(notice, "Not enough gold"), "poor incite says \"%s\"", notice);
+        CHECK(game_unit_by_number(d2id) != NULL && city_owner(fcity) == ai,
+              "poor incite consumed unit or city");
+    }
+    // Dead unit between list and choice does not crash.
+    if (n2 > 0) {
+        int dead_id = dip2->id;
+        wipe_unit(dip2, ULR_DISBANDED, NULL);
+        menu_pick(dead_id, &items[0], notice, sizeof(notice));
+        dip2 = NULL;
+    }
+
+    // Spy next to foreign city at war: Poison, Sabotage, Sabotage Production.
+    // Steal Tech is hidden once an embassy confirms the AI has no extra techs.
+    if (spy_ut) {
+        struct unit *spy = create_unit(pov, adj, spy_ut, 0, 0, -1);
+        int ns = menu_for(spy, ctile, items, "spy war city");
+        CHECK(menu_find(items, ns, "Poison City") >= 0, "Spy missing Poison City");
+        CHECK(menu_find(items, ns, "Sabotage City") >= 0, "Spy missing Sabotage City");
+        CHECK(menu_find(items, ns, "Sabotage Production") >= 0,
+              "Spy missing Sabotage Production");
+        BV_CLR(pov->real_embassy, player_index(ai));
+        int ns2 = menu_for(spy, ctile, items, "spy war city no embassy");
+        CHECK(menu_find(items, ns2, "Steal Tech") >= 0, "Spy missing Steal Tech without embassy");
+        int spy_emb = menu_find(items, ns2, "Establish Embassy");
+        CHECK(spy_emb >= 0 && !items[spy_emb].confirm,
+              "Spy Establish Embassy missing or marked confirm");
+        BV_SET(pov->real_embassy, player_index(ai));
+        wipe_unit(spy, ULR_DISBANDED, NULL);
+    }
+
+    // Bribe Unit on an adjacent foreign unit outside a city.
+    struct tile *fu_tile = free_neighbour(adj, &unused_dir);
+    if (fu_tile && fu_tile != ctile) {
+        map_show_tile(pov, fu_tile);
+        struct unit *victim = create_unit(ai, fu_tile, unit_type_by_rule_name("Warriors"), 0, 0, -1);
+        struct unit *dip3 = create_unit(pov, adj, dip_ut, 0, 0, -1);
+        int nb = menu_for(dip3, fu_tile, items, "diplomat bribe unit");
+        int bidx = menu_find(items, nb, "Bribe Unit");
+        CHECK(bidx >= 0 && items[bidx].confirm && strstr(items[bidx].note, "gold"),
+              "Bribe Unit missing or without gold note");
+        wipe_unit(dip3, ULR_DISBANDED, NULL);
+        wipe_unit(victim, ULR_DISBANDED, NULL);
+    }
+
+    // Warriors at war attack directly with NO menu request.
+    struct unit *w_att = create_unit(pov, adj, unit_type_by_rule_name("Warriors"), 0, 0, -1);
+    struct tile *e_tile = free_neighbour(adj, &unused_dir);
+    if (e_tile && e_tile != ctile) {
+        struct unit *w_def = create_unit(ai, e_tile, unit_type_by_rule_name("Warriors"), 0, 0, -1);
+        MoveDir wdir = MOVE_DIR_NORTH;
+        for (int d = 0; d < 8; d++) {
+            if (mapstep(&(wld.map), adj, dirs[d]) == e_tile) {
+                wdir = (MoveDir)d;
+                break;
+            }
+        }
+        int wa_id = w_att->id, wd_id = w_def->id, hp = w_def->hp, mv = w_att->moves_left;
+        freeciv_take_menu_request(&req_u, &req_x, &req_y);
+        freeciv_request_unit_move(wa_id, wdir);
+        client_process_pending_actions();
+        CHECK(!freeciv_take_menu_request(&req_u, &req_x, &req_y),
+              "Warriors at war got a menu request instead of attacking");
+        w_att = game_unit_by_number(wa_id);
+        w_def = game_unit_by_number(wd_id);
+        CHECK(!w_att || !w_def || w_def->hp < hp || w_att->moves_left < mv,
+              "Warriors at war did not attack");
+        if (w_def) wipe_unit(w_def, ULR_DISBANDED, NULL);
+    }
+    if (w_att) wipe_unit(w_att, ULR_DISBANDED, NULL);
+
+    pov->economic.gold = saved_gold;
+    if (had_embassy) {
+        BV_SET(pov->real_embassy, player_index(ai));
+    } else {
+        BV_CLR(pov->real_embassy, player_index(ai));
+    }
+    set_diplstate(pov, ai, saved_ds, saved_turns);
+    wipe_tile_units(adj);
+    wipe_tile_units(ctile);
+    remove_city(fcity);
+}
+
+static void test_menu_workers_and_extras(struct player *pov)
+{
+    struct tile *ptile = workable_tile();
+    if (!ptile) {
+        return;
+    }
+    map_show_tile(pov, ptile);
+    bv_extras old_extras = ptile->extras;
+    BV_CLR_ALL(ptile->extras);
+    struct unit *w = create_unit(pov, ptile, unit_type_by_rule_name("Workers"), 0, 0, -1);
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+
+    int n = menu_for(w, ptile, items, "workers bare grass");
+    int ridx = menu_find(items, n, "Build Road");
+    CHECK(ridx >= 0, "Workers missing Build Road");
+    CHECK(menu_find(items, n, "Build Irrigation") >= 0 || menu_find(items, n, "Plant") >= 0,
+          "Workers missing Irrigation/Plant on workable tile");
+    if (ridx >= 0) {
+        menu_pick(w->id, &items[ridx], notice, sizeof(notice));
+        CHECK(w->activity == ACTIVITY_GEN_ROAD && !strcmp(notice, "Building: Road"),
+              "Build Road failed: activity=%d notice=\"%s\"", w->activity, notice);
+        set_unit_activity(w, ACTIVITY_IDLE, ACTION_NONE);
+    }
+
+    // With Road + Pollution present, test Railroad (if tech known), Clean Pollution, Pillage.
+    struct extra_type *road = extra_type_by_rule_name("Road");
+    struct extra_type *pollution = extra_type_by_rule_name("Pollution");
+    tile_add_extra(ptile, road);
+    tile_add_extra(ptile, pollution);
+    int n2 = menu_for(w, ptile, items, "workers road+pollution");
+    CHECK(menu_find(items, n2, "Clean Pollution") >= 0, "Workers missing Clean Pollution");
+    int pidx = menu_find(items, n2, "Pillage Road");
+    CHECK(pidx >= 0 && items[pidx].confirm, "Workers missing Pillage Road (confirm)");
+    struct research *res = research_get(pov);
+    struct advance *rr_adv = advance_by_rule_name("Railroad");
+    if (rr_adv && research_invention_state(res, advance_number(rr_adv)) == TECH_KNOWN) {
+        CHECK(menu_find(items, n2, "Build Railroad") >= 0, "Workers missing Build Railroad");
+    }
+    struct advance *con_adv = advance_by_rule_name("Construction");
+    struct advance *rad_adv = advance_by_rule_name("Radio");
+    if (con_adv && rad_adv
+        && research_invention_state(res, advance_number(con_adv)) == TECH_KNOWN
+        && research_invention_state(res, advance_number(rad_adv)) == TECH_KNOWN) {
+        CHECK(menu_find(items, n2, "Build Fortress") >= 0
+              && menu_find(items, n2, "Build Airbase") >= 0,
+              "Workers missing Fortress and/or Airbase");
+    }
+
+    // Disband works and removes unit.
+    int didx = menu_find(items, n2, "Disband");
+    CHECK(didx == n2 - 1 && items[didx].confirm, "Disband not last with confirm");
+    int wid = w->id;
+    menu_pick(wid, &items[didx], notice, sizeof(notice));
+    CHECK(!game_unit_by_number(wid), "Disband did not remove unit");
+
+    ptile->extras = old_extras;
+}
+
+static void test_menu_upgrade_and_home(struct player *pov)
+{
+    struct tile *ta = NULL, *tb = NULL;
+    if (!find_two_land_tiles(2, &ta, &tb)) {
+        return;
+    }
+    struct city *c1 = make_city(pov, ta, "3DS Home 1");
+    struct city *c2 = make_city(pov, tb, "3DS Home 2");
+    if (!c1 || !c2) {
+        if (c1) remove_city(c1);
+        if (c2) remove_city(c2);
+        return;
+    }
+    int saved_gold = pov->economic.gold;
+    pov->economic.gold = 2000;
+    struct unit_type *war_ut = unit_type_by_rule_name("Warriors");
+    struct unit *u = create_unit(pov, tb, war_ut, 0, c1->id, -1);
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+
+    int n = menu_for(u, tb, items, "upgrade+home");
+    int hidx = menu_find(items, n, "Set Home City");
+    CHECK(hidx >= 0 && !items[hidx].confirm, "Set Home City missing");
+    if (hidx >= 0) {
+        menu_pick(u->id, &items[hidx], notice, sizeof(notice));
+        CHECK(u->homecity == c2->id, "Home city did not change (notice \"%s\")", notice);
+    }
+    int nh = menu_for(u, tb, items, "already home");
+    CHECK(menu_find(items, nh, "Set Home City") < 0, "Set Home City offered when already home");
+
+    const struct unit_type *to = can_upgrade_unittype(pov, war_ut);
+    if (to) {
+        int price = unit_upgrade_price(pov, war_ut, to);
+        int gold_before = pov->economic.gold;
+        int uidx = menu_find(items, nh, "Upgrade Unit");
+        CHECK(uidx >= 0 && !items[uidx].confirm && strstr(items[uidx].note, "gold"),
+              "Upgrade Unit missing or no price note");
+        if (uidx >= 0) {
+            menu_pick(u->id, &items[uidx], notice, sizeof(notice));
+            CHECK(unit_type_get(u) == to && pov->economic.gold == gold_before - price,
+                  "Upgrade Unit failed: type=%s gold=%d want=%d notice=\"%s\"",
+                  unit_rule_name(u), pov->economic.gold, gold_before - price, notice);
+        }
+    }
+
+    pov->economic.gold = saved_gold;
+    wipe_unit(u, ULR_DISBANDED, NULL);
+    remove_city(c1);
+    remove_city(c2);
+}
+
+static void test_menu_ship(struct player *pov)
+{
+    if (!paint_coast(pov)) {
+        return;
+    }
+    create_city(pov, s_land, "3DS Menu Port", pov);
+    struct unit *ship = spawn(pov, s_land, "Trireme");
+    struct unit *w = spawn(pov, s_land, "Warriors");
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+
+    int n = menu_for(w, s_land, items, "board ship");
+    int bidx = menu_find(items, n, "Board Trireme");
+    CHECK(bidx >= 0 && !items[bidx].confirm, "Board Trireme missing in port");
+    if (bidx >= 0) {
+        menu_pick(w->id, &items[bidx], notice, sizeof(notice));
+        CHECK(at(w, s_land, ship), "Board Trireme failed (notice \"%s\")", notice);
+    }
+    int n2 = menu_for(w, s_land, items, "leave ship");
+    int lidx = menu_find(items, n2, "Leave Trireme");
+    CHECK(lidx >= 0 && !items[lidx].confirm, "Leave Trireme missing aboard in port");
+    if (lidx >= 0) {
+        menu_pick(w->id, &items[lidx], notice, sizeof(notice));
+        CHECK(at(w, s_land, NULL), "Leave Trireme failed (notice \"%s\")", notice);
+    }
+    unpaint_coast();
+}
+
+static void test_menu_auto_modes(struct player *pov)
+{
+    struct tile *ptile = workable_tile();
+    if (!ptile) {
+        return;
+    }
+    map_show_tile(pov, ptile);
+    struct unit *w = create_unit(pov, ptile, unit_type_by_rule_name("Workers"), 0, 0, -1);
+    UnitMenuItem items[MAX_UNIT_MENU];
+    char notice[64];
+    int x, y;
+    index_to_native_pos(&x, &y, tile_index(ptile));
+
+    int n = menu_for(w, ptile, items, "workers auto");
+    int aidx = menu_find(items, n, "Work automatically");
+    CHECK(aidx >= 0 && !items[aidx].confirm, "Work automatically missing");
+    if (aidx >= 0) {
+        menu_pick(w->id, &items[aidx], notice, sizeof(notice));
+        CHECK(w->ssa_controller == SSA_AUTOWORKER, "SSA_AUTOWORKER not set");
+    }
+    TileInfo info;
+    get_tile_info(x, y, &info);
+    tile_info_show_unit(&info, x, y, w->id);
+    CHECK(!strcmp(info.unit_activity, "Auto work"),
+          "Auto work activity shows \"%s\"", info.unit_activity);
+    int n2 = menu_for(w, ptile, items, "workers auto on");
+    CHECK(menu_find(items, n2, "Stop automatic work") >= 0
+          && menu_find(items, n2, "Work automatically") < 0,
+          "Stop automatic work missing or duplicate");
+
+    // Let the engine's autoworker run once.
+    auto_workers_player(pov);
+    w = game_unit_by_number(w->id);
+    CHECK(w && (w->activity != ACTIVITY_IDLE || unit_tile(w) != ptile || w->moves_left < unit_move_rate(w)),
+          "autoworker did no work");
+
+    // A D-Pad step stops automatic work.
+    if (w) {
+        w->moves_left = unit_move_rate(w);
+        press_dpad(w, notice, sizeof(notice));
+        CHECK(w->ssa_controller == SSA_NONE, "D-Pad step did not stop SSA_AUTOWORKER");
+
+        // Goto also stops automatic work.
+        int na = menu_for(w, unit_tile(w), items, "workers re-auto");
+        int ra = menu_find(items, na, "Work automatically");
+        if (ra >= 0) {
+            menu_pick(w->id, &items[ra], notice, sizeof(notice));
+            MoveDir dir = MOVE_DIR_NORTH;
+            struct tile *nb = free_neighbour(unit_tile(w), &dir);
+            if (nb) {
+                w->moves_left = unit_move_rate(w);
+                goto_tile(w, nb);
+                CHECK(w->ssa_controller == SSA_NONE, "Goto did not stop SSA_AUTOWORKER");
+            }
+        }
+        wipe_unit(w, ULR_DISBANDED, NULL);
+    }
+
+    // Auto explore.
+    struct tile *etile = workable_tile();
+    struct unit *ex = etile ? create_unit(pov, etile, unit_type_by_rule_name("Explorer"), 0, 0, -1) : NULL;
+    if (ex) {
+        int exid = ex->id;
+        int ne = menu_for(ex, etile, items, "explorer auto");
+        int eidx = menu_find(items, ne, "Explore automatically");
+        CHECK(eidx >= 0 && !items[eidx].confirm, "Explore automatically missing");
+        if (eidx >= 0) {
+            menu_pick(exid, &items[eidx], notice, sizeof(notice));
+            ex = game_unit_by_number(exid);
+            if (ex) {
+                // Only stays exploring if unexplored tiles remain reachable.
+                if (ex->ssa_controller == SSA_AUTOEXPLORE) {
+                    int exx, exy;
+                    index_to_native_pos(&exx, &exy, tile_index(unit_tile(ex)));
+                    get_tile_info(exx, exy, &info);
+                    tile_info_show_unit(&info, exx, exy, exid);
+                    CHECK(!strcmp(info.unit_activity, "Exploring"),
+                          "Exploring activity shows \"%s\"", info.unit_activity);
+                    ex->moves_left = unit_move_rate(ex);
+                    press_dpad(ex, notice, sizeof(notice));
+                    ex = game_unit_by_number(exid);
+                    if (ex) {
+                        CHECK(ex->ssa_controller == SSA_NONE && ex->activity != ACTIVITY_EXPLORE,
+                              "D-Pad step did not stop SSA_AUTOEXPLORE");
+                    }
+                }
+            }
+        }
+        if (ex) {
+            wipe_unit(ex, ULR_DISBANDED, NULL);
+        }
+    }
+}
+
+static void test_menu_crash_all_units(struct player *pov, struct player *ai)
+{
+    // Pick tiles well away from existing cities and units so Nuclear actions
+    // cannot wipe out the player's starting city and end the game early.
+    struct tile *ltile = NULL, *ctile = NULL, *ftile = NULL;
+    int best_dist = -1;
+    whole_map_iterate(&(wld.map), t) {
+        if (!is_buildable_land(t)) {
+            continue;
+        }
+        int min_d = 9999;
+        players_iterate(p) {
+            city_list_iterate(p->cities, pc) {
+                int d = real_map_distance(t, city_tile(pc));
+                if (d < min_d) {
+                    min_d = d;
+                }
+            } city_list_iterate_end;
+            unit_list_iterate(p->units, pu) {
+                int d = real_map_distance(t, unit_tile(pu));
+                if (d < min_d) {
+                    min_d = d;
+                }
+            } unit_list_iterate_end;
+        } players_iterate_end;
+        if (min_d > best_dist) {
+            MoveDir unused = MOVE_DIR_NORTH;
+            struct tile *nb = free_neighbour(t, &unused);
+            if (nb && is_buildable_land(nb)) {
+                best_dist = min_d;
+                ltile = t;
+                ftile = nb;
+            }
+        }
+    } whole_map_iterate_end;
+    if (!ltile || !ftile) {
+        return;
+    }
+    whole_map_iterate(&(wld.map), t) {
+        if (!ctile && is_buildable_land(t) && t != ltile && t != ftile
+            && real_map_distance(t, ltile) >= 3 && real_map_distance(t, ftile) >= 3) {
+            ctile = t;
+        }
+    } whole_map_iterate_end;
+    if (!ctile) {
+        return;
+    }
+    struct city *own_city = make_city(pov, ctile, "3DS Crash Own");
+    struct city *for_city = make_city(ai, ftile, "3DS Crash For");
+    if (!own_city || !for_city) {
+        if (own_city) remove_city(own_city);
+        if (for_city) remove_city(for_city);
+        return;
+    }
+    city_change_size(own_city, 3, pov, DEFAULT_SPECIALIST, "test");
+    city_change_size(for_city, 3, ai, DEFAULT_SPECIALIST, "test");
+    map_show_tile(pov, ltile);
+    map_show_tile(pov, ctile);
+    map_show_tile(pov, ftile);
+
+    int saved_gold = pov->economic.gold;
+    enum diplstate_type saved_ds = player_diplstate_get(pov, ai)->type;
+    int saved_turns = player_diplstate_get(pov, ai)->turns_left;
+    bool had_embassy = BV_ISSET(pov->real_embassy, player_index(ai));
+    int own_id = own_city->id, for_id = for_city->id;
+
+    // Track cities that existed before so any newly founded ones are removed.
+    int before_cities[256];
+    int n_before = 0;
+    players_iterate(p) {
+        city_list_iterate(p->cities, pc) {
+            if (n_before < 256) before_cities[n_before++] = pc->id;
+        } city_list_iterate_end;
+    } players_iterate_end;
+
+    struct tile *targets[3] = { ltile, ctile, ftile };
+    int tried = 0;
+    unit_type_iterate(ut) {
+        if (!can_exist_at_tile(&(wld.map), ut, ltile)
+            || utype_has_flag(ut, UTYF_GAMELOSS)) {
+            continue;
+        }
+        for (int s = 0; s < 3; s++) {
+            struct tile *spawn_t = (s == 1) ? ctile : ltile;
+            struct tile *tgt_t = targets[s];
+            struct unit *probe = create_unit(pov, spawn_t, ut, 0, own_id, -1);
+            if (!probe) {
+                continue;
+            }
+            UnitMenuItem items[MAX_UNIT_MENU];
+            int n = menu_for(probe, tgt_t, items, unit_name_translation(probe));
+            wipe_unit(probe, ULR_DISBANDED, NULL);
+            for (int i = 0; i < n; i++) {
+                // Fresh unit for every row.
+                if (!game_city_by_number(for_id)) {
+                    create_city(ai, ftile, "3DS Crash For", ai);
+                    for_id = tile_city(ftile) ? tile_city(ftile)->id : -1;
+                }
+                if (!game_city_by_number(own_id)) {
+                    create_city(pov, ctile, "3DS Crash Own", pov);
+                    own_id = tile_city(ctile) ? tile_city(ctile)->id : -1;
+                }
+                struct unit *u = create_unit(pov, spawn_t, ut, 0, own_id, -1);
+                if (!u) {
+                    continue;
+                }
+                // Save/restore home tiles' ownership & city presence isn't needed
+                // because ltile/ftile/ctile are isolated; skip nothing and run all rows.
+                pov->economic.gold = 5000;
+                char notice[64];
+                menu_pick(u->id, &items[i], notice, sizeof(notice));
+                tried++;
+                u = game_unit_by_number(u->id);
+                if (u) {
+                    wipe_unit(u, ULR_DISBANDED, NULL);
+                }
+            }
+        }
+    } unit_type_iterate_end;
+    CHECK(tried > 0, "crash test tried 0 menu rows");
+    printf("  menu crash test: ran %d rows across all unit types\n", tried);
+
+    // Clean up any leftover units and cities created during the crash test.
+    players_iterate(p) {
+        city_list_iterate_safe(p->cities, pc) {
+            bool existed = false;
+            for (int i = 0; i < n_before; i++) {
+                if (before_cities[i] == pc->id) {
+                    existed = true;
+                    break;
+                }
+            }
+            if (!existed || pc->id == own_id || pc->id == for_id) {
+                wipe_tile_units(city_tile(pc));
+                remove_city(pc);
+            }
+        } city_list_iterate_safe_end;
+    } players_iterate_end;
+    wipe_tile_units(ltile);
+    wipe_tile_units(ctile);
+    wipe_tile_units(ftile);
+    pov->economic.gold = saved_gold;
+    if (had_embassy) {
+        BV_SET(pov->real_embassy, player_index(ai));
+    } else {
+        BV_CLR(pov->real_embassy, player_index(ai));
+    }
+    set_diplstate(pov, ai, saved_ds, saved_turns);
+}
+
+static void test_unit_menu(struct player *pov)
+{
+    test_menu_found_and_join(pov);
+    test_menu_workers_and_extras(pov);
+    test_menu_upgrade_and_home(pov);
+    test_menu_ship(pov);
+    test_menu_auto_modes(pov);
+    struct player *ai = first_ai(pov);
+    if (ai) {
+        test_menu_caravan(pov, ai);
+        test_menu_diplomat_and_spy(pov, ai);
+        test_menu_crash_all_units(pov, ai);
+    }
+}
+
 // Runs the treaty tests against the first AI player. new-game has one; a game
 // without any has nothing to declare war on.
 static void test_declare_war(struct player *pov)
@@ -1213,6 +2084,7 @@ void freeciv3ds_process_pending_actions(void)
         test_move_busy_units(pov);
         test_ships(pov);
         test_declare_war(pov);
+        test_unit_menu(pov);
         test_water();
         test_save_names();
     } else {
