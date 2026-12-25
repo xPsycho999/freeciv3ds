@@ -52,7 +52,12 @@ Not verified on hardware:
 
 ## Ideas, not started
 
-- Local multiplayer. Large, because it needs the client/server protocol this port bypasses.
+- **Multiplayer**, in this order:
+  1. Hotseat: 2 to 4 players on one console, with a screen between the turns that hides the map.
+  2. 3DS to 3DS, over local wireless or Wi-Fi. One console runs the game. The others only show it and send commands, with
+     a small protocol of our own and not the one of Freeciv.
+  3. Experimental: a small DS program as a viewer for a 3DS without custom firmware. It is not known yet if such a console
+     can start it.
 
 ## Decisions
 
