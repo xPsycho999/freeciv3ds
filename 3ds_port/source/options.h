@@ -1,0 +1,27 @@
+#ifndef OPTIONS_H
+#define OPTIONS_H
+
+#include <stdbool.h>
+
+// The player's settings, kept in sdmc:/3ds/freeciv/options.txt. The file has one
+// key=value line for each option. Keys this build doesn't know are kept as they
+// are when the file is saved, so that a newer build's settings survive.
+
+typedef struct {
+    bool iso_view; // view=iso (the default) or view=overhead
+} Options;
+
+extern Options g_options;
+
+// Reads the file into g_options. A missing or broken file gives the defaults.
+void options_load(void);
+// Writes g_options to the file. Creates the folder if it is missing. Returns
+// false if the file could not be written. A file that is too big to read whole
+// is not overwritten.
+bool options_save(void);
+
+// The same for any path, without the folder. tests/test_client.c uses these.
+void options_load_from(const char *path, Options *o);
+bool options_save_to(const char *path, const Options *o);
+
+#endif // OPTIONS_H

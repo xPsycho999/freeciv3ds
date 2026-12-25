@@ -26,6 +26,7 @@
 #include "unittools.h"
 
 #include "game_loop.h"
+#include "options.h"
 
 extern void client_process_pending_actions(void);
 extern struct player *get_pov_player(void);
@@ -228,6 +229,103 @@ static void test_message_history(void)
     printf("  message history: %d lines\n", n);
 }
 
+// --- options.c: no game needed, runs before the games start -----------------
+
+static void write_bytes(const char *path, const char *data, size_t len)
+{
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL, "can't write %s", path);
+    if (f) {
+        fwrite(data, 1, len, f);
+        fclose(f);
+    }
+}
+
+static void write_text(const char *path, const char *text)
+{
+    write_bytes(path, text, strlen(text));
+}
+
+// The file's text, in a static buffer that the next call overwrites.
+static const char *read_text(const char *path)
+{
+    static char buf[4096];
+    buf[0] = '\0';
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[n] = '\0';
+        fclose(f);
+    }
+    return buf;
+}
+
+static int count_of(const char *text, const char *word)
+{
+    int n = 0;
+    for (const char *p = strstr(text, word); p; p = strstr(p + 1, word)) {
+        n++;
+    }
+    return n;
+}
+
+static void test_options(void)
+{
+    const char *home = getenv("HOME") ? getenv("HOME") : ".";
+    char path[256];
+    snprintf(path, sizeof(path), "%s/options-test.txt", home);
+    Options o;
+
+    remove(path);
+    options_load_from(path, &o);
+    CHECK(o.iso_view, "a missing file doesn't give the default view");
+
+    o.iso_view = false;
+    CHECK(options_save_to(path, &o), "saving the options failed");
+    options_load_from(path, &o);
+    CHECK(!o.iso_view, "overhead doesn't survive a save and load");
+    o.iso_view = true;
+    options_save_to(path, &o);
+    options_load_from(path, &o);
+    CHECK(o.iso_view, "iso doesn't survive a save and load");
+
+    // Other keys, comments and a line with spaces around '=' stay as they are.
+    write_text(path, "volume=7\n# note = 3\nview=overhead\nzoom=fast\n");
+    options_load_from(path, &o);
+    CHECK(!o.iso_view, "view=overhead isn't read");
+    o.iso_view = true;
+    CHECK(options_save_to(path, &o), "saving over a file with other keys failed");
+    const char *text = read_text(path);
+    CHECK(strstr(text, "volume=7\n") && strstr(text, "# note = 3\n")
+          && strstr(text, "zoom=fast\n"),
+          "a save lost a key it doesn't know: \"%s\"", text);
+    CHECK(count_of(text, "view=") == 1 && strstr(text, "view=iso\n"),
+          "the view line is wrong after a save: \"%s\"", text);
+
+    // A broken file gives the defaults, and a tidy one is read anyway.
+    write_text(path, "garbage without equals\n=\nview\nview=bogus\n");
+    options_load_from(path, &o);
+    CHECK(o.iso_view, "a broken file doesn't give the default view");
+    write_text(path, "  view = overhead  \r\n");
+    options_load_from(path, &o);
+    CHECK(!o.iso_view, "view=overhead with spaces and CRLF isn't read");
+
+    // A last line without a newline must not join the view line.
+    write_text(path, "volume=7");
+    o.iso_view = false;
+    options_save_to(path, &o);
+    CHECK(!strcmp(read_text(path), "volume=7\nview=overhead\n"),
+          "no newline after the last line: \"%s\"", read_text(path));
+
+    // Too big to read whole: the file must stay as it is.
+    static char big[70000];
+    memset(big, 'x', sizeof(big));
+    write_bytes(path, big, sizeof(big));
+    CHECK(!options_save_to(path, &o), "a file too big to read was overwritten");
+    CHECK(read_text(path)[0] == 'x' && access(path, F_OK) == 0, "the big file changed");
+    remove(path);
+}
+
 static void finish(void)
 {
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
@@ -285,6 +383,7 @@ int main(int argc, char **argv)
 {
     s_turns = atoi(argv[2]);
     setvbuf(stdout, NULL, _IOLBF, 0);
+    test_options();
     srv_init();
     init_game_seed();
     srvarg.ruleset = "classic"; // as in fc3ds_server.c
