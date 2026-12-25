@@ -39,6 +39,9 @@
 #include "pf_tools.h"
 #include "calendar.h"
 #include "nation.h"
+#include "spacerace.h"
+#include "spaceship.h"
+#include "victory.h"
 #include <string.h>
 #include <stdlib.h>
 #include <dirent.h>
@@ -306,6 +309,169 @@ void get_game_result(GameResult *out)
     out->player_count = n;
 }
 
+// --- Spaceship --------------------------------------------------------------
+_Static_assert(SPACESHIP_MAX_STRUCTURALS == NUM_SS_STRUCTURALS, "structurals cap");
+_Static_assert(SPACESHIP_MAX_COMPONENTS == NUM_SS_COMPONENTS, "components cap");
+_Static_assert(SPACESHIP_MAX_MODULES == NUM_SS_MODULES, "modules cap");
+
+static SpaceshipState map_spaceship_state(enum spaceship_state st)
+{
+    switch (st) {
+    case SSHIP_STARTED:  return SPACESHIP_BUILDING;
+    case SSHIP_LAUNCHED: return SPACESHIP_LAUNCHED;
+    case SSHIP_ARRIVED:  return SPACESHIP_ARRIVED;
+    default:             return SPACESHIP_NONE;
+    }
+}
+
+// Auto-places finished spaceship parts for the human player through the
+// engine's own handler, mirroring client/packhand.c's spaceship_autoplace().
+// Server thread only.
+void freeciv3ds_spaceship_autoplace(void)
+{
+    if (map_is_empty() || server_state() == S_S_OVER) {
+        return;
+    }
+    struct player *pov = get_pov_player();
+    if (!pov || pov->spaceship.state != SSHIP_STARTED) {
+        return;
+    }
+    struct player_spaceship *ship = &pov->spaceship;
+    if (num_spaceship_structurals_placed(ship) >= ship->structurals
+        && ship->fuel + ship->propulsion >= ship->components
+        && ship->habitation + ship->life_support + ship->solar_panels >= ship->modules) {
+        return;
+    }
+    struct spaceship_component place;
+    int guard = NUM_SS_STRUCTURALS + NUM_SS_COMPONENTS + NUM_SS_MODULES;
+    while (guard-- > 0 && next_spaceship_component(pov, ship, &place)) {
+        int before = num_spaceship_structurals_placed(ship)
+                     + ship->fuel + ship->propulsion
+                     + ship->habitation + ship->life_support + ship->solar_panels;
+        handle_spaceship_place(pov, place.type, place.num);
+        int after = num_spaceship_structurals_placed(ship)
+                    + ship->fuel + ship->propulsion
+                    + ship->habitation + ship->life_support + ship->solar_panels;
+        if (after <= before) {
+            break;
+        }
+    }
+}
+
+void get_spaceship(int player_id, SpaceshipInfo *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->player_id = -1;
+    out->turns_left = -1;
+    out->max_structurals = NUM_SS_STRUCTURALS;
+    out->max_components = NUM_SS_COMPONENTS;
+    out->max_fuel = NUM_SS_COMPONENTS / 2;
+    out->max_propulsion = NUM_SS_COMPONENTS / 2;
+    out->max_modules = NUM_SS_MODULES;
+    out->max_habitation = NUM_SS_MODULES / 3;
+    out->max_life_support = NUM_SS_MODULES / 3;
+    out->max_solar_panels = NUM_SS_MODULES / 3;
+
+    if (map_is_empty()) {
+        return;
+    }
+    struct player *pplayer = player_by_number(player_id);
+    if (!pplayer || is_barbarian(pplayer)) {
+        return;
+    }
+    struct player *pov = get_pov_player();
+    const struct player_spaceship *ship = &pplayer->spaceship;
+
+    out->player_id = player_number(pplayer);
+    const char *nm = player_name(pplayer);
+    fc_strlcpy(out->owner_name, nm ? nm : "?", sizeof(out->owner_name));
+    const char *nat = pplayer->nation ? nation_plural_for_player(pplayer) : NULL;
+    fc_strlcpy(out->nation, nat ? nat : "?", sizeof(out->nation));
+
+    out->is_self = (pplayer == pov);
+    out->state = map_spaceship_state(ship->state);
+    out->has_capital = (player_primary_capital(pplayer) != NULL);
+    out->spacerace_enabled = victory_enabled(VC_SPACERACE);
+    out->can_launch = (out->is_self
+                       && out->spacerace_enabled
+                       && out->has_capital
+                       && ship->state == SSHIP_STARTED
+                       && ship->success_rate > 0.0);
+
+    out->structurals = num_spaceship_structurals_placed(ship);
+    out->structurals_built = ship->structurals;
+    out->components_built = ship->components;
+    out->fuel = ship->fuel;
+    out->propulsion = ship->propulsion;
+    out->modules_built = ship->modules;
+    out->habitation = ship->habitation;
+    out->life_support = ship->life_support;
+    out->solar_panels = ship->solar_panels;
+
+    u32 mask = 0;
+    for (int i = 0; i < NUM_SS_STRUCTURALS; i++) {
+        if (BV_ISSET(ship->structure, i)) {
+            mask |= (1u << i);
+        }
+    }
+    out->structure_mask = mask;
+
+    out->population = ship->population;
+    out->mass = ship->mass;
+    out->support_pct = (int)(ship->support_rate * 100.0);
+    out->energy_pct = (int)(ship->energy_rate * 100.0);
+    out->success_pct = (int)(ship->success_rate * 100.0);
+    out->travel_time = ship->travel_time;
+    out->launch_year = ship->launch_year;
+
+    if (ship->state == SSHIP_LAUNCHED || ship->state == SSHIP_ARRIVED) {
+        int arr = ship->launch_year + (int)ship->travel_time;
+        out->arrival_year = arr;
+        const char *yt = textyear(arr);
+        fc_strlcpy(out->arrival_text, yt ? yt : "", sizeof(out->arrival_text));
+        if (ship->state == SSHIP_ARRIVED) {
+            out->turns_left = 0;
+        } else {
+            struct packet_game_info sim = game.info;
+            int turns = 0;
+            while (sim.year < arr && turns < 500) {
+                game_next_year(&sim);
+                turns++;
+            }
+            out->turns_left = turns;
+        }
+    } else if (ship->fuel > 0 && ship->propulsion > 0) {
+        int arr = game.info.year + (int)ship->travel_time;
+        out->arrival_year = arr;
+        const char *yt = textyear(arr);
+        fc_strlcpy(out->arrival_text, yt ? yt : "", sizeof(out->arrival_text));
+    }
+}
+
+int get_spaceship_players(int *out_ids, int max)
+{
+    if (map_is_empty() || max <= 0) {
+        return 0;
+    }
+    struct player *pov = get_pov_player();
+    int count = 0;
+    if (pov && !is_barbarian(pov)) {
+        out_ids[count++] = player_number(pov);
+    }
+    players_iterate(pplayer) {
+        if (count >= max) {
+            break;
+        }
+        if (pplayer == pov || is_barbarian(pplayer)) {
+            continue;
+        }
+        if (pplayer->spaceship.state != SSHIP_NONE) {
+            out_ids[count++] = player_number(pplayer);
+        }
+    } players_iterate_end;
+    return count;
+}
+
 bool find_pov_unit_tile(int *x, int *y)
 {
     if (map_is_empty()) {
@@ -390,6 +556,7 @@ typedef enum {
     CMD_DIPLOMACY_REMOVE_CLAUSE, // a=counterpart, b=clause_type, c=value
     CMD_DIPLOMACY_ACCEPT,        // a=counterpart player id
     CMD_DIPLOMACY_CANCEL_PACT,   // a=counterpart player id
+    CMD_SPACESHIP_LAUNCH,        // no payload
     CMD_SAVE_GAME                // no payload; auto-named "3ds-T<turn>"
 } PendingCmdKind;
 
@@ -537,6 +704,11 @@ void freeciv_request_diplomacy_cancel_pact(int counterpart)
 }
 
 static char s_save_name[SAVE_NAME_MAX + 1];
+
+void freeciv_request_spaceship_launch(void)
+{
+    enqueue_cmd(CMD_SPACESHIP_LAUNCH, 0, 0, 0, 0);
+}
 
 void freeciv_request_save_game(const char *name)
 {
@@ -1748,6 +1920,7 @@ void freeciv3ds_process_pending_actions(void)
     if (!pov) {
         return;
     }
+    freeciv3ds_spaceship_autoplace();
 
     while (s_cmd_tail != s_cmd_head) {
         __sync_synchronize(); // s_cmd_head before slot contents
@@ -1936,6 +2109,26 @@ void freeciv3ds_process_pending_actions(void)
         case CMD_DIPLOMACY_CANCEL_PACT:
             do_diplomacy_cancel_pact(pov, cmd.a);
             break;
+        case CMD_SPACESHIP_LAUNCH: {
+            struct player_spaceship *ship = &pov->spaceship;
+            if (!victory_enabled(VC_SPACERACE)) {
+                fc_strlcpy(s_action_notice, "Space race is disabled", sizeof(s_action_notice));
+            } else if (!player_primary_capital(pov)) {
+                fc_strlcpy(s_action_notice, "Need a capital to launch", sizeof(s_action_notice));
+            } else if (ship->state >= SSHIP_LAUNCHED) {
+                fc_strlcpy(s_action_notice, "Spaceship already launched", sizeof(s_action_notice));
+            } else if (ship->state != SSHIP_STARTED || ship->success_rate == 0.0) {
+                fc_strlcpy(s_action_notice, "Spaceship is not ready", sizeof(s_action_notice));
+            } else {
+                handle_spaceship_launch(pov);
+                if (ship->state == SSHIP_LAUNCHED) {
+                    fc_strlcpy(s_action_notice, "Spaceship launched!", sizeof(s_action_notice));
+                } else {
+                    fc_strlcpy(s_action_notice, "Spaceship launch refused", sizeof(s_action_notice));
+                }
+            }
+            break;
+        }
         case CMD_SAVE_GAME: {
             // cwd is already sdmc:/3ds/freeciv/saves (init_freeciv()), so
             // this bare filename lands there.

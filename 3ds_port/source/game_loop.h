@@ -348,6 +348,63 @@ typedef struct {
 // game ends, all scores are shown. !busy only.
 void get_game_result(GameResult *out);
 
+// Spaceship snapshot (filled by get_spaceship()).
+#define SPACESHIP_MAX_STRUCTURALS 32
+#define SPACESHIP_MAX_COMPONENTS  16
+#define SPACESHIP_MAX_MODULES     12
+#define SPACESHIP_MAX_PLAYERS     16
+
+typedef enum {
+    SPACESHIP_NONE,
+    SPACESHIP_BUILDING,
+    SPACESHIP_LAUNCHED,
+    SPACESHIP_ARRIVED
+} SpaceshipState;
+
+typedef struct {
+    SpaceshipState state;
+    int    player_id;
+    char   owner_name[48];
+    char   nation[48];
+    bool   is_self;
+    bool   has_capital;
+    bool   spacerace_enabled;
+    bool   can_launch;
+    int    structurals, structurals_built, max_structurals;
+    int    components_built, max_components;
+    int    fuel, max_fuel;
+    int    propulsion, max_propulsion;
+    int    modules_built, max_modules;
+    int    habitation, max_habitation;
+    int    life_support, max_life_support;
+    int    solar_panels, max_solar_panels;
+    u32    structure_mask;   // bit i set if structural i is placed
+    int    population;
+    int    mass;
+    int    support_pct;
+    int    energy_pct;
+    int    success_pct;
+    double travel_time;      // years (from spaceship_calc_derived())
+    int    launch_year;
+    int    arrival_year;     // set when launched, arrived, or fuel+prop > 0
+    char   arrival_text[24]; // formatted by textyear(), empty if unknown
+    int    turns_left;       // -1 if not launched, 0 if arrived
+} SpaceshipInfo;
+
+// Fill *out with player_id's spaceship. Freeciv's send_spaceship_info() sends
+// every player's full ship to all connections, so no embassy check applies.
+// !busy only.
+void get_spaceship(int player_id, SpaceshipInfo *out);
+
+// Fill out_ids[0..return) with the pov player first, then every other player
+// whose spaceship state is not SSHIP_NONE. !busy only.
+int get_spaceship_players(int *out_ids, int max);
+
+// Queue a launch request for the pov player's spaceship. The server thread
+// auto-places finished parts, calls handle_spaceship_launch(), and writes a
+// short result to freeciv_take_action_notice().
+void freeciv_request_spaceship_launch(void);
+
 // Terrain mock logic for the initial UI
 TerrainType get_tile_type(int x, int y);
 
