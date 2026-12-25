@@ -55,16 +55,16 @@ CFLAGS	+=	$(INCLUDE) -D__3DS__
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
-# The functions of the engine that engine_times.c measures.
-ENGINE_TIMED := savegame_load real_sanity_check real_sanity_check_city real_sanity_check_tile \
+# The functions of the engine that fc3ds_server.c changes, or engine_times.c measures.
+ENGINE_WRAPPED := save_game fc_thread_start fc_thread_wait savegame_load real_sanity_check real_sanity_check_city real_sanity_check_tile \
 	 dai_assess_danger_player dai_manage_units dai_manage_cities dai_manage_tech \
 	 dai_data_phase_begin dai_diplomacy_actions auto_workers_player update_city_activities \
 	 cm_query_result update_unit_activities send_player_cities secfile_load secfile_save \
 	 load_rulesets map_fractal_generate military_advisor_choose_build adv_data_phase_init
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=exit -Wl,--wrap=abort -Wl,--wrap=save_game \
-		$(foreach f,$(ENGINE_TIMED),-Wl,--wrap=$(f))
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=exit -Wl,--wrap=abort \
+		$(foreach f,$(ENGINE_WRAPPED),-Wl,--wrap=$(f))
 
 LIBS	:=
 

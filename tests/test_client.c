@@ -2229,6 +2229,8 @@ static void test_water(void)
     printf("  water: %d land, %d Ocean, %d Deep Ocean tiles\n", land, ocean, deep);
 }
 
+void save_job_wait(void) {} // saves here are complete at once
+
 static bool save_exists(const char *file)
 {
     return access(file, F_OK) == 0;

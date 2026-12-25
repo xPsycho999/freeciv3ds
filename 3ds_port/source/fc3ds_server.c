@@ -11,6 +11,7 @@
 #include "map.h"
 #include "engine_times.h"
 #include "game_loop.h"
+#include "save_job.h"
 #include "save_list.h"
 #include <stdlib.h>
 #include <string.h>
@@ -42,26 +43,54 @@ static bool s_pending_has_load = false;
 
 static aptHookCookie s_apt_cookie;
 
-// Every save, also the autosave of a turn, goes through here (--wrap in the
-// Makefile), so that perf.log can tell the SD card from the AI.
-static float s_save_ms = 0.0f;
+// Every save goes through here (--wrap in the Makefile). The autosave of a turn
+// uses Freeciv's own setting for saving in a thread, and the two functions below
+// give it save_job.c as that thread. All other saves are complete on return.
+static float s_save_ms = 0.0f; // for perf.log
+static const char *s_job_name; // of the autosave that is being made
+static void *s_job_thread;     // what Freeciv takes for its thread
 void __real_save_game(const char *orig_filename, const char *save_reason, bool scenario);
 void __wrap_save_game(const char *orig_filename, const char *save_reason, bool scenario)
 {
     u64 start = svcGetSystemTick();
+    save_job_wait();
+    bool turn = !strcmp(save_reason, "Autosave") && server_state() == S_S_RUNNING;
+    s_job_name = turn ? orig_filename : NULL;
+    game.server.threaded_save = turn;
     int before = engine_times_enter(TIMES_SAVE_COLLECT);
     __real_save_game(orig_filename, save_reason, scenario);
     engine_times_leave(before);
-    u64 saved = svcGetSystemTick();
-    before = engine_times_enter(TIMES_TIDY);
-    int deleted = saves_after_autosave(orig_filename);
-    engine_times_leave(before);
-    u64 end = svcGetSystemTick();
-    if (deleted > 0) {
-        printf("Deleted %d old autosaves in %.0f ms\n", deleted, (end - saved) / CPU_TICKS_PER_MSEC);
-        fflush(stdout);
+    game.server.threaded_save = false;
+    s_job_name = NULL;
+    if (!turn) {
+        before = engine_times_enter(TIMES_TIDY);
+        saves_after_autosave(orig_filename);
+        engine_times_leave(before);
     }
-    s_save_ms += (end - start) / CPU_TICKS_PER_MSEC;
+    s_save_ms += (svcGetSystemTick() - start) / CPU_TICKS_PER_MSEC;
+}
+
+int __real_fc_thread_start(void *thread, void (*function)(void *arg), void *arg);
+int __wrap_fc_thread_start(void *thread, void (*function)(void *arg), void *arg);
+int __wrap_fc_thread_start(void *thread, void (*function)(void *arg), void *arg)
+{
+    if (!s_job_name) {
+        return __real_fc_thread_start(thread, function, arg);
+    }
+    s_job_thread = thread;
+    save_job_start(function, arg, s_job_name);
+    return 0;
+}
+
+void __real_fc_thread_wait(void *thread);
+void __wrap_fc_thread_wait(void *thread);
+void __wrap_fc_thread_wait(void *thread)
+{
+    if (thread != s_job_thread) {
+        __real_fc_thread_wait(thread);
+        return;
+    }
+    save_job_wait();
 }
 
 float fc3ds_server_take_save_ms(void)
@@ -88,6 +117,7 @@ static void fc3ds_apt_hook(APT_HookType hook, void *param)
         fc3ds_server_pause();
         save_list_wait(); // it must not be inside an FS call either
         if (s_choosing) {
+            save_job_wait();
             break; // idle in the start menu, and never parked there
         }
         if (LightEvent_WaitTimeout(&s_ev_parked, 5ULL * 1000 * 1000 * 1000) != 0) {
@@ -95,6 +125,7 @@ static void fc3ds_apt_hook(APT_HookType hook, void *param)
             // separate bug class; don't hang APT suspend forever over it.
             printf("fc3ds_server: APT suspend timed out waiting for park\n");
         }
+        save_job_wait(); // after the park, because a turn can start one
         break;
     case APTHOOK_ONRESTORE:
     case APTHOOK_ONWAKEUP:
@@ -159,6 +190,7 @@ void fc3ds_server_start(bool is_new_3ds)
     s_pending_script = "romfs:/start.serv";
     s_pending_load_filename[0] = '\0';
 
+    save_job_init();
     s32 priority = 0;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     int dest_core = is_new_3ds ? 2 : -1;
@@ -287,6 +319,7 @@ void fc3ds_server_shutdown(void)
     // Freeing a game or an AI turn can take some seconds. Tearing down romfs and the
     // SD card under a running server would crash.
     threadJoin(s_srv_thread, 20ULL * 1000 * 1000 * 1000);
+    save_job_wait();
     s_quitting = false;
 }
 

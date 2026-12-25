@@ -1,6 +1,7 @@
 #include "game_loop.h"
 #include "fc3ds_server.h"
 #include "options.h"
+#include "save_job.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <malloc.h>
@@ -2243,6 +2244,7 @@ void freeciv3ds_process_pending_actions(void)
             // lists it in the order it was made rather than in readdir order.
             // Nothing else is using get_save_files() now: ui_menu.c waits for
             // save_list.c before it starts a game.
+            save_job_wait();
             SaveFile newest;
             get_save_files(&newest, 1);
             save_game(name, "User request", FALSE);

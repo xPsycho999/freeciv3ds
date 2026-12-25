@@ -21,3 +21,19 @@ static inline u64 osGetTime(void)
     clock_gettime(CLOCK_REALTIME, &ts);
     return (u64)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
+
+// Threads: only the types. A test that uses save_job.c defines the functions.
+typedef u32 Handle;
+#define CUR_THREAD_HANDLE 0xFFFF8000
+#define CPU_TICKS_PER_MSEC 268111.856
+typedef struct Thread_tag *Thread;
+typedef void (*ThreadFunc)(void *);
+typedef int LightEvent;
+#define RESET_STICKY 1
+Thread threadCreate(ThreadFunc entry, void *arg, size_t stack, int prio, int core, bool detached);
+void LightEvent_Init(LightEvent *e, int reset);
+void LightEvent_Signal(LightEvent *e);
+void LightEvent_Clear(LightEvent *e);
+void LightEvent_Wait(LightEvent *e);
+Result svcGetThreadPriority(s32 *out, Handle h);
+u64 svcGetSystemTick(void);

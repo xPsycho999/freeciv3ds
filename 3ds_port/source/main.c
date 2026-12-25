@@ -15,6 +15,7 @@
 #include "perf_log.h"
 #include "render.h"
 #include "render_iso.h"
+#include "save_job.h"
 #include "save_list.h"
 #include "ui_anim.h"
 #include "view.h"
@@ -151,6 +152,10 @@ static void log_step(void)
     }
     perf_step(what, fc3ds_server_take_save_ms());
     engine_times_log();
+    float ms = save_job_take_ms();
+    if (ms > 0.0f) {
+        perf_printf("  the autosave before took %.0f ms in the background", ms);
+    }
     if (turn != s_logged_turn) {
         perf_printf("  memory: %u KB of the heap used, %lu KB linear free",
                     (unsigned)mallinfo().uordblks / 1024, (unsigned long)linearSpaceFree() / 1024);

@@ -3,7 +3,7 @@
 
 // Tells perf.log which part of the engine a turn, a save or a start spends its
 // time in. The linker sends the calls of some engine functions through here, see
-// ENGINE_TIMED in the Makefile, so that Freeciv itself stays as it is.
+// ENGINE_WRAPPED in the Makefile, so that Freeciv itself stays as it is.
 
 // Writes the parts since the last call to perf.log, the longest first, and starts
 // again. Main thread, only while the engine is not busy.

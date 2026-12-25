@@ -96,6 +96,8 @@ static void busy_bot(void)
     map_draw_bottom_cached();
     render_busy_strip(320, 240, s_busy_reason, 0, g_options.anim_on);
 }
+void save_job_wait(void) {}
+
 // save_list.c without its thread.
 static SaveFile s_saves[MAX_SAVE_FILES];
 static int s_num_saves;

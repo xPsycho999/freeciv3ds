@@ -5,10 +5,12 @@
 #include <stdio.h>
 
 #include "perf_log.h"
+#include "save_job.h"
 
 #include "fc_config.h"
 #include "cm.h"
 #include "ioz.h"
+#include "registry.h"
 #include "ruleload.h"
 
 // The time of a part is without the parts that it calls. Server thread only,
@@ -16,7 +18,7 @@
 enum {
     PART_OTHER, PART_SAVE_COLLECT, PART_SAVE_WRITE, PART_TIDY,
     PART_READ, PART_LOAD, PART_RULES, PART_WORLD,
-    PART_CHECKS, PART_DANGER, PART_AI_UNITS, PART_AI_CITIES, PART_AI_MILITARY,
+    PART_DANGER, PART_AI_UNITS, PART_AI_CITIES, PART_AI_MILITARY,
     PART_AI_TECH, PART_AI_DATA, PART_ADV_DATA, PART_DIPLOMACY, PART_WORKERS,
     PART_CITY_TURN, PART_CITIZENS, PART_UNIT_TURN, PART_SEND,
     PARTS
@@ -24,7 +26,7 @@ enum {
 static const char *const NAMES[PARTS] = {
     "other", "save: collect", "save: pack and write", "delete old saves",
     "read a file", "load the game", "rules", "make the world",
-    "self checks", "AI danger", "AI units", "AI cities", "AI military",
+    "AI danger", "AI units", "AI cities", "AI military",
     "AI tech", "AI data", "advisor data", "AI diplomacy", "auto workers",
     "city turn", "arrange citizens", "unit turn", "send cities",
 };
@@ -117,9 +119,25 @@ struct tile;
     }
 
 TIMED_RESULT(PART_READ, struct section_file *, secfile_load, (const char *file, bool dup), (file, dup))
-TIMED_RESULT(PART_SAVE_WRITE, bool, secfile_save,
-             (const struct section_file *sf, const char *file, int level, enum fz_method method),
-             (sf, file, level, method))
+
+bool __real_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method);
+bool __wrap_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method);
+bool __wrap_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method)
+{
+    if (save_job_is_here()) {
+        // The parts belong to the server thread. So do the messages of the game,
+        // which Freeciv writes to if this returns false.
+        if (!__real_secfile_save(sf, file, level, method)) {
+            printf("The autosave %s failed: %s\n", file, secfile_error());
+        }
+        return true;
+    }
+    int before = enter(PART_SAVE_WRITE);
+    bool ok = __real_secfile_save(sf, file, level, method);
+    leave(before);
+    return ok;
+}
+
 TIMED(PART_LOAD, savegame_load, (struct section_file *sf), (sf))
 TIMED_RESULT(PART_RULES, bool, load_rulesets,
              (const char *restore, const char *alt, bool compat, rs_conversion_logger logger,
@@ -127,11 +145,14 @@ TIMED_RESULT(PART_RULES, bool, load_rulesets,
              (restore, alt, compat, logger, act, buffer_script, luadata))
 TIMED_RESULT(PART_WORLD, bool, map_fractal_generate, (bool autosize, struct unit_type *ut), (autosize, ut))
 
-TIMED(PART_CHECKS, real_sanity_check, (const char *file, const char *func, int line), (file, func, line))
-TIMED(PART_CHECKS, real_sanity_check_city, (struct city *c, const char *file, const char *func, int line),
-      (c, file, func, line))
-TIMED(PART_CHECKS, real_sanity_check_tile, (struct tile *t, const char *file, const char *func, int line),
-      (t, file, func, line))
+// Development versions of Freeciv check their own data all the time. The checks
+// change nothing, and the tests on the PC run them, so the console goes without.
+void __wrap_real_sanity_check(const char *file, const char *func, int line);
+void __wrap_real_sanity_check(const char *file, const char *func, int line) {}
+void __wrap_real_sanity_check_city(struct city *c, const char *file, const char *func, int line);
+void __wrap_real_sanity_check_city(struct city *c, const char *file, const char *func, int line) {}
+void __wrap_real_sanity_check_tile(struct tile *t, const char *file, const char *func, int line);
+void __wrap_real_sanity_check_tile(struct tile *t, const char *file, const char *func, int line) {}
 
 TIMED(PART_DANGER, dai_assess_danger_player,
       (struct ai_type *ait, const struct civ_map *nmap, struct player *p), (ait, nmap, p))

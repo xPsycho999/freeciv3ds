@@ -4,6 +4,7 @@
 
 #include "perf_log.h"
 #include "render.h"
+#include "save_job.h"
 
 #define STACK_SIZE (16 * 1024)
 
@@ -17,6 +18,7 @@ static LightEvent s_done;
 
 static void read_saves(void *arg)
 {
+    save_job_wait(); // it can still write the last autosave of the game before
     u64 start = svcGetSystemTick();
     s_count = get_save_files(s_files, MAX_SAVE_FILES);
     s_ms = (svcGetSystemTick() - start) / CPU_TICKS_PER_MSEC;
