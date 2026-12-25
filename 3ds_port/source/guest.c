@@ -1,4 +1,5 @@
 #include "guest.h"
+#include "audio.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,6 +180,9 @@ bool guest_message(int type, const void *data, size_t size)
         }
         memcpy(&s_events[s_event_count++], data, size);
         return true;
+    case MSG_SOUND:
+        if (size == 1 && *(const uint8_t *)data < SOUND_COUNT) audio_play((SoundID)*(const uint8_t *)data);
+        return size == 1;
     case MSG_NOTICE:
         snprintf(s_notice, sizeof(s_notice), "%.*s", (int)size, (const char *)data);
         return true;

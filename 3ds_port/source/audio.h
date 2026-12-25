@@ -42,5 +42,7 @@ void audio_stop_music(void);
 // Thread-safe circular queue accessed by the server thread
 void fc3ds_queue_audio_event(int event_type, int arg1, int arg2);
 void audio_pump(void);
+// What such an event sounds like, or SOUND_COUNT for nothing. It needs the rules of the game.
+SoundID audio_sound_for(int event_type, int arg1, int arg2);
 
 #endif // AUDIO_H

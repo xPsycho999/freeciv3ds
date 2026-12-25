@@ -11,7 +11,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "events.h"
+
 #include "advice.h"
+#include "audio.h"
 #include "fc3ds_server.h"
 #include "guest.h"
 #include "host.h"
@@ -48,6 +51,13 @@ static bool s_work;
 bool fc3ds_server_has_work(void) { return s_work || s_end_turn; }
 void remote_test_work(void) { s_work = true; } // from fc3ds_server_mark_work_pending()
 void save_list_wait(void) {}
+
+// --- audio.c ---
+static int s_heard, s_heard_here; // cities: from the host, and the own ones of the host
+void audio_play(SoundID id) { s_heard += id == SOUND_COMPLETE; }
+SoundID audio_sound_for(int type, int a, int b) { (void)a; (void)b; return type == E_CITY_BUILD ? SOUND_COMPLETE : SOUND_FOOT; }
+void fc3ds_queue_audio_event(int type, int a, int b) { (void)a; (void)b; s_heard_here += type == E_CITY_BUILD; }
+
 // The linker redirects only calls from other files, see remote_calls.h.
 bool __wrap_fc3ds_server_is_busy(void);
 #define fc3ds_server_is_busy __wrap_fc3ds_server_is_busy
@@ -187,6 +197,8 @@ static void compare_map(const char *when)
     int w, h, wrong = 0;
     get_map_dimensions(&w, &h);
     s_known = 0;
+    CHECK(mp_playing(), "%s: the game is gone, state %d: %s", when, mp_state(), mp_error());
+    if (!mp_playing()) _exit(1);
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             Truth want, mini, misc;
@@ -303,6 +315,8 @@ static void guest_main(void)
     if (s_failures) return;
 
     int x, y, w, h, unit, city = -1;
+    PlayerOption others[8];
+    CHECK(get_other_players(others, 8) == 3 && !strcmp(others[0].name, "Anna"), "the host is called \"%s\"", others[0].name);
     get_map_dimensions(&w, &h);
     CHECK(get_game_turn() == 1 && w * h > 500 && !game_map_is_empty(), "turn %d, map %dx%d", get_game_turn(), w, h);
     CHECK(find_pov_unit_tile(&x, &y), "no unit");
@@ -317,6 +331,7 @@ static void guest_main(void)
     // Orders, and what comes back.
     freeciv_request_unit_action(unit, UNIT_ACTION_CONTEXT);
     CHECK(WAIT_FOR((city = own_city(&x, &y)) >= 0, 3000), "no city");
+    CHECK(s_heard == 1, "%d sounds for the new city", s_heard);
     int second = select_founder_on_tile(x, y);
     CHECK(second > 0 && second != unit, "founder %d after %d", second, unit);
     freeciv_request_unit_action(second, UNIT_ACTION_CONTEXT);
@@ -355,7 +370,7 @@ static void guest_main(void)
     int before = get_game_turn();
     mp_leave();
     CHECK(!guest_on() && mp_state() == MP_OFF && get_game_turn() == 0, "still in the game");
-    RemoteQuery q = make(ASK_READY, 0, 0, 0, 0);
+    RemoteQuery q = make(ASK_READY, before, 0, 0, 0);
     truth(&q, &s_want);
     CHECK(s_want.result == before + 1, "the host waits for a console that is gone, turn %d", s_want.result);
     guest_joins();
@@ -460,7 +475,7 @@ static bool tell_truth(void)
     read_all(&q, sizeof(q));
     if (q.kind == ASK_BYE) return false;
     if (q.kind == ASK_READY) {
-        s_away_turn = get_game_turn();
+        s_away_turn = q.a; // the host can be one turn further already
         return true;
     }
     int own = get_pov_player_id();
@@ -483,6 +498,7 @@ bool remote_test_parked(void (*process_orders)(void))
     int ids[4];
     s_ready = s_parked = true;
     if (get_human_ids(ids, 4) > 1) s_guest_player = ids[1];
+    CHECK(s_heard_here == 0, "the host hears the city of the guest");
     for (;;) {
         for (int i = 0; i < 200 && s_line >= 0; i++) { // the many questions about tiles
             int status = 1;

@@ -17,7 +17,8 @@
 #define QUEUE_SIZE       (128 * 1024)
 #define HELLO_MAGIC      "FC3DSNET"
 #define PING_MS          2000  // a sign of life if there is nothing else to send
-#define LOST_MS          10000
+#define LOST_MS          30000 // time for a look at the HOME menu
+#define ACCEPT_MS        250   // a look at the listening socket takes 10 ms in Azahar
 #define JOIN_MS          8000
 #define ANNOUNCE_MS      1000
 #define HOST_GONE_MS     4000  // an announced host that has gone quiet
@@ -56,6 +57,8 @@ struct NetLink {
     int                port, peers;
     uint32_t           announced_ms, last_poll_ms;
     bool               announced;
+    uint32_t           accepted_ms;
+    bool               accepted;
     int                next; // peers take turns in net_receive()
     char               build[NET_BUILD_LEN], name[NET_NAME_LEN];
     NetRadio          *radio;
@@ -577,7 +580,9 @@ void net_poll(NetLink *link, uint32_t now_ms)
     link->last_poll_ms = now_ms;
     if (link->is_radio) {
         poll_radio_link(link, now_ms);
-    } else if (link->listen_fd >= 0) {
+    } else if (link->listen_fd >= 0 && (!link->accepted || now_ms - link->accepted_ms >= ACCEPT_MS)) {
+        link->accepted = true;
+        link->accepted_ms = now_ms;
         accept_guests_tcp(link);
     }
     for (int i = 0; i < link->peers; i++) {

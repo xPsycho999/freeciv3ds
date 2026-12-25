@@ -3,6 +3,7 @@
 #include "fc3ds_server.h"
 #include "game_loop.h"
 #include "menu_scene.h"
+#include "multiplayer.h"
 #include "newgame.h"
 #include "options.h"
 #include "render.h"
@@ -336,7 +337,7 @@ bool menu_input(u32 kDown, u32 kHeld)
 
 void menu_reset(void)
 {
-    s_screen = MENU_START;
+    s_screen = mp_state() == MP_FAILED ? MENU_LOBBY : MENU_START; // the lobby says why
     s_screen_start = ui_anim_frame();
     s_pressed_btn = -1;
     lobby_reset();

@@ -47,6 +47,7 @@ typedef enum {
 typedef struct {
     int humans;                   // 1..NEWGAME_MAX_HUMANS
     int nation[NEWGAME_MAX_HUMANS]; // of each person: 0 = Random, 1..newgame_nation_count()
+    char name[NEWGAME_MAX_HUMANS][24]; // of each person, or empty for "Player 1"...
     int opponents;                // newgame_min_opponents()..newgame_max_opponents()
     NewGameDifficulty difficulty; // default: NEWGAME_DIFF_EASY
     NewGameMapSize map_size;      // default: NEWGAME_SIZE_NORMAL

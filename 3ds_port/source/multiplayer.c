@@ -46,6 +46,14 @@ MpState mp_state(void) { return s_state; }
 const char *mp_error(void) { return s_error; }
 const MpLobby *mp_lobby(void) { return &s_lobby; }
 bool mp_playing(void) { return s_state == MP_PLAYING; }
+bool mp_is_guest(void) { return s_state == MP_PLAYING && !s_lobby.host; }
+
+const char *mp_leave_text(void)
+{
+    if (s_state != MP_PLAYING) return NULL;
+    return s_lobby.host ? "It ends for the others too. The autosave stays here."
+                        : "The others play on. You can join them again.";
+}
 
 static void close_all(void)
 {
@@ -64,6 +72,7 @@ static void fail(const char *why)
 {
     char text[sizeof(s_error)];
     snprintf(text, sizeof(text), "%s", why); // why can be inside the link
+    printf("multiplayer: state %d ends: %s\n", s_state, text);
     close_all();
     memcpy(s_error, text, sizeof(s_error));
     s_state = MP_FAILED;
@@ -207,8 +216,12 @@ static void fit_game(void)
     NewGameConfig *g = &s_lobby.game;
     g->humans = 0;
     memset(g->nation, 0, sizeof(g->nation));
+    memset(g->name, 0, sizeof(g->name));
     for (int i = 0; i < MP_MAX_SEATS; i++) {
-        if (s_lobby.seats[i].taken) g->nation[g->humans++] = s_lobby.seats[i].nation;
+        if (s_lobby.seats[i].taken) {
+            snprintf(g->name[g->humans], sizeof(g->name[0]), "%s", s_lobby.seats[i].name);
+            g->nation[g->humans++] = s_lobby.seats[i].nation;
+        }
     }
     if (g->opponents < newgame_min_opponents(g)) g->opponents = newgame_min_opponents(g);
     if (g->opponents > newgame_max_opponents(g)) g->opponents = newgame_max_opponents(g);
@@ -374,6 +387,7 @@ static void game_seats(bool busy)
         NetPeerState peer = net_peer_state(s_link, g);
         MpSeat *seat = &s_lobby.seats[g + 1];
         if (peer == NET_PEER_LOST && !busy) {
+            printf("multiplayer: %s is gone: %s\n", seat->name, net_peer_error(s_link, g));
             host_drop_guest(g);
             net_forget_peer(s_link, g);
             seat->taken = s_wants_game[g] = false;
@@ -501,18 +515,20 @@ void mp_wait_for(const bool *done, int max_ms)
 
 void mp_poll(uint32_t now_ms)
 {
-    s_now = now_ms;
+    // mp_wait_for() counts by itself and can be a little ahead. A step back would look
+    // like a very long silence, and end the connection.
+    if ((int32_t)(now_ms - s_now) > 0 || s_state == MP_OFF) s_now = now_ms;
     if (!s_link) {
         return;
     }
-    net_poll(s_link, now_ms);
+    net_poll(s_link, s_now);
     if (s_lobby.host) {
         poll_host();
     } else {
         poll_guest();
         guest_poll();
     }
-    if (s_link) net_poll(s_link, now_ms); // what was queued above goes out in this frame
+    if (s_link) net_poll(s_link, s_now); // what was queued above goes out in this frame
 }
 
 // --- In the game --------------------------------------------------------------------

@@ -177,31 +177,23 @@ index 9814bb5..dddff02 100644
  dnl This needs to be before C++ compiler check FC_WORKING_CXX, and
  dnl that in turn needs to be before FC_DEBUG that will depend on compiler
 diff --git a/server/notify.c b/server/notify.c
-index f1bcf7d..1509593 100644
+index f1bcf7d..0b5e934 100644
 --- a/server/notify.c
 +++ b/server/notify.c
-@@ -298,6 +298,20 @@ void notify_player(const struct player *pplayer,
+@@ -298,6 +298,12 @@ void notify_player(const struct player *pplayer,
    struct packet_chat_msg genmsg;
    va_list args;
  
-+#ifdef __3DS__
-+  /* Only the local human's own events should make a sound - this is the
-+   * one notify_conn_packet() entry point that already knows which player
-+   * an event is for, unlike notify_conn_packet() itself (dest there is
-+   * empty for AI players regardless of whose event it is). Mirrors the
-+   * pov-player visibility checks already used for the combat/move hooks
-+   * in unithand.c/unittools.c. */
-+  extern struct player *get_pov_player(void);
-+  if (pplayer && pplayer == get_pov_player()) {
-+    extern void fc3ds_queue_audio_event(int event_type, int arg1, int arg2);
-+    fc3ds_queue_audio_event(event, 0, 0);
-+  }
++#if defined(__3DS__) || defined(FC3DS_TEST)
++  /* 3DS: a sound at the console of this player, see 3ds_port/source/game_loop.c. */
++  extern void freeciv3ds_on_notify(const struct player *who, int event);
++  freeciv3ds_on_notify(pplayer, event);
 +#endif
 +
    va_start(args, format);
    vpackage_event(&genmsg, ptile, event, color, format, args);
    va_end(args);
-@@ -613,11 +627,22 @@ void event_cache_remove_old(void)
+@@ -613,11 +619,22 @@ void event_cache_remove_old(void)
    }
  }
  
@@ -224,7 +216,7 @@ index f1bcf7d..1509593 100644
    if (0 < game.server.event_cache.turns) {
      (void) event_cache_data_new(packet, time(NULL),
                                  server_state(), ECT_ALL, NULL);
-@@ -650,6 +675,10 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
+@@ -650,6 +667,10 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
      return;
    }
  
@@ -235,7 +227,7 @@ index f1bcf7d..1509593 100644
    if (0 < game.server.event_cache.turns
        && (server_state() > S_S_INITIAL || !game.info.is_new_game)) {
      struct event_cache_data *pdata;
-@@ -671,6 +700,16 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
+@@ -671,6 +692,16 @@ void event_cache_add_for_player(const struct packet_chat_msg *packet,
  void event_cache_add_for_players(const struct packet_chat_msg *packet,
                                   struct event_cache_players *players)
  {
@@ -396,23 +388,13 @@ index 6eae94b..0eddcdb 100644
      game.info.is_new_game = TRUE;
    } while (TRUE);
 diff --git a/server/unithand.c b/server/unithand.c
-index 015749b..3a6cb2c 100644
+index 015749b..78e9f9b 100644
 --- a/server/unithand.c
 +++ b/server/unithand.c
-@@ -4538,6 +4538,22 @@ static void see_combat(struct unit *pattacker, struct unit *pdefender)
+@@ -4538,6 +4538,12 @@ static void see_combat(struct unit *pattacker, struct unit *pdefender)
  static void send_combat(struct unit *pattacker, struct unit *pdefender,
                          int att_veteran, int def_veteran, int bombard)
  {
-+#ifdef __3DS__
-+  extern struct player *get_pov_player(void);
-+  struct player *pov = get_pov_player();
-+  if (pov && (map_is_known_and_seen(unit_tile(pattacker), pov, V_MAIN)
-+              || map_is_known_and_seen(unit_tile(pdefender), pov, V_MAIN))) {
-+    extern void fc3ds_queue_audio_event(int event_type, int arg1, int arg2);
-+    extern Unit_type_id utype_index(const struct unit_type *punittype);
-+    fc3ds_queue_audio_event(1001, utype_index(pattacker->utype), utype_index(pdefender->utype));
-+  }
-+#endif
 +#if defined(__3DS__) || defined(FC3DS_TEST)
 +  /* 3DS: shows the fight on the map, see 3ds_port/source/game_loop.c. The
 +   * loser has 0 hit points here, but is still on its tile. */
@@ -423,36 +405,24 @@ index 015749b..3a6cb2c 100644
  
    combat.attacker_unit_id = pattacker->id;
 diff --git a/server/unittools.c b/server/unittools.c
-index bb1b21b..145a1b5 100644
+index bb1b21b..ef33df7 100644
 --- a/server/unittools.c
 +++ b/server/unittools.c
-@@ -3700,6 +3700,13 @@ static void wakeup_neighbor_sentries(struct unit *punit)
+@@ -3700,6 +3700,10 @@ static void wakeup_neighbor_sentries(struct unit *punit)
            && can_unit_exist_at_tile(&(wld.map), penemy, unit_tile(penemy))) {
          set_unit_activity(penemy, ACTIVITY_IDLE, ACTION_NONE);
          send_unit_info(nullptr, penemy);
-+#ifdef __3DS__
-+        extern struct player *get_pov_player(void);
-+        if (unit_owner(penemy) == get_pov_player()) {
-+          extern void fc3ds_queue_audio_event(int event_type, int arg1, int arg2);
-+          fc3ds_queue_audio_event(1003, 0, 0); /* CUSTOM_PLAYER_WAKE */
-+        }
++#if defined(__3DS__) || defined(FC3DS_TEST)
++        extern void freeciv3ds_on_notify(const struct player *who, int event);
++        freeciv3ds_on_notify(unit_owner(penemy), 1003); /* SOUND_EVENT_WAKE */
 +#endif
        }
      } unit_list_iterate_end;
    } square_iterate_end;
-@@ -4286,6 +4293,21 @@ bool unit_move(struct unit *punit, struct tile *pdesttile, int move_cost,
+@@ -4286,6 +4290,12 @@ bool unit_move(struct unit *punit, struct tile *pdesttile, int move_cost,
    /* Wakeup units and make contact. */
    if (unit_lives) {
      wakeup_neighbor_sentries(punit);
-+#ifdef __3DS__
-+    extern struct player *get_pov_player(void);
-+    struct player *pov = get_pov_player();
-+    if (pov && map_is_known_and_seen(unit_tile(punit), pov, V_MAIN)) {
-+      extern void fc3ds_queue_audio_event(int event_type, int arg1, int arg2);
-+      extern Unit_type_id utype_index(const struct unit_type *punittype);
-+      fc3ds_queue_audio_event(1002, utype_index(punit->utype), 0);
-+    }
-+#endif
 +#if defined(__3DS__) || defined(FC3DS_TEST)
 +    /* 3DS: shows the move on the map, see 3ds_port/source/game_loop.c. */
 +    extern void freeciv3ds_on_unit_move(struct unit *moved, struct tile *from,
@@ -462,7 +432,7 @@ index bb1b21b..145a1b5 100644
    }
  
    /* Do not pass 'punit' to unit_make_contact(), as it
-@@ -5042,6 +5064,12 @@ void unit_list_refresh_vision(struct unit_list *punitlist)
+@@ -5042,6 +5052,12 @@ void unit_list_refresh_vision(struct unit_list *punitlist)
    Used to implement the game rule controlled by the unitwaittime setting.
    Notifies the unit owner if the unit is unable to act.
  **************************************************************************/
@@ -475,7 +445,7 @@ index bb1b21b..145a1b5 100644
  bool unit_can_do_action_now(const struct unit *punit)
  {
    time_t dt;
-@@ -5050,6 +5078,12 @@ bool unit_can_do_action_now(const struct unit *punit)
+@@ -5050,6 +5066,12 @@ bool unit_can_do_action_now(const struct unit *punit)
      return FALSE;
    }
  

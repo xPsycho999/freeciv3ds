@@ -6,6 +6,7 @@
 
 #include "game_loop.h"
 #include "options.h"
+#include "multiplayer.h"
 #include "render.h"
 #include "render_iso.h"
 #include "render_spaceship.h"
@@ -462,7 +463,8 @@ static void options_draw_top(void)
 static void options_draw_bottom(void)
 {
     if (s_options_ask) {
-        render_unit_menu_ask("Leave this game?", "You can load the autosave of this turn later.");
+        const char *what = mp_leave_text();
+        render_unit_menu_ask("Leave this game?", what ? what : "You can load the autosave of this turn later.");
         return;
     }
     OptionLine lines[OPTION_ROW_COUNT];

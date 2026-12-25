@@ -337,6 +337,12 @@ typedef struct {
 // nobody takes them, new ones are lost.
 bool freeciv_take_unit_event(UnitEvent *out);
 
+// A sound for the person of freeciv_look_as() who is at another console: an event of the
+// engine or one of these, for audio_sound_for(). This console's own go to audio.c.
+enum { SOUND_EVENT_COMBAT = 1001, SOUND_EVENT_MOVE, SOUND_EVENT_WAKE };
+typedef struct { int type, a, b; } SoundEvent;
+bool freeciv_take_sound(SoundEvent *out);
+
 // Enumerate sdmc:/3ds/freeciv/saves for *.sav.gz files, newest-first by
 // mtime. Returns the count written, capped at max. Plain filesystem read -
 // safe to call regardless of fc3ds_server_is_busy() (no Freeciv game state

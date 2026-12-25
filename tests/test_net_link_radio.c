@@ -307,7 +307,7 @@ static void test_messages_5pct_loss(void)
           "Ben could not come back");
 
     // A guest that hangs (stops polling) times out.
-    for (int i = 0; i < 12; i++) { s_hub.now_ms += 1000; run(host, g2, NULL, 2); }
+    for (int i = 0; i < 32; i++) { s_hub.now_ms += 1000; run(host, g2, NULL, 2); }
     CHECK(net_peer_state(host, 0) == NET_PEER_LOST && net_peer_state(host, 1) == NET_PEER_READY,
           "wrong guest timed out");
     net_close(host);

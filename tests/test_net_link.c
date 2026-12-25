@@ -36,6 +36,7 @@ static int raw_connection(void)
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = inet_addr("127.0.0.1") };
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0, "no connection");
+    s_now += 250; // the host looks for guests four times a second
     return fd;
 }
 
@@ -96,7 +97,7 @@ static void test_messages(void)
     CHECK(net_peer_state(host, 0) == NET_PEER_READY && net_peer_state(host, 1) == NET_PEER_READY, "Ben can't come back");
 
     // A guest that hangs, as with an empty battery.
-    for (int i = 0; i < 12; i++) { s_now += 1000; run(host, g2, NULL, 2); }
+    for (int i = 0; i < 32; i++) { s_now += 1000; run(host, g2, NULL, 2); }
     CHECK(net_peer_state(host, 0) == NET_PEER_LOST && net_peer_state(host, 1) == NET_PEER_READY, "wrong guest is lost");
     net_close(host);
     run(g2, NULL, NULL, 5);
@@ -164,7 +165,7 @@ static void test_full(void)
     NetLink *host = net_host_open("b1", "Anna", PORT), *g[4];
     for (int i = 0; i < 4; i++) {
         g[i] = net_join("b1", "G", "127.0.0.1", PORT);
-        run(host, g[i], NULL, 10);
+        run(host, g[i], NULL, 25);
     }
     CHECK(net_peer_state(g[2], 0) == NET_PEER_READY && net_peer_state(g[3], 0) == NET_PEER_LOST, "wrong number of places");
     for (int i = 0; i < 4; i++) net_close(g[i]);

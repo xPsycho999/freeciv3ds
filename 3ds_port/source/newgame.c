@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #define MAP_SIZE_DEFAULT 3 // MAP_DEFAULT_SIZE of the 3DS build, common/map.h
@@ -68,6 +69,7 @@ void newgame_defaults(NewGameConfig *cfg)
 {
     cfg->humans = 1;
     memset(cfg->nation, 0, sizeof(cfg->nation));
+    memset(cfg->name, 0, sizeof(cfg->name));
     cfg->opponents = NEWGAME_DEFAULT_OPPONENTS;
     cfg->difficulty = NEWGAME_DIFF_EASY;
     cfg->map_size = NEWGAME_SIZE_NORMAL;
@@ -309,6 +311,27 @@ static bool line_starts_with(const char *line, const char *prefix)
     return strncmp(line, prefix, strlen(prefix)) == 0;
 }
 
+// The name of a person as the script can hold it: plain letters, and different from the
+// others, because Freeciv finds a player by the name.
+static void person_name(const NewGameConfig *cfg, int who, char *buf, size_t n)
+{
+    size_t len = 0;
+    for (const char *c = cfg->name[who]; *c && len + 1 < n; c++) {
+        bool letter = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z');
+        if (letter || (len > 0 && ((*c >= '0' && *c <= '9') || *c == ' ' || *c == '-' || *c == '_'))) buf[len++] = *c;
+    }
+    while (len > 0 && buf[len - 1] == ' ') len--;
+    buf[len] = '\0';
+    bool taken = len < 2 || !strcasecmp(buf, "new") || !strcasecmp(buf, "unassigned")
+                 || !strncasecmp(buf, "Player", 6);
+    for (int i = 0; i < who && !taken; i++) {
+        char other[24];
+        person_name(cfg, i, other, sizeof(other));
+        taken = !strcasecmp(buf, other);
+    }
+    if (taken) snprintf(buf, n, "Player %d", who + 1);
+}
+
 bool newgame_write_script(const NewGameConfig *cfg, const char *base_path, const char *out_path)
 {
     if (!cfg || !base_path || !out_path) {
@@ -360,11 +383,11 @@ bool newgame_write_script(const NewGameConfig *cfg, const char *base_path, const
         bool create = line_is(line, "create Human");
         saw_create = saw_create || create;
         if (create || line_is(line, "aitoggle Human")) {
-            // Several people have the names Player 1, Player 2... in every message.
+            // Several people have different names in every message.
             for (int i = 0; i < cfg->humans; i++) {
                 char name[24] = "Human";
                 if (cfg->humans > 1) {
-                    snprintf(name, sizeof(name), "Player %d", i + 1);
+                    person_name(cfg, i, name, sizeof(name));
                 }
                 if (!create) {
                     ok = ok && fprintf(out, "aitoggle %s\n", name) > 0;

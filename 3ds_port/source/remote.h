@@ -24,6 +24,7 @@ enum {
     MSG_STATE,   // host: RemoteState
     MSG_EVENT,   // host: UnitEvent
     MSG_NOTICE,  // host: text for a toast
+    MSG_SOUND,   // host: one byte, a SoundID
     MSG_MENU,    // host: three ints, see freeciv_take_menu_request()
     MSG_ANSWER,  // host: int32 slot, int32 result, packed data
     MSG_QUERY,   // guest: int32 slot, RemoteQuery

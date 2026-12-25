@@ -2446,10 +2446,13 @@ static int human_index(const struct player *who);
 // further down, read on the main thread at the same time. Each index is changed by
 // one side only, as in audio.c.
 #define UNIT_EVENTS 64
+#define SOUND_EVENTS 16
 typedef struct {
     UnitEvent events[UNIT_EVENTS];
     volatile int head, tail;
     volatile bool watched; // also if this person is not the pov player
+    SoundEvent sounds[SOUND_EVENTS]; // for a console that is not this one
+    volatile int sound_head, sound_tail;
 } EventQueue;
 static EventQueue s_events[MAX_HUMANS];
 static int s_events_of = 0; // human_index() of the pov player
@@ -3266,7 +3269,48 @@ void freeciv_watch_for(int player_id, bool on)
     if (person >= 0 && person < MAX_HUMANS) {
         s_events[person].watched = on;
         s_events[person].tail = s_events[person].head;
+        s_events[person].sound_tail = s_events[person].sound_head;
     }
+}
+
+void fc3ds_queue_audio_event(int event_type, int arg1, int arg2); // audio.c
+
+// Something that who can hear. Each person has it at their own console.
+static void add_sound(const struct player *who, int type, int a, int b)
+{
+    int person = human_index(who);
+    if (person < 0 || person >= MAX_HUMANS) {
+        return;
+    }
+    if (person == s_events_of) {
+        fc3ds_queue_audio_event(type, a, b);
+        return;
+    }
+    EventQueue *q = &s_events[person];
+    int next = (q->sound_head + 1) % SOUND_EVENTS;
+    if (q->watched && next != q->sound_tail) {
+        q->sounds[q->sound_head] = (SoundEvent){ type, a, b };
+        __sync_synchronize();
+        q->sound_head = next;
+    }
+}
+
+bool freeciv_take_sound(SoundEvent *out)
+{
+    EventQueue *q = &s_events[s_events_of];
+    if (q->sound_tail == q->sound_head) {
+        return false;
+    }
+    __sync_synchronize();
+    *out = q->sounds[q->sound_tail];
+    q->sound_tail = (q->sound_tail + 1) % SOUND_EVENTS;
+    return true;
+}
+
+// Called from server/notify.c and unittools.c, see port-patches/.
+void freeciv3ds_on_notify(const struct player *who, int event)
+{
+    if (who && !map_is_empty()) add_sound(who, event, 0, 0);
 }
 
 void freeciv_set_human(int player_id)
@@ -3294,13 +3338,16 @@ static bool event_is_seen(const struct player *who, const struct unit *punit, co
 
 // Gives the event to everyone who sees it: moved for a move, else the two tiles.
 static void add_unit_event(const UnitEvent *ev, const struct unit *moved, const struct tile *a,
-                           const struct tile *b)
+                           const struct tile *b, int sound, int sound_a, int sound_b)
 {
     players_iterate(pplayer) {
         int person = human_index(pplayer);
         UnitEvent *slot;
-        if (person < 0 || person >= MAX_HUMANS || !event_is_seen(pplayer, moved, a, b)
-            || !(slot = new_unit_event(person))) {
+        if (person < 0 || person >= MAX_HUMANS || !event_is_seen(pplayer, moved, a, b)) {
+            continue;
+        }
+        add_sound(pplayer, sound, sound_a, sound_b);
+        if (!(slot = new_unit_event(person))) {
             continue;
         }
         *slot = *ev;
@@ -3314,7 +3361,7 @@ void freeciv3ds_on_unit_move(struct unit *punit, struct tile *from, struct tile 
     UnitEvent ev = { .type = UNIT_EVENT_MOVE };
     fill_event_unit(&ev.unit, punit, from);
     index_to_native_pos(&ev.to_x, &ev.to_y, tile_index(to));
-    add_unit_event(&ev, punit, NULL, NULL);
+    add_unit_event(&ev, punit, NULL, NULL, SOUND_EVENT_MOVE, utype_index(unit_type_get(punit)), 0);
 }
 
 void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender)
@@ -3322,7 +3369,8 @@ void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender)
     UnitEvent ev = { .type = UNIT_EVENT_COMBAT };
     fill_event_unit(&ev.unit, attacker, unit_tile(attacker));
     fill_event_unit(&ev.defender, defender, unit_tile(defender));
-    add_unit_event(&ev, NULL, unit_tile(attacker), unit_tile(defender));
+    add_unit_event(&ev, NULL, unit_tile(attacker), unit_tile(defender), SOUND_EVENT_COMBAT,
+                   utype_index(unit_type_get(attacker)), utype_index(unit_type_get(defender)));
 }
 
 // --- Message log ------------------------------------------------------------

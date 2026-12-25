@@ -1,4 +1,5 @@
 #include "host.h"
+#include "audio.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -354,6 +355,11 @@ static void send_news(NetLink *link, int guest)
     UnitEvent ev;
     char notice[64];
     int menu[3];
+    SoundEvent se;
+    while (freeciv_take_sound(&se)) {
+        uint8_t id = (uint8_t)audio_sound_for(se.type, se.a, se.b);
+        if (id < SOUND_COUNT) net_send(link, guest, MSG_SOUND, &id, 1);
+    }
     while (REAL(freeciv_take_unit_event)(&ev)) {
         net_send(link, guest, MSG_EVENT, &ev, sizeof(ev));
         check_around(link, guest, ev.unit.x, ev.unit.y);

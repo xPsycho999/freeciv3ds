@@ -75,6 +75,8 @@ void mp_poll(uint32_t now_ms);
 
 // --- In the game ---
 bool mp_playing(void);  // also on the host
+bool mp_is_guest(void); // in a game that another console runs
+const char *mp_leave_text(void); // what it means to leave now, or NULL without such a game
 bool mp_end_turn(void); // this person is ready. False if it is not such a game
 // What the player waits for and the time that is left, or empty.
 void mp_status(char *buf, size_t n);

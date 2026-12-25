@@ -318,8 +318,15 @@ static void action_bar_tap(int py)
             map_toast("The game is over");
             break;
         }
+        if (mp_is_guest()) {
+            map_toast("Only the host can save the game");
+            break;
+        }
         char name[SAVE_NAME_BUF];
-        if (ask_save_name(name, sizeof(name))) {
+        // The keyboard stops the network, and the others would wait or lose the line.
+        bool ask = !mp_playing();
+        if (!ask) snprintf(name, sizeof(name), "multi-T%d", get_game_turn());
+        if (!ask || ask_save_name(name, sizeof(name))) {
             freeciv_request_save_game(name);
             snprintf(s_toast_text, sizeof(s_toast_text), "Saved");
             s_toast_frames = TOAST_FRAMES;

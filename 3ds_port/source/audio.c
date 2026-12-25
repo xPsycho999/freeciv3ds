@@ -302,6 +302,57 @@ static SoundID map_fight_sound(const char *sound_name) {
     return SOUND_WOODBRK;
 }
 
+SoundID audio_sound_for(int event_type, int arg1, int arg2)
+{
+    SoundID play_id = SOUND_COUNT;
+    
+    if (event_type == 1001) { // CUSTOM_COMBAT
+        struct unit_type *att = utype_by_number(arg1);
+        struct unit_type *def = utype_by_number(arg2);
+        if (att) {
+            play_id = map_fight_sound(att->sound_fight);
+        } else if (def) {
+            play_id = map_fight_sound(def->sound_fight);
+        }
+    } else if (event_type == 1002) { // CUSTOM_MOVE
+        struct unit_type *ut = utype_by_number(arg1);
+        if (ut) {
+            play_id = map_move_sound(ut->sound_move);
+        }
+    } else {
+        switch (event_type) {
+        case E_BAD_COMMAND:
+            play_id = SOUND_ILLEGAL;
+            break;
+        case E_TECH_GAIN:
+        case E_TECH_LEARNED:
+        case E_HUT_TECH:
+        case E_CITY_BUILD:
+            play_id = SOUND_COMPLETE;
+            break;
+        case E_REVOLT_START:
+            play_id = SOUND_FANFARE;
+            break;
+        case E_REVOLT_DONE:
+        case E_NEW_GOVERNMENT:
+            play_id = SOUND_FANFAREHAPPY;
+            break;
+        case 1003: // CUSTOM_PLAYER_WAKE
+            play_id = SOUND_WAKEUP;
+            break;
+        case E_IMP_SOLD:
+            play_id = SOUND_METBRK;
+            break;
+        case 1004: // CUSTOM_ENTER_GAME
+            play_id = SOUND_FANFARE;
+            break;
+        default:
+            break;
+        }
+    }
+    return play_id;
+}
+
 void audio_pump(void) {
     while (s_audio_tail != s_audio_head) {
         // Acquire-side barrier pairing with fc3ds_queue_audio_event()'s
@@ -313,53 +364,7 @@ void audio_pump(void) {
         AudioEvent ev = s_audio_queue[s_audio_tail];
         s_audio_tail = (s_audio_tail + 1) % AUDIO_QUEUE_SIZE;
         
-        SoundID play_id = SOUND_COUNT;
-        
-        if (ev.event_type == 1001) { // CUSTOM_COMBAT
-            struct unit_type *att = utype_by_number(ev.arg1);
-            struct unit_type *def = utype_by_number(ev.arg2);
-            if (att) {
-                play_id = map_fight_sound(att->sound_fight);
-            } else if (def) {
-                play_id = map_fight_sound(def->sound_fight);
-            }
-        } else if (ev.event_type == 1002) { // CUSTOM_MOVE
-            struct unit_type *ut = utype_by_number(ev.arg1);
-            if (ut) {
-                play_id = map_move_sound(ut->sound_move);
-            }
-        } else {
-            switch (ev.event_type) {
-            case E_BAD_COMMAND:
-                play_id = SOUND_ILLEGAL;
-                break;
-            case E_TECH_GAIN:
-            case E_TECH_LEARNED:
-            case E_HUT_TECH:
-            case E_CITY_BUILD:
-                play_id = SOUND_COMPLETE;
-                break;
-            case E_REVOLT_START:
-                play_id = SOUND_FANFARE;
-                break;
-            case E_REVOLT_DONE:
-            case E_NEW_GOVERNMENT:
-                play_id = SOUND_FANFAREHAPPY;
-                break;
-            case 1003: // CUSTOM_PLAYER_WAKE
-                play_id = SOUND_WAKEUP;
-                break;
-            case E_IMP_SOLD:
-                play_id = SOUND_METBRK;
-                break;
-            case 1004: // CUSTOM_ENTER_GAME
-                play_id = SOUND_FANFARE;
-                break;
-            default:
-                break;
-            }
-        }
-        
+        SoundID play_id = audio_sound_for(ev.event_type, ev.arg1, ev.arg2);
         if (play_id < SOUND_COUNT) {
             audio_play(play_id);
         }

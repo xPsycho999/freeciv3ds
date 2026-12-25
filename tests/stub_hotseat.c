@@ -13,4 +13,7 @@ void handoff_draw_bottom(void) {}
 
 // multiplayer.h in the same way.
 bool mp_end_turn(void) { return false; }
+bool mp_playing(void) { return false; }
+bool mp_is_guest(void) { return false; }
+const char *mp_leave_text(void) { return NULL; }
 void mp_status(char *buf, size_t n) { (void)n; buf[0] = '\0'; }
