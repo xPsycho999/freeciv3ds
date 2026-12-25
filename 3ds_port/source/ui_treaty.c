@@ -110,7 +110,7 @@ static void choose_option(int idx)
         s_stage = TREATY_STAGE_GOLD;
         return;
     }
-    freeciv_request_diplomacy_add_clause_from(s_other_id, opt->giver, opt->type, opt->value);
+    freeciv_request_diplomacy_add_clause(s_other_id, opt->giver, opt->type, opt->value);
     s_stage = TREATY_STAGE_TREATY;
 }
 
@@ -128,7 +128,7 @@ static void confirm_gold(void)
         return;
     }
     int val = s_gold_amount > s_gold_max ? s_gold_max : s_gold_amount;
-    freeciv_request_diplomacy_add_clause_from(s_other_id, s_add_giver, DIPLO_CLAUSE_GOLD, val);
+    freeciv_request_diplomacy_add_clause(s_other_id, s_add_giver, DIPLO_CLAUSE_GOLD, val);
     s_stage = TREATY_STAGE_TREATY;
 }
 
@@ -242,7 +242,7 @@ static void touch_treaty(int px, int py)
         for (int i = 0; i < s_pact_count; i++) {
             int bx = 4 + i * (btn_w + gap);
             if (px >= bx && px < bx + btn_w) {
-                freeciv_request_diplomacy_add_clause_from(
+                freeciv_request_diplomacy_add_clause(
                     s_other_id, CLAUSE_FROM_BOTH, s_pacts[i].type, s_pacts[i].value);
                 return;
             }
@@ -283,7 +283,7 @@ static void touch_treaty(int px, int py)
         if (row >= 0 && row < s_treaty.clause_count) {
             int idx = s_clause_order[row];
             const ClauseInfo *c = &s_treaty.clauses[idx];
-            freeciv_request_diplomacy_remove_clause_from(s_other_id, c->giver, c->type, c->value);
+            freeciv_request_diplomacy_remove_clause(s_other_id, c->giver, c->type, c->value);
         }
     }
 }

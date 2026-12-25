@@ -250,7 +250,7 @@ typedef struct {
     char        desc[48];
 } ClauseInfo;
 
-// Clause type ids for freeciv_request_diplomacy_add_clause*()/_remove_clause*()
+// Clause type ids for freeciv_request_diplomacy_add_clause()/_remove_clause()
 // - mirror common/diptreaty.h's enum clause_type, which that header documents
 // as "used in the network protocol" (so these numeric values are stable).
 #define DIPLO_CLAUSE_ADVANCE   0
@@ -673,20 +673,13 @@ int get_treaty_options(int counterpart_id, ClauseGiver giver, TreatyOption *out,
 
 // Queue adding a clause with an explicit giver. For pacts, pass
 // CLAUSE_FROM_BOTH (the engine treats pacts symmetrically).
-void freeciv_request_diplomacy_add_clause_from(int counterpart, ClauseGiver giver,
+void freeciv_request_diplomacy_add_clause(int counterpart, ClauseGiver giver,
                                                int clause_type, int value);
 
 // Queue removing a clause with an explicit giver. For pacts, pass
 // CLAUSE_FROM_BOTH so a pact proposed by the other side is removable too.
-void freeciv_request_diplomacy_remove_clause_from(int counterpart, ClauseGiver giver,
+void freeciv_request_diplomacy_remove_clause(int counterpart, ClauseGiver giver,
                                                   int clause_type, int value);
-
-// Queue adding a clause to the pov/counterpart meeting, with pov as giver.
-void freeciv_request_diplomacy_add_clause(int counterpart, int clause_type, int value);
-
-// Queue removing a clause matching (clause_type, value, pov-as-giver) from
-// the pov/counterpart meeting.
-void freeciv_request_diplomacy_remove_clause(int counterpart, int clause_type, int value);
 
 // Queue toggling the pov player's acceptance of the pov/counterpart treaty
 // (via handle_diplomacy_accept_treaty_req() - a TOGGLE, not a one-way set:

@@ -125,8 +125,6 @@ void get_diplo_info(int cid, DiploInfo *out) { memset(out, 0, sizeof(*out)); }
 void get_diplo_state(int cid, DiploState *out) { memset(out, 0, sizeof(*out)); }
 void freeciv_request_diplomacy_init(int cid) {}
 void freeciv_request_diplomacy_cancel(int cid) {}
-void freeciv_request_diplomacy_add_clause(int cid, int type, int val) {}
-void freeciv_request_diplomacy_remove_clause(int cid, int type, int val) {}
 void freeciv_request_diplomacy_accept(int cid) {}
 void freeciv_request_diplomacy_cancel_pact(int cid) {}
 
@@ -162,9 +160,6 @@ void render_tech_tree_panel(const TechNode *n, int c, int s) {}
 int techtree_hit_test(const TechNode *n, int c, int s, int px, int py) { return -1; }
 void render_rates_panel(const CivInfo *civ) {}
 void render_government_panel(const GovOption *o, int n, int s, int cg) {}
-void render_diplomacy_top(int st, const char *cn, const DiploInfo *d, const DiploState *ds) {}
-void render_diplomacy_panel(int st, const char *cn, const PlayerOption *p, int pn, int s,
-                            const DiploInfo *d, const DiploState *ds) {}
 void render_messages_top(const MessageLine *l, int n, int s) {}
 void render_messages_panel(int n, int s) {}
 static OptionLine s_opt_top, s_opt_lines[8];

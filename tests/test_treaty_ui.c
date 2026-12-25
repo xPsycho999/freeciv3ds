@@ -75,23 +75,14 @@ void freeciv_request_diplomacy_init(int cid) { s_init_calls++; s_init_id = cid; 
 void freeciv_request_diplomacy_cancel(int cid) { s_cancel_calls++; }
 void freeciv_request_diplomacy_accept(int cid) { s_accept_calls++; }
 void freeciv_request_diplomacy_cancel_pact(int cid) { s_cancel_pact_calls++; }
-void freeciv_request_diplomacy_add_clause_from(int cid, ClauseGiver g, int t, int v)
+void freeciv_request_diplomacy_add_clause(int cid, ClauseGiver g, int t, int v)
 {
     s_add_calls++; s_add_giver = g; s_add_type = t; s_add_val = v;
 }
-void freeciv_request_diplomacy_remove_clause_from(int cid, ClauseGiver g, int t, int v)
+void freeciv_request_diplomacy_remove_clause(int cid, ClauseGiver g, int t, int v)
 {
     s_rem_calls++; s_rem_giver = g; s_rem_type = t; s_rem_val = v;
 }
-void freeciv_request_diplomacy_add_clause(int cid, int t, int v)
-{
-    freeciv_request_diplomacy_add_clause_from(cid, CLAUSE_FROM_SELF, t, v);
-}
-void freeciv_request_diplomacy_remove_clause(int cid, int t, int v)
-{
-    freeciv_request_diplomacy_remove_clause_from(cid, CLAUSE_FROM_SELF, t, v);
-}
-
 // --- ui.h / render stubs -----------------------------------------------------
 int clamp_scroll(int scroll, int n, int visible)
 {

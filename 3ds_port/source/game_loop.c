@@ -707,26 +707,16 @@ void freeciv_request_diplomacy_cancel(int counterpart)
     enqueue_cmd(CMD_DIPLOMACY_CANCEL, counterpart, 0, 0, 0);
 }
 
-void freeciv_request_diplomacy_add_clause_from(int counterpart, ClauseGiver giver,
+void freeciv_request_diplomacy_add_clause(int counterpart, ClauseGiver giver,
                                                int clause_type, int value)
 {
     enqueue_cmd(CMD_DIPLOMACY_ADD_CLAUSE, counterpart, clause_type, value, (int)giver);
 }
 
-void freeciv_request_diplomacy_remove_clause_from(int counterpart, ClauseGiver giver,
+void freeciv_request_diplomacy_remove_clause(int counterpart, ClauseGiver giver,
                                                   int clause_type, int value)
 {
     enqueue_cmd(CMD_DIPLOMACY_REMOVE_CLAUSE, counterpart, clause_type, value, (int)giver);
-}
-
-void freeciv_request_diplomacy_add_clause(int counterpart, int clause_type, int value)
-{
-    freeciv_request_diplomacy_add_clause_from(counterpart, CLAUSE_FROM_SELF, clause_type, value);
-}
-
-void freeciv_request_diplomacy_remove_clause(int counterpart, int clause_type, int value)
-{
-    freeciv_request_diplomacy_remove_clause_from(counterpart, CLAUSE_FROM_SELF, clause_type, value);
 }
 
 void freeciv_request_diplomacy_accept(int counterpart)
@@ -2083,6 +2073,12 @@ static bool treaty_has_clause(const struct treaty *ptreaty,
     return false;
 }
 
+// The screen shows DIPLO_MAX_CLAUSES clauses. One more would be agreed to unseen.
+static bool treaty_is_full(const struct treaty *ptreaty)
+{
+    return clause_list_size(ptreaty->clauses) >= DIPLO_MAX_CLAUSES;
+}
+
 static bool treaty_pact_legal(const struct player *pov,
                               const struct player *other,
                               const struct treaty *ptreaty,
@@ -2131,7 +2127,8 @@ static void do_diplomacy_add_clause(struct player *pov, int counterpart,
     struct player *pfrom = (giver == CLAUSE_FROM_OTHER) ? other : pov;
     struct player *pto = (pfrom == pov) ? other : pov;
 
-    if (!clause_type_is_valid(type) || !treaty_clause_reqs_ok(pfrom, pto, type)) {
+    if (!clause_type_is_valid(type) || !treaty_clause_reqs_ok(pfrom, pto, type)
+        || treaty_is_full(ptreaty)) {
         return;
     }
     if (is_pact_clause(type)) {
@@ -2742,10 +2739,12 @@ void freeciv3ds_process_pending_actions(void)
             handle_diplomacy_cancel_meeting_req(pov, cmd.a);
             break;
         case CMD_DIPLOMACY_ADD_CLAUSE:
+            clear_ai_reply(player_name(player_by_number(cmd.a))); // it was about the old treaty
             do_diplomacy_add_clause(pov, cmd.a, (ClauseGiver)cmd.d,
                                     (enum clause_type)cmd.b, cmd.c);
             break;
         case CMD_DIPLOMACY_REMOVE_CLAUSE:
+            clear_ai_reply(player_name(player_by_number(cmd.a)));
             do_diplomacy_remove_clause(pov, cmd.a, (ClauseGiver)cmd.d,
                                        (enum clause_type)cmd.b, cmd.c);
             break;
@@ -3824,6 +3823,13 @@ int get_treaty_options(int counterpart_id, ClauseGiver giver, TreatyOption *out,
     }
 
     int n = 0;
+    if (treaty_is_full(ptreaty)) {
+        if (giver != CLAUSE_FROM_BOTH) {
+            add_treaty_opt(out, &n, max, giver, -1, 0, false, false,
+                           "The treaty is full. Remove a clause first.", "");
+        }
+        return n;
+    }
     if (giver == CLAUSE_FROM_BOTH) {
         static const struct { enum clause_type type; const char *label; } PACTS[] = {
             { CLAUSE_CEASEFIRE, "Ceasefire" },

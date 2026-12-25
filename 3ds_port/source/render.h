@@ -262,16 +262,7 @@ void render_government_panel(const GovOption *opts, int n, int scroll, int curre
 void render_messages_top(const MessageLine *lines, int n, int scroll);
 void render_messages_panel(int n, int scroll);
 
-// Diplomacy - one UI_DIPLOMACY mode, three internal stages
-// ui_panels.c tracks as a plain int (not a new UiMode): 1 = player picker
-// (scrollable PlayerOption list), 2 = clause editor (fixed add-clause
-// button row + clause list + Accept/Cancel/Close footer), 3 = the question
-// whether to end the state (Yes/No). All stages render from one function
-// since they share a mode; stages 2 and 3 use counterpart_name/diplo/state.
-#define DIPLO_ADDCLAUSE_Y     34
-#define DIPLO_ADDCLAUSE_H     24
-#define DIPLO_ADDCLAUSE_BTN_W 78
-#define DIPLO_ADDCLAUSE_GAP   4
+// Rectangles of the diplomacy panel. The rest of it is in render_treaty.h.
 // Footer is a 3-way Accept/Cancel/Close split instead of the usual 1-2
 // buttons - x < DIPLO_FOOTER_SPLIT1 is Accept, between the splits is
 // Cancel, >= DIPLO_FOOTER_SPLIT2 is Close.
@@ -290,19 +281,6 @@ void render_messages_panel(int n, int scroll);
 #define DIPLO_YESNO_W      144
 #define DIPLO_YES_X        8
 #define DIPLO_NO_X         168
-
-// Top-screen readout: stage 1 shows a picker prompt, stages 2 and 3 show
-// counterpart_name, DiploInfo's accept_self/accept_other status, and the
-// DiploState's current state with the turns left.
-void render_diplomacy_top(int stage, const char *counterpart_name, const DiploInfo *diplo,
-                          const DiploState *state);
-
-// Bottom-screen panel for all three diplomacy stages - see the block comment
-// above. players/player_count/scroll are only used in stage 1;
-// counterpart_name/diplo/state only in stages 2 and 3.
-void render_diplomacy_panel(int stage, const char *counterpart_name,
-                            const PlayerOption *players, int player_count, int scroll,
-                            const DiploInfo *diplo, const DiploState *state);
 
 // ---- Start menu / load picker ----
 //

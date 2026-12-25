@@ -57,15 +57,11 @@ static C2D_Text s_txt_research_title;
 static C2D_Text s_txt_tax_science_title;
 static C2D_Text s_txt_gov_title;
 static C2D_Text s_txt_diplo_title;
-static C2D_Text s_txt_accept;
-static C2D_Text s_txt_cancel;
-static C2D_Text s_txt_choose_player_header;
 static C2D_Text s_txt_choose_research_header;
 static C2D_Text s_txt_tax_science_rates_header;
 static C2D_Text s_txt_choose_government_header;
 static C2D_Text s_txt_tech_tree_header;
 static C2D_Text s_txt_gov_revolt_hint;
-static C2D_Text s_txt_no_clauses_hint;
 static C2D_Text s_txt_y_tree_view;
 static C2D_Text s_txt_y_flat_list;
 static C2D_Text s_txt_tap_choose;
@@ -219,15 +215,11 @@ void render_init(void)
     C2D_TextParse(&s_txt_tax_science_title, s_staticTextBuf, "Tax & Science");
     C2D_TextParse(&s_txt_gov_title, s_staticTextBuf, "Government");
     C2D_TextParse(&s_txt_diplo_title, s_staticTextBuf, "Diplomacy");
-    C2D_TextParse(&s_txt_accept, s_staticTextBuf, "Accept");
-    C2D_TextParse(&s_txt_cancel, s_staticTextBuf, "Cancel");
-    C2D_TextParse(&s_txt_choose_player_header, s_staticTextBuf, "Choose player");
     C2D_TextParse(&s_txt_choose_research_header, s_staticTextBuf, "Choose research");
     C2D_TextParse(&s_txt_tax_science_rates_header, s_staticTextBuf, "Tax / Science Rates");
     C2D_TextParse(&s_txt_choose_government_header, s_staticTextBuf, "Choose government");
     C2D_TextParse(&s_txt_tech_tree_header, s_staticTextBuf, "Tech tree (by tier)");
     C2D_TextParse(&s_txt_gov_revolt_hint, s_staticTextBuf, "Tap a government to revolt");
-    C2D_TextParse(&s_txt_no_clauses_hint, s_staticTextBuf, "(no clauses proposed yet)");
     C2D_TextParse(&s_txt_y_tree_view, s_staticTextBuf, "Y: Tree View");
     C2D_TextParse(&s_txt_y_flat_list, s_staticTextBuf, "Y: Flat List");
     C2D_TextParse(&s_txt_tap_choose, s_staticTextBuf, "Tap to choose");
@@ -252,15 +244,11 @@ void render_init(void)
     C2D_TextOptimize(&s_txt_tax_science_title);
     C2D_TextOptimize(&s_txt_gov_title);
     C2D_TextOptimize(&s_txt_diplo_title);
-    C2D_TextOptimize(&s_txt_accept);
-    C2D_TextOptimize(&s_txt_cancel);
-    C2D_TextOptimize(&s_txt_choose_player_header);
     C2D_TextOptimize(&s_txt_choose_research_header);
     C2D_TextOptimize(&s_txt_tax_science_rates_header);
     C2D_TextOptimize(&s_txt_choose_government_header);
     C2D_TextOptimize(&s_txt_tech_tree_header);
     C2D_TextOptimize(&s_txt_gov_revolt_hint);
-    C2D_TextOptimize(&s_txt_no_clauses_hint);
     C2D_TextOptimize(&s_txt_y_tree_view);
     C2D_TextOptimize(&s_txt_y_flat_list);
     C2D_TextOptimize(&s_txt_tap_choose);
@@ -1931,85 +1919,6 @@ void render_toast(const char *text)
     render_toast_at(text, 0.0f);
 }
 
-// enum diplstate_type's 0..5 values (see PlayerOption's comment in
-// game_loop.h) as short display labels - render.c doesn't include
-// freeciv's player.h, same reasoning as TechNode.state staying a plain int.
-#define DIPLO_STATE_WAR 1 // enum diplstate_type's DS_WAR, as diplstate_name() numbers it
-
-static const char *diplstate_name(int ds)
-{
-    switch (ds) {
-    case 0: return "Armistice";
-    case 1: return "War";
-    case 2: return "Ceasefire";
-    case 3: return "Peace";
-    case 4: return "Alliance";
-    case 5: return "No Contact";
-    default: return "?";
-    }
-}
-
-// The state with the turns left, and what ending it would do, on the top screen.
-static void draw_diplo_state(const DiploState *state, u32 white, u32 dim)
-{
-    char line[96];
-    if (state->turns_left > 0) {
-        snprintf(line, sizeof(line), "%s, %d turn%s left", diplstate_name(state->state),
-                 state->turns_left, state->turns_left == 1 ? "" : "s");
-    } else {
-        snprintf(line, sizeof(line), "%s", diplstate_name(state->state));
-    }
-    draw_text(8, 122, 0.65f, white, line);
-
-    if (state->cancel_state == state->state) {
-        return; // at war, no contact or a team: nothing to end
-    }
-    switch (state->cancel) {
-    case CANCEL_ALLOWED:
-        snprintf(line, sizeof(line), "Ending it: %s", diplstate_name(state->cancel_state));
-        break;
-    case CANCEL_SENATE:
-        snprintf(line, sizeof(line), "The senate blocks ending it");
-        break;
-    default:
-        snprintf(line, sizeof(line), "Ending it is not possible");
-        break;
-    }
-    draw_text(8, 146, 0.55f, dim, line);
-}
-
-void render_diplomacy_top(int stage, const char *counterpart_name, const DiploInfo *diplo,
-                          const DiploState *state)
-{
-    C2D_TextBufClear(g_textBuf);
-
-    u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
-    u32 dim   = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
-    u32 label = C2D_Color32(0x8C, 0xA0, 0xB4, 0xFF);
-    char line[96];
-
-    C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    C2D_DrawRectSolid(0, 30, 0.0f, 400, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
-    draw_text(8, 5, 0.85f, white, "Diplomacy");
-
-    if (stage == 1) {
-        draw_text(8, 44, 0.6f, dim, "Pick a player to negotiate with.");
-    } else {
-        snprintf(line, sizeof(line), "Negotiating with: %s", counterpart_name);
-        draw_text(8, 44, 0.65f, white, line);
-        snprintf(line, sizeof(line), "You: %s   Them: %s",
-                 diplo->accept_self ? "Accepted" : "Pending",
-                 diplo->accept_other ? "Accepted" : "Pending");
-        draw_text(8, 70, 0.55f, dim, line);
-        snprintf(line, sizeof(line), "%d clause%s proposed", diplo->clause_count,
-                 diplo->clause_count == 1 ? "" : "s");
-        draw_text(8, 96, 0.55f, dim, line);
-        draw_diplo_state(state, white, dim);
-    }
-
-    draw_text(8, 218, 0.5f, label, stage == 3 ? "B: No" : "B: Close");
-}
-
 // Shared Yes/No confirmation screen (diplomacy stage 3 and unit menu).
 // Uses DIPLO_YESNO_* rectangles so hit-test and drawing stay in sync.
 static void draw_yesno_panel(const char *question, const char *detail)
@@ -2036,110 +1945,6 @@ static void draw_yesno_panel(const char *question, const char *detail)
 
     p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     p_text(8, PANEL_FOOTER_Y + 6, 0.5f, dim, "B: No");
-}
-
-// The question of stage 3. It names the step, the result is one line, and
-// Yes and No are the two big buttons.
-static void draw_diplo_question(const char *counterpart_name, const DiploState *state)
-{
-    char question[96], detail[64];
-    if (state->cancel_state == DIPLO_STATE_WAR) {
-        snprintf(question, sizeof(question), "Declare war on %s?", counterpart_name);
-    } else {
-        snprintf(question, sizeof(question), "End alliance with %s?", counterpart_name);
-    }
-    snprintf(detail, sizeof(detail), "Result: %s", diplstate_name(state->cancel_state));
-    draw_yesno_panel(question, detail);
-}
-
-void render_diplomacy_panel(int stage, const char *counterpart_name,
-                            const PlayerOption *players, int player_count, int scroll,
-                            const DiploInfo *diplo, const DiploState *state)
-{
-    C2D_TextBufClear(g_textBuf);
-
-    u32 white  = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
-    u32 dim    = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
-    u32 accent = C2D_Color32(0x60, 0xE0, 0x60, 0xFF);
-    u32 red    = C2D_Color32(0xA8, 0x28, 0x28, 0xFF);
-    char line[64];
-
-    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-
-    if (stage == 1) {
-        p_c2d_text(&s_txt_choose_player_header, 8, 5, 0.6f, white);
-
-        ScrollRow rows[PANEL_ROWS_VISIBLE];
-        int visible = 0;
-        for (int i = 0; i < PANEL_ROWS_VISIBLE; i++) {
-            int idx = scroll + i;
-            if (idx >= player_count) break;
-            snprintf(rows[visible].text, sizeof(rows[visible].text), "%s (%s)",
-                     players[idx].name, diplstate_name(players[idx].diplstate));
-            rows[visible].color = white;
-            visible++;
-        }
-        draw_scroll_list(8, rows, visible);
-
-        p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-        p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
-        return;
-    }
-
-    if (stage == 3) {
-        draw_diplo_question(counterpart_name, state);
-        return;
-    }
-
-    // The name is shrunk, not cut, so that it never runs under the button.
-    snprintf(line, sizeof(line), "%.24s", counterpart_name);
-    p_text_fit(8, 5, 0.6f, DIPLO_CANCEL_BTN_X - 16.0f, white, line);
-
-    // The red button ends the state by one step. Grey: the engine says no
-    // right now, and the top screen says why.
-    if (state->cancel_state != state->state) {
-        bool ok = state->cancel == CANCEL_ALLOWED;
-        p_rect(DIPLO_CANCEL_BTN_X, DIPLO_CANCEL_BTN_Y, 0.0f, DIPLO_CANCEL_BTN_W,
-               DIPLO_CANCEL_BTN_H, ok ? red : C2D_Color32(0x50, 0x50, 0x50, 0xFF));
-        p_text(DIPLO_CANCEL_BTN_X + 6, DIPLO_CANCEL_BTN_Y + 5, 0.5f, ok ? white : dim,
-               state->cancel_state == DIPLO_STATE_WAR ? "Declare war" : "End alliance");
-    }
-
-    // Fixed add-clause menu (no sub-picker beyond
-    // "which type" - Gold is GOLD_OFFER in ui_panels.c).
-    static const char *labels[4] = { "Peace", "Ceasefire", "Embassy", "+50 Gold" };
-    for (int i = 0; i < 4; i++) {
-        float bx = i * (DIPLO_ADDCLAUSE_BTN_W + DIPLO_ADDCLAUSE_GAP);
-        p_rect(bx, DIPLO_ADDCLAUSE_Y, 0.0f, DIPLO_ADDCLAUSE_BTN_W, DIPLO_ADDCLAUSE_H,
-               C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-        p_text(bx + 4, DIPLO_ADDCLAUSE_Y + 5, 0.4f, white, labels[i]);
-    }
-
-    snprintf(line, sizeof(line), "You: %s   Them: %s",
-             diplo->accept_self ? "Accepted" : "Pending",
-             diplo->accept_other ? "Accepted" : "Pending");
-    p_text(8, DIPLO_ADDCLAUSE_Y + DIPLO_ADDCLAUSE_H + 8, 0.5f,
-           (diplo->accept_self && diplo->accept_other) ? accent : dim, line);
-
-    // Clause list - not independently scrollable (only the first
-    // PANEL_ROWS_VISIBLE proposed clauses show), same simplification as
-    // the city worklist column.
-    ScrollRow rows[PANEL_ROWS_VISIBLE];
-    int visible = 0;
-    for (int i = 0; i < PANEL_ROWS_VISIBLE && i < diplo->clause_count; i++) {
-        snprintf(rows[visible].text, sizeof(rows[visible].text), "x %s", diplo->clauses[i].desc);
-        rows[visible].color = white;
-        visible++;
-    }
-    draw_scroll_list(8, rows, visible);
-    if (diplo->clause_count == 0) {
-        p_c2d_text(&s_txt_no_clauses_hint, 8, PANEL_LIST_Y + 2, 0.45f, dim);
-    }
-
-    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    p_c2d_text(&s_txt_accept, 8, PANEL_FOOTER_Y + 6, 0.5f, accent);
-    p_c2d_text(&s_txt_cancel, DIPLO_FOOTER_SPLIT1 + 8, PANEL_FOOTER_Y + 6, 0.5f, white);
-    p_c2d_text(&s_txt_close, DIPLO_FOOTER_SPLIT2 + 8, PANEL_FOOTER_Y + 6, 0.5f, white);
 }
 
 void render_start_menu_anim(uint32_t start_frame, bool animate, int pressed_btn)
