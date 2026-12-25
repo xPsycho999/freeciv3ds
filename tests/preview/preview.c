@@ -25,6 +25,7 @@
 
 #include "maphand.h"
 
+#include "advice.h"
 #include "audio.h"
 #include "game_loop.h"
 #include "government.h"
@@ -382,6 +383,140 @@ static void person_top(void)
 
 // Several people at one console: the screen between two of them, the menu, and
 // the top screen with the name.
+// Advisor badge on the map (both views) and panel states (1, 6, 20, long, empty).
+static Advice s_adv_items[20];
+static int    s_adv_count = 0;
+static int    s_adv_scroll = 0;
+static int    s_adv_sel = 0;
+static int    s_adv_badge_n = 0;
+static bool   s_adv_badge_urgent = false;
+
+static void draw_adv_map_bot(void)
+{
+    if (g_view == VIEW_ISO && render_iso_ready() && get_game_turn() > 0) {
+        render_iso_map(ui.cam_x, ui.cam_y, ui.sel_x, ui.sel_y, ui.unit_id, -1, -1);
+    } else {
+        render_bottom_screen(ui.cam_x, ui.cam_y, ui.sel_x, ui.sel_y, ui.unit_id, -1, -1, -1, -1);
+    }
+    render_action_bar();
+    render_advice_badge(s_adv_badge_n, s_adv_badge_urgent);
+}
+
+static void draw_adv_top(void)
+{
+    const Advice *sel = s_adv_count > 0 ? &s_adv_items[s_adv_sel] : NULL;
+    render_advice_top(sel, s_adv_sel, s_adv_count);
+}
+
+static void draw_adv_bot(void)
+{
+    render_advice_panel(s_adv_items, s_adv_count, s_adv_scroll, s_adv_sel);
+}
+
+static Advice make_adv(AdviceKind kind, AdviceTarget target, const char *text, const char *hint)
+{
+    Advice a;
+    memset(&a, 0, sizeof(a));
+    a.kind = kind;
+    a.target = target;
+    snprintf(a.text, sizeof(a.text), "%s", text);
+    snprintf(a.hint, sizeof(a.hint), "%s", hint);
+    return a;
+}
+
+static void advice_pictures(void)
+{
+    ViewMode saved_view = g_view;
+    int saved_cam_x = ui.cam_x, saved_cam_y = ui.cam_y;
+    s_adv_badge_n = 3;
+    s_adv_badge_urgent = true;
+    g_view = VIEW_ISO;
+    view_center_camera(ui.sel_x, ui.sel_y, &ui.cam_x, &ui.cam_y);
+    picture("advice-map-iso-urgent", map_draw_top, draw_adv_map_bot);
+    s_adv_badge_n = 2;
+    s_adv_badge_urgent = false;
+    picture("advice-map-iso-normal", map_draw_top, draw_adv_map_bot);
+
+    g_view = VIEW_OVERHEAD;
+    view_center_camera(ui.sel_x, ui.sel_y, &ui.cam_x, &ui.cam_y);
+    s_adv_badge_n = 20;
+    s_adv_badge_urgent = true;
+    picture("advice-map-overhead-urgent", map_draw_top, draw_adv_map_bot);
+    s_adv_badge_n = 4;
+    s_adv_badge_urgent = false;
+    picture("advice-map-overhead-normal", map_draw_top, draw_adv_map_bot);
+    g_view = saved_view;
+    ui.cam_x = saved_cam_x;
+    ui.cam_y = saved_cam_y;
+
+    s_adv_items[0] = make_adv(ADVICE_RIOTS, ADVICE_GO_CITY, "Riots in Rome",
+                              "Raise luxury in TAX, or make a worker an entertainer.");
+    s_adv_count = 1;
+    s_adv_scroll = 0;
+    s_adv_sel = 0;
+    picture("advice-1", draw_adv_top, draw_adv_bot);
+
+    s_adv_items[1] = make_adv(ADVICE_ENEMY_NEAR, ADVICE_GO_CITY, "Enemies near Veii",
+                              "Move a defender or buy one in Veii.");
+    s_adv_items[2] = make_adv(ADVICE_STARVING, ADVICE_GO_CITY, "Antium starves in 2 turns",
+                              "Work tiles with more food, or adjust Citizens.");
+    s_adv_items[3] = make_adv(ADVICE_UNDEFENDED, ADVICE_GO_CITY, "Cumae has no defender",
+                              "Move a land unit here or build a defender.");
+    s_adv_items[4] = make_adv(ADVICE_TREASURY, ADVICE_GO_RATES, "Treasury empty in 4 turns",
+                              "Raise tax in TAX, or sell unused buildings.");
+    s_adv_items[5] = make_adv(ADVICE_NO_RESEARCH, ADVICE_GO_RESEARCH, "No research chosen",
+                              "Open RES and pick a technology to study.");
+    s_adv_count = 6;
+    s_adv_scroll = 0;
+    s_adv_sel = 2;
+    picture("advice-6", draw_adv_top, draw_adv_bot);
+
+    for (int i = 6; i < 18; i++) {
+        char t[64], h[96];
+        snprintf(t, sizeof(t), "City %02d has no defender", i + 1);
+        snprintf(h, sizeof(h), "Move a land unit here or build a defender in City %02d.", i + 1);
+        s_adv_items[i] = make_adv(ADVICE_UNDEFENDED, ADVICE_GO_CITY, t, h);
+    }
+    s_adv_items[18] = make_adv(ADVICE_GOVERNMENT, ADVICE_GO_GOVERNMENT,
+                               "Better government available",
+                               "Switch from Despotism to Monarchy in GOV.");
+    s_adv_items[19] = make_adv(ADVICE_IDLE_UNITS, ADVICE_GO_UNIT,
+                               "12 units wait for orders",
+                               "Go to Warriors to move or fortify it.");
+    s_adv_count = 20;
+    s_adv_scroll = 6;
+    s_adv_sel = 8;
+    picture("advice-20", draw_adv_top, draw_adv_bot);
+
+    s_adv_items[0] = make_adv(ADVICE_SIZE_LIMIT, ADVICE_GO_CITY,
+                              "Augusta Treverorum needs Sewer System",
+                              "Size limit 12 reached. Build Sewer System to grow.");
+    s_adv_items[1] = make_adv(ADVICE_RIOTS, ADVICE_GO_CITY,
+                              "Riots in Constantinopolis-on-the-Bosphorus",
+                              "Raise luxury in TAX, or make a worker an entertainer.");
+    s_adv_items[2] = make_adv(ADVICE_STARVING, ADVICE_GO_CITY,
+                              "Llanfairpwllgwyngyll starves in 3 turns",
+                              "Work tiles with more food, or adjust Citizens.");
+    s_adv_items[3] = make_adv(ADVICE_ENEMY_NEAR, ADVICE_GO_CITY,
+                              "Enemies near Augusta Treverorum",
+                              "Move a defender or buy one in Augusta Treverorum.");
+    s_adv_items[4] = make_adv(ADVICE_NO_PRODUCTION, ADVICE_GO_CITY,
+                              "Constantinopolis-on-the-Bosphorus builds nothing",
+                              "No shield surplus. Work hills, forests, or mines.");
+    s_adv_items[5] = make_adv(ADVICE_GOVERNMENT, ADVICE_GO_GOVERNMENT,
+                              "Better government available",
+                              "Switch from Despotism to Representative Democracy in GOV.");
+    s_adv_count = 6;
+    s_adv_scroll = 0;
+    s_adv_sel = 1;
+    picture("advice-long", draw_adv_top, draw_adv_bot);
+
+    s_adv_count = 0;
+    s_adv_scroll = 0;
+    s_adv_sel = 0;
+    picture("advice-empty", draw_adv_top, draw_adv_bot);
+}
+
 static void hotseat_pictures(void)
 {
     s_human = (HumanInfo){ .player_id = 1, .number = 2, .name = "Player 2", .nation = "Mongolians" };
@@ -687,6 +822,10 @@ static bool panel_picture(const char *panel)
         hotseat_pictures();
         return true;
     }
+    if (!strcmp(panel, "advice")) {
+        advice_pictures();
+        return true;
+    }
     if (!strcmp(panel, "treaty-ui")) {
         treaty_showcase_pictures();
         return true;
@@ -978,7 +1117,7 @@ static void usage(void)
          "  --panel NAME     also draw city, citizens, buildings, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
          "                   unitmenu, unitask, victory, defeat, scores, spaceship, menu, load,\n"
-         "                   newgame, nations, hotseat, menu-nosound, menu-fallback, loading, turn-busy,\n"
+         "                   newgame, nations, hotseat, advice, menu-nosound, menu-fallback, loading, turn-busy,\n"
          "                   turn-saving, turn-banner, toast, move, fight or fight-loss; can be repeated.\n"
          "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"

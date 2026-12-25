@@ -2742,7 +2742,12 @@ void render_advice_top(const Advice *sel, int index, int count)
     if (count > 0) {
         char counter[24];
         snprintf(counter, sizeof(counter), "%d / %d", index + 1, count);
-        draw_text_fit(318, 8, 0.55f, 72.0f, dim, counter);
+        C2D_Text txt;
+        float cw = 0.0f;
+        C2D_TextParse(&txt, g_textBuf, counter);
+        C2D_TextOptimize(&txt);
+        C2D_TextGetDimensions(&txt, 0.55f, 0.55f, &cw, NULL);
+        C2D_DrawText(&txt, C2D_WithColor, 392.0f - cw, 8.0f, 0.0f, 0.55f, 0.55f, dim);
     }
 
     if (!sel || count <= 0) {
@@ -2786,10 +2791,14 @@ void render_advice_panel(const Advice *items, int n, int scroll, int selected)
     if (n > 0) {
         char total[24];
         snprintf(total, sizeof(total), "%d item%s", n, n == 1 ? "" : "s");
-        p_text_fit(230, 8, 0.44f, 80.0f, dim, total);
+        C2D_Text txt;
+        float tw = 0.0f;
+        C2D_TextParse(&txt, g_textBuf, total);
+        C2D_TextOptimize(&txt);
+        C2D_TextGetDimensions(&txt, 0.44f, 0.44f, &tw, NULL);
+        p_c2d_text(&txt, 312.0f - tw, 8.0f, 0.44f, dim);
+        p_text(8, 42, 0.45f, dim, "Tap a row, or D-Pad + A");
     }
-
-    p_text(8, 42, 0.45f, dim, "Tap a row, or D-Pad + A");
     if (n > PANEL_ROWS_VISIBLE) {
         int last = scroll + PANEL_ROWS_VISIBLE;
         if (last > n) last = n;
