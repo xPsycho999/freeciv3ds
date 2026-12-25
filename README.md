@@ -26,8 +26,8 @@ The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
 
-- **Real, playable game loop** — start menu (New Game / Load Game), a generated map with one
-  human civ and one to five AI opponents, and turn advancement (**A** = End Turn) with the AI taking its
+- **Real, playable game loop** — start menu (New Game / Load Game), a generated map with one to
+  four people at one console and up to five AI opponents, and turn advancement (**A** = End Turn) with the AI taking its
   turns, founding cities and waging war.
 - **Your game** — choose the nation, the opponents and their skill, the map size and the kind of land. At the
   end, a screen shows who won, why, and the scores. **OPT** leads back to the main menu at any time.
