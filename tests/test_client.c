@@ -245,6 +245,95 @@ static void test_city_tiles(struct player *pov, struct tile *home)
     remove_city(pcity);
 }
 
+// Presses the D-Pad towards the first free land tile next to the unit. Returns
+// whether the unit got there. `notice` gets the message, if there is one.
+static bool press_dpad(struct unit *punit, char *notice, size_t n)
+{
+    struct tile *from = unit_tile(punit);
+    struct tile *to = NULL;
+    MoveDir dir = MOVE_DIR_NORTH;
+    for (int d = 0; d < 8 && !to; d++) {
+        static const enum direction8 dirs[8] = { DIR8_NORTH, DIR8_NORTHEAST, DIR8_EAST,
+            DIR8_SOUTHEAST, DIR8_SOUTH, DIR8_SOUTHWEST, DIR8_WEST, DIR8_NORTHWEST };
+        struct tile *ptile = mapstep(&(wld.map), from, dirs[d]);
+        if (ptile && !is_ocean_tile(ptile) && !tile_city(ptile)
+            && !unit_list_size(ptile->units)) {
+            to = ptile;
+            dir = (MoveDir)d;
+        }
+    }
+    CHECK(to != NULL, "no free land tile next to the test unit");
+    int id = punit->id;
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, n); // drops an old one
+    notice[0] = '\0';
+    freeciv_request_unit_move(id, dir);
+    client_process_pending_actions();
+    freeciv_take_action_notice(notice, n);
+    punit = game_unit_by_number(id);
+    return to && punit && unit_tile(punit) == to;
+}
+
+// Grassland or Plains with no city and no units, where Workers have a job, or NULL.
+static struct tile *workable_tile(void)
+{
+    struct tile *found = NULL;
+    whole_map_iterate(&(wld.map), ptile) {
+        const char *terrain = tile_terrain(ptile) ? terrain_rule_name(tile_terrain(ptile)) : "";
+        if (!found && (!strcmp(terrain, "Grassland") || !strcmp(terrain, "Plains"))
+            && !tile_city(ptile) && !unit_list_size(ptile->units)) {
+            found = ptile;
+        }
+    } whole_map_iterate_end;
+    return found;
+}
+
+// The D-Pad moves a unit whatever it is doing, as goto does. The engine only
+// moves idle units.
+static void test_move_busy_units(struct player *pov)
+{
+    static const struct { const char *type; enum unit_activity activity; } cases[] = {
+        { "Warriors", ACTIVITY_IDLE }, { "Warriors", ACTIVITY_FORTIFYING },
+        { "Warriors", ACTIVITY_FORTIFIED }, { "Warriors", ACTIVITY_SENTRY },
+        { "Workers", ACTIVITY_LAST }, // whatever X starts
+    };
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+        struct tile *ptile = workable_tile();
+        struct unit *punit = ptile ? create_unit(pov, ptile, unit_type_by_rule_name(cases[i].type),
+                                                 0, 0, -1) : NULL;
+        CHECK(punit != NULL, "no unit for the move tests");
+        if (!punit) {
+            return;
+        }
+        int id = punit->id;
+        char notice[64];
+        if (cases[i].activity == ACTIVITY_LAST) {
+            press_x(id);
+            CHECK(punit->activity != ACTIVITY_IDLE, "X gives the Workers no job");
+        } else {
+            set_unit_activity(punit, cases[i].activity, activity_default_action(cases[i].activity));
+        }
+        enum unit_activity before = punit->activity;
+        const char *name = unit_activity_name(before);
+
+        // Without moves left it stays, keeps its activity, and says why.
+        int moves = punit->moves_left;
+        punit->moves_left = 0;
+        CHECK(!press_dpad(punit, notice, sizeof(notice)), "%s moves without moves left", name);
+        CHECK(!strcmp(notice, "No moves left this turn"), "%s without moves says \"%s\"",
+              name, notice);
+        CHECK(punit->activity == before, "%s stops without a move", name);
+
+        punit->moves_left = moves;
+        CHECK(press_dpad(punit, notice, sizeof(notice)), "the D-Pad doesn't move a unit with activity %s",
+              name);
+        punit = game_unit_by_number(id);
+        if (punit) {
+            wipe_unit(punit, ULR_DISBANDED, NULL);
+        }
+    }
+}
+
 // get_tile_water(): land has none, Ocean is shallow and Deep Ocean is deep.
 static void test_water(void)
 {
@@ -550,6 +639,7 @@ void freeciv3ds_process_pending_actions(void)
         }
         test_found_city(pov, home, x, y);
         test_city_tiles(pov, home);
+        test_move_busy_units(pov);
         test_water();
         test_save_names();
     } else {

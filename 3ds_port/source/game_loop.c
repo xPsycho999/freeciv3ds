@@ -484,6 +484,10 @@ static bool try_stack_actions(struct player *pov, struct unit *punit, struct til
     return false;
 }
 
+// Message about the last move or context action. Written here on the server thread, read
+// by freeciv_take_action_notice() only while the server is parked.
+static char s_action_notice[40];
+
 // Resolve "move punit onto dst" into attack/conquer-city/capture if dst is
 // occupied by someone else, falling back to a plain move otherwise. This is
 // what gives moving into an enemy the standard Freeciv "bump to attack" UX
@@ -516,6 +520,17 @@ static void move_or_fight(struct player *pov, struct unit *punit, struct tile *d
             return;
         }
     }
+    if (punit->moves_left <= 0) {
+        // It keeps what it is doing: a press that can't move it must not stop a job.
+        fc_strlcpy(s_action_notice, "No moves left this turn", sizeof(s_action_notice));
+        return;
+    }
+    // The engine only moves idle units, and refuses the others without a message.
+    // So wake a fortified, sentried or working one first, as handle_unit_orders()
+    // does for a goto.
+    if (punit->activity != ACTIVITY_IDLE) {
+        unit_activity_handling(punit, ACTIVITY_IDLE, ACTION_NONE);
+    }
     // Same validated path handle_unit_orders()/ORDER_MOVE uses server-side
     // (server/unittools.c) - movement points, terrain, ZOC etc are all
     // checked inside. move_do_not_act=TRUE: a plain move, no action menu -
@@ -535,10 +550,6 @@ static void do_fortify_sentry(struct unit *punit)
         unit_activity_handling(punit, ACTIVITY_FORTIFYING, activity_default_action(ACTIVITY_FORTIFYING));
     }
 }
-
-// Result of the last context action. Written here on the server thread, read
-// by freeciv_take_action_notice() only while the server is parked.
-static char s_action_notice[40];
 
 // UNIT_ACTION_CONTEXT: Found City for a Settler, else Build Road/Irrigate/
 // Mine (first available extra) for a Worker.

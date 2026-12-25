@@ -12,6 +12,8 @@ New:
 
 Fixed:
 
+- The D-Pad didn't move units that were fortified, on sentry or working, though Goto did. It now wakes
+  them first. A unit without moves left says so.
 - Closing a panel with a tap also selected the map tile below it, which deselected the unit.
 
 For developers: `scripts/preview.sh` draws the client's screens into PNG files on a PC.
