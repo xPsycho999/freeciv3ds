@@ -13,7 +13,7 @@
 
 typedef enum { UI_MAP, UI_CITY, UI_RESEARCH, UI_RATES, UI_GOVERNMENT, UI_DIPLOMACY,
                UI_MESSAGES, UI_OPTIONS, UI_UNIT_MENU, UI_SCORES, UI_SPACESHIP,
-               UI_HANDOFF } UiMode;
+               UI_HANDOFF, UI_ADVICE } UiMode;
 
 // What the next tap on the map does.
 typedef enum { TAP_SELECTS, TAP_GOTO, TAP_PARADROP } MapTap;

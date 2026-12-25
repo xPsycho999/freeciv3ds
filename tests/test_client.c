@@ -54,6 +54,7 @@
 #include "unittype.h"
 #include "unittools.h"
 
+#include "advice.h"
 #include "game_loop.h"
 #include "minimap_frame.h"
 #include "nations.h"
@@ -3295,7 +3296,7 @@ static void finish(void)
 
 // The engine calls this when a victory or a defeat ends the game.
 static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN, MODE_HOTSEAT,
-    MODE_END_LOSE, MODE_SPACESHIP_WIN, MODE_SPACESHIP_AI_WIN } s_mode = MODE_NORMAL;
+    MODE_END_LOSE, MODE_SPACESHIP_WIN, MODE_SPACESHIP_AI_WIN, MODE_ADVICE } s_mode = MODE_NORMAL;
 
 static void check_spaceship_end_result(bool expect_win)
 {
@@ -3605,7 +3606,7 @@ void freeciv3ds_game_over(void)
         check_spaceship_end_result(false);
         finish();
     }
-    if (s_mode == MODE_AGAIN || s_mode == MODE_HOTSEAT) {
+    if (s_mode == MODE_AGAIN || s_mode == MODE_HOTSEAT || s_mode == MODE_ADVICE) {
         return; // the server frees this game and asks for the next one
     }
     CHECK(false, "the game ended in the middle of the tests");
@@ -4030,6 +4031,346 @@ static void run_hotseat_turn(int turn)
     force_end_of_sniff = TRUE;
 }
 
+static int find_advice(const Advice *list, int n, AdviceKind kind, int id)
+{
+    for (int i = 0; i < n; i++) {
+        if (list[i].kind == kind && (id < 0 || list[i].id == id)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static bool advice_sorted_and_valid(const Advice *list, int n)
+{
+    for (int i = 1; i < n; i++) {
+        if (list[i].kind < list[i - 1].kind) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static struct tile *find_land_tile_at_distance(struct tile *center, int min_d, int max_d,
+                                                struct player *fog_for)
+{
+    square_iterate(&(wld.map), center, max_d, ptile) {
+        int d = real_map_distance(center, ptile);
+        if (d < min_d || d > max_d) continue;
+        if (is_ocean_tile(ptile)) continue;
+        if (tile_city(ptile) != NULL) continue;
+        if (fog_for && tile_get_known(ptile, fog_for) == TILE_KNOWN_SEEN) continue;
+        return ptile;
+    } square_iterate_end;
+    return NULL;
+}
+
+static void run_advice_turn(int turn)
+{
+    static Advice list[64];
+    struct player *p1 = human(1);
+    struct player *p2 = human(2);
+    struct player *ai = first_ai(p1);
+    CHECK(p1 && p2 && ai, "expected 2 humans and 1 AI");
+    if (!p1 || !p2 || !ai) {
+        finish();
+    }
+
+    hand_over_to(1);
+    int founder = select_founder_on_tile_of(p1);
+    CHECK(founder >= 0, "player 1 has no founder");
+    freeciv_request_unit_action(founder, UNIT_ACTION_CONTEXT);
+    client_process_pending_actions();
+    CHECK(city_list_size(p1->cities) == 1, "player 1 failed to found city");
+    struct city *c1 = city_list_get(p1->cities, 0);
+
+    // Move p1's initial units out of c1 and mark them fortified so idle/defender checks are controlled.
+    struct tile *c1_tile = city_tile(c1);
+    unit_list_iterate_safe(p1->units, u) {
+        u->activity = ACTIVITY_FORTIFIED;
+        u->moves_left = 0;
+        u->done_moving = TRUE;
+    } unit_list_iterate_safe_end;
+    struct tile *out_tile = find_land_tile_at_distance(c1_tile, 1, 2, NULL);
+    if (out_tile) {
+        unit_list_iterate_safe(c1_tile->units, u) {
+            unit_move(u, out_tile, 0, NULL, FALSE, FALSE, FALSE, FALSE, FALSE);
+            u->activity = ACTIVITY_FORTIFIED;
+            u->moves_left = 0;
+            u->done_moving = TRUE;
+        } unit_list_iterate_safe_end;
+    }
+    city_refresh(c1);
+
+    // Rule 4: undefended city (and adding a non-land or civilian unit must not count).
+    int n = get_advice(list, 64);
+    CHECK(advice_sorted_and_valid(list, n), "advice list not sorted");
+    int idx = find_advice(list, n, ADVICE_UNDEFENDED, c1->id);
+    CHECK(idx >= 0 && list[idx].target == ADVICE_GO_CITY && strstr(list[idx].text, "no defender"),
+          "missing undefended advice for %s (count=%d)", city_name_get(c1), n);
+    struct unit *settler = create_unit_full(p1, c1_tile, unit_type_by_rule_name("Settlers"),
+                                            0, c1->id, 0, -1, NULL);
+    settler->activity = ACTIVITY_FORTIFIED;
+    settler->moves_left = 0;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_UNDEFENDED, c1->id) >= 0,
+          "civilian unit wrongly counted as defender");
+    struct unit *def = create_unit_full(p1, c1_tile, unit_type_by_rule_name("Warriors"),
+                                        0, c1->id, 0, -1, NULL);
+    def->activity = ACTIVITY_FORTIFIED;
+    def->moves_left = 0;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_UNDEFENDED, c1->id) < 0,
+          "undefended advice stayed after placing Warriors");
+
+    // Rule 1: riots / disorder (city_unhappy() or anarchy != 0).
+    c1->feel[CITIZEN_HAPPY][FEELING_FINAL] = 0;
+    c1->feel[CITIZEN_UNHAPPY][FEELING_FINAL] = 2;
+    c1->feel[CITIZEN_ANGRY][FEELING_FINAL] = 0;
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_RIOTS, c1->id);
+    CHECK(idx >= 0 && list[idx].target == ADVICE_GO_CITY && strstr(list[idx].text, "Riots in "),
+          "missing riots advice when city_unhappy()");
+    CHECK(idx >= 0 && strstr(list[idx].hint, "TAX"), "riots hint missing TAX");
+    c1->feel[CITIZEN_UNHAPPY][FEELING_FINAL] = 0;
+    c1->anarchy = 0;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_RIOTS, c1->id) < 0, "riots advice stayed when happy");
+
+    // Rule 2: visible enemy military unit at war within 2 tiles; fogged enemy gives no entry.
+    set_diplstate(p1, ai, DS_WAR, 0);
+    struct tile *near_tile = find_land_tile_at_distance(c1_tile, 2, 2, NULL);
+    CHECK(near_tile != NULL, "no land tile at distance 2 from city");
+    if (near_tile) {
+        // First fog the tile and make sure enemy in fog gives NO advice.
+        struct player_tile *plrtile = map_get_player_tile(near_tile, p1);
+        int saved_seen = plrtile ? plrtile->seen_count[V_MAIN] : 0;
+        if (plrtile) {
+            plrtile->seen_count[V_MAIN] = 0;
+        }
+        map_hide_tile(p1, near_tile);
+        struct unit *enemy = create_unit_full(ai, near_tile, unit_type_by_rule_name("Warriors"),
+                                              0, 0, 0, -1, NULL);
+        CHECK(!can_player_see_unit(p1, enemy), "test setup failed: enemy is visible in fog");
+        n = get_advice(list, 64);
+        CHECK(find_advice(list, n, ADVICE_ENEMY_NEAR, c1->id) < 0,
+              "fogged enemy unit leaked into advice");
+
+        // Now reveal the tile: enemy becomes visible -> advice appears.
+        if (plrtile) {
+            plrtile->seen_count[V_MAIN] = saved_seen > 0 ? saved_seen : 1;
+        }
+        map_show_tile(p1, near_tile);
+        CHECK(can_player_see_unit(p1, enemy), "test setup failed: enemy not visible after reveal");
+        n = get_advice(list, 64);
+        idx = find_advice(list, n, ADVICE_ENEMY_NEAR, c1->id);
+        CHECK(idx >= 0 && strstr(list[idx].text, "Enemies near "),
+              "missing enemy-near advice for visible enemy at distance 2");
+
+        // Remove enemy -> advice goes away.
+        wipe_unit(enemy, ULR_EDITOR, NULL);
+        n = get_advice(list, 64);
+        CHECK(find_advice(list, n, ADVICE_ENEMY_NEAR, c1->id) < 0,
+              "enemy-near advice stayed after enemy removed");
+    }
+
+    // Rule 3: starving within 3 turns (food surplus and stock).
+    c1->surplus[O_FOOD] = -2;
+    c1->food_stock = 10; // 6 turns left -> no warning
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_STARVING, c1->id) < 0,
+          "starving warning fired at 6 turns");
+    c1->food_stock = 4; // 3 turns left -> warn
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_STARVING, c1->id);
+    CHECK(idx >= 0 && strstr(list[idx].text, "3"), "missing starving advice for 3 turns");
+    c1->surplus[O_FOOD] = 2;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_STARVING, c1->id) < 0,
+          "starving advice stayed after positive food surplus");
+
+    // Rule 5: treasury empty within 5 turns at present income.
+    int saved_gold = p1->economic.gold;
+    int saved_c1_gold = c1->surplus[O_GOLD];
+    c1->surplus[O_GOLD] = -5;
+    p1->economic.gold = 30; // 6 turns -> no warning
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_TREASURY, -1) < 0,
+          "treasury warning fired at 6 turns");
+    p1->economic.gold = 20; // 4 turns -> warn
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_TREASURY, -1);
+    CHECK(idx >= 0 && list[idx].target == ADVICE_GO_RATES && strstr(list[idx].text, "4"),
+          "missing treasury advice for 4 turns (text=%s)", idx >= 0 ? list[idx].text : "");
+    p1->economic.gold = saved_gold;
+    c1->surplus[O_GOLD] = saved_c1_gold;
+
+    // Rule 6: no research chosen, although one is possible.
+    struct research *res = research_get(p1);
+    Tech_type_id saved_tech = res->researching;
+    res->researching = A_UNSET;
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_NO_RESEARCH, -1);
+    CHECK(idx >= 0 && list[idx].target == ADVICE_GO_RESEARCH, "missing no-research advice");
+    res->researching = advance_number(advance_by_rule_name("Alphabet"));
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_NO_RESEARCH, -1) < 0,
+          "no-research advice stayed after choosing tech");
+    res->researching = saved_tech;
+
+    // Rule 7: no shield surplus.
+    c1->surplus[O_SHIELD] = 0;
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_NO_PRODUCTION, c1->id);
+    CHECK(idx >= 0 && list[idx].target == ADVICE_GO_CITY, "missing no-production advice");
+    c1->surplus[O_SHIELD] = 3;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_NO_PRODUCTION, c1->id) < 0,
+          "no-production advice stayed after shield surplus > 0");
+
+    // Rule 8: size limit names the building from engine rules (Aqueduct, then Sewer System).
+    city_size_set(c1, 8);
+    c1->production.kind = VUT_UTYPE;
+    c1->production.value.utype = unit_type_by_rule_name("Warriors");
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_SIZE_LIMIT, c1->id);
+    CHECK(idx >= 0 && strstr(list[idx].text, "Aqueduct"),
+          "size 8 city missing Aqueduct advice (text=%s)", idx >= 0 ? list[idx].text : "");
+    city_add_improvement(c1, improvement_by_rule_name("Aqueduct"));
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_SIZE_LIMIT, c1->id) < 0,
+          "size 8 city with Aqueduct still warned");
+    city_size_set(c1, 12);
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_SIZE_LIMIT, c1->id);
+    CHECK(idx >= 0 && strstr(list[idx].text, "Sewer System"),
+          "size 12 city missing Sewer System advice (text=%s)", idx >= 0 ? list[idx].text : "");
+    city_add_improvement(c1, improvement_by_rule_name("Sewer System"));
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_SIZE_LIMIT, c1->id) < 0,
+          "size 12 city with Sewer System still warned");
+
+    // Rule 9: knows a better government than Despotism/Anarchy and still has Despotism.
+    struct government *desp = government_by_rule_name("Despotism");
+    struct government *mon = government_by_rule_name("Monarchy");
+    struct government *anarchy = game.government_during_revolution;
+    p1->government = desp;
+    research_invention_set(res, advance_number(advance_by_rule_name("Monarchy")), TECH_KNOWN);
+    n = get_advice(list, 64);
+    idx = find_advice(list, n, ADVICE_GOVERNMENT, -1);
+    CHECK(idx >= 0 && list[idx].target == ADVICE_GO_GOVERNMENT, "missing better-government advice");
+    p1->government = anarchy;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_GOVERNMENT, -1) < 0,
+          "government advice fired during Anarchy");
+    p1->government = mon;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_GOVERNMENT, -1) < 0,
+          "government advice stayed after switching to Monarchy");
+
+    // Rule 10: one line for all idle units with moves left and no orders.
+    unit_list_iterate(p1->units, u) {
+        u->activity = ACTIVITY_FORTIFIED;
+        u->moves_left = 0;
+        u->done_moving = TRUE;
+    } unit_list_iterate_end;
+    struct unit *iu[3];
+    for (int i = 0; i < 3; i++) {
+        iu[i] = create_unit_full(p1, c1_tile, unit_type_by_rule_name("Warriors"),
+                                 0, c1->id, 3, -1, NULL);
+        iu[i]->activity = ACTIVITY_IDLE;
+        iu[i]->done_moving = FALSE;
+        iu[i]->has_orders = FALSE;
+    }
+    n = get_advice(list, 64);
+    int idle_hits = 0;
+    idx = -1;
+    for (int i = 0; i < n; i++) {
+        if (list[i].kind == ADVICE_IDLE_UNITS) {
+            idle_hits++;
+            idx = i;
+        }
+    }
+    CHECK(idle_hits == 1 && idx >= 0 && strstr(list[idx].text, "3 units wait for orders"),
+          "expected one '3 units wait for orders' entry (hits=%d, text=%s)",
+          idle_hits, idx >= 0 ? list[idx].text : "");
+    struct unit *first_expected = NULL;
+    unit_list_iterate(p1->units, u) {
+        if (u->moves_left > 0 && u->activity == ACTIVITY_IDLE && !u->done_moving
+            && !unit_has_orders(u) && u->ssa_controller == SSA_NONE) {
+            first_expected = u;
+            break;
+        }
+    } unit_list_iterate_end;
+    CHECK(idx >= 0 && list[idx].target == ADVICE_GO_UNIT && first_expected
+          && list[idx].id == first_expected->id,
+          "idle advice does not point to first idle unit");
+    for (int i = 0; i < 3; i++) {
+        iu[i]->activity = ACTIVITY_FORTIFIED;
+    }
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_IDLE_UNITS, -1) < 0,
+          "idle advice stayed after fortifying all units");
+
+    // Hotseat isolation: p1 has problems (riots + undefended), p2 must not see p1's advice.
+    c1->feel[CITIZEN_UNHAPPY][FEELING_FINAL] = 2;
+    c1->surplus[O_SHIELD] = 0;
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_RIOTS, c1->id) >= 0, "setup: p1 missing riots");
+    hand_over_to(2);
+    n = get_advice(list, 64);
+    CHECK(find_advice(list, n, ADVICE_RIOTS, c1->id) < 0
+          && find_advice(list, n, ADVICE_NO_PRODUCTION, c1->id) < 0,
+          "hotseat leak: player 2 saw player 1 advice");
+
+    // Dead player gets nothing.
+    hand_over_to(1);
+    p1->is_alive = FALSE;
+    CHECK(get_advice(list, 64) == 0, "dead player received advice");
+    p1->is_alive = TRUE;
+
+    // Timing benchmark on a larger game state (15 cities, 30 units).
+    int extra_cities = 0;
+    whole_map_iterate(&(wld.map), ptile) {
+        if (extra_cities >= 14) break;
+        if (is_ocean_tile(ptile) || tile_city(ptile)) continue;
+        if (terrain_has_flag(tile_terrain(ptile), TER_NO_CITIES)) continue;
+        if (real_map_distance(c1_tile, ptile) < 4) continue;
+        if (!city_can_be_built_here(&(wld.map), ptile, NULL, FALSE)) continue;
+        create_city(p1, ptile, city_name_suggestion(p1, ptile), p1);
+        struct city *ec = tile_city(ptile);
+        if (ec) {
+            city_size_set(ec, 8);
+            ec->surplus[O_FOOD] = -1;
+            ec->food_stock = 2;
+            ec->surplus[O_SHIELD] = 0;
+            create_unit_full(p1, ptile, unit_type_by_rule_name("Warriors"),
+                             0, ec->id, 3, -1, NULL);
+            extra_cities++;
+        }
+    } whole_map_iterate_end;
+    struct timespec t0, t1;
+    const int ITERS = 500;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int total_entries = 0;
+    for (int i = 0; i < ITERS; i++) {
+        total_entries += get_advice(list, 64);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = ((t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6) / ITERS;
+    printf("  get_advice timing: %.4f ms/call (%d cities, %d units, %d entries)\n",
+           ms, city_list_size(p1->cities), unit_list_size(p1->units), total_entries / ITERS);
+    CHECK(advice_sorted_and_valid(list, get_advice(list, 64)), "large-game advice not sorted");
+
+    // Game over gets nothing.
+    set_server_state(S_S_OVER);
+    CHECK(get_advice(list, 64) == 0, "game over returned advice");
+    set_server_state(S_S_RUNNING);
+
+    (void)turn;
+    finish();
+}
+
 static void run_end_mode_turn(struct player *pov, int turn)
 {
     if (turn == 1) {
@@ -4118,6 +4459,13 @@ void freeciv3ds_process_pending_actions(void)
     struct player *pov = get_pov_player();
 
     if (server_state() != S_S_RUNNING || map_is_empty() || !pov) {
+        return;
+    }
+    if (s_mode == MODE_ADVICE) {
+        if (game.info.turn != last_turn) {
+            last_turn = game.info.turn;
+            run_advice_turn(last_turn);
+        }
         return;
     }
     if (s_mode == MODE_HOTSEAT) {
@@ -4215,6 +4563,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[3], "spaceship-ai-win") == 0) s_mode = MODE_SPACESHIP_AI_WIN;
         else if (strcmp(argv[3], "again") == 0)      s_mode = MODE_AGAIN;
         else if (strcmp(argv[3], "hotseat") == 0)    s_mode = MODE_HOTSEAT;
+        else if (strcmp(argv[3], "advice") == 0)     s_mode = MODE_ADVICE;
     }
     s_first_script = argv[1];
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -4226,16 +4575,20 @@ int main(int argc, char **argv)
     srv_init();
     init_game_seed();
     srvarg.ruleset = "classic"; // as in fc3ds_server.c
-    if (s_mode == MODE_HOTSEAT) {
+    if (s_mode == MODE_HOTSEAT || s_mode == MODE_ADVICE) {
         static char hs_path[] = "/tmp/fc3ds_hotseat.serv";
+        static char adv_path[] = "/tmp/fc3ds_advice.serv";
+        char *script_path = s_mode == MODE_ADVICE ? adv_path : hs_path;
         newgame_defaults(&s_newgame_cfg);
-        s_newgame_cfg.humans = 3;
+        s_newgame_cfg.humans = s_mode == MODE_ADVICE ? 2 : 3;
         s_newgame_cfg.opponents = 1;
         s_newgame_cfg.nation[0] = newgame_find_nation("English");
         s_newgame_cfg.nation[1] = newgame_find_nation("Roman");
-        s_newgame_cfg.nation[2] = newgame_find_nation("German");
-        CHECK(newgame_write_script(&s_newgame_cfg, argv[1], hs_path), "no script for the hotseat");
-        srvarg.script_filename = hs_path;
+        if (s_mode == MODE_HOTSEAT) {
+            s_newgame_cfg.nation[2] = newgame_find_nation("German");
+        }
+        CHECK(newgame_write_script(&s_newgame_cfg, argv[1], script_path), "no script for the hotseat");
+        srvarg.script_filename = script_path;
     } else if (argc > 3 && !strcmp(argv[3], "newgame")) {
         static char ng_path[] = "/tmp/fc3ds_newgame_custom.serv";
         s_newgame_mode = true;

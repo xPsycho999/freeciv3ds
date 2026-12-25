@@ -2,6 +2,7 @@
 #define RENDER_H
 
 #include <citro2d.h>
+#include "advice.h"
 #include "audio.h"
 #include "game_loop.h"
 #include "map_anim.h"
@@ -359,5 +360,14 @@ void render_unit_menu_ask(const char *question, const char *note);
 #define SCORES_MENU_W 180 // left part of the footer, after the end: to the main menu
 void render_scores_top(const GameResult *res);
 void render_scores_panel(const GameResult *res);
+
+// ---- Advisor badge and panel (ui_advice.c) ----
+#define ADVICE_BADGE_X 6
+#define ADVICE_BADGE_Y 213 // under the busy strip, which is 28 high
+#define ADVICE_BADGE_W 50
+#define ADVICE_BADGE_H 24
+void render_advice_badge(int count, bool urgent);
+void render_advice_top(const Advice *sel, int index, int count);
+void render_advice_panel(const Advice *items, int n, int scroll, int selected);
 
 #endif // RENDER_H
