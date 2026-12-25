@@ -5,9 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Messages between consoles in one network, over TCP. One console is the host, up to
-// three guests join it. Nothing here waits: net_poll() does what is possible now, once
-// a frame on the main thread. It knows nothing about the game.
+// Messages between consoles in one network, over TCP or 3DS local wireless (UDS).
+// One console is the host, up to three guests join it. Nothing here waits:
+// net_poll() does what is possible now, once a frame on the main thread.
+// It knows nothing about the game.
 
 #define NET_PORT        5556
 #define NET_SEARCH_PORT 5557
@@ -48,11 +49,15 @@ bool net_receive(NetLink *link, int *peer, int *type, const void **data, size_t 
 
 // --- Finding a host ---
 typedef struct {
-    char ip[16];
-    char name[NET_NAME_LEN];
-    int  port;
-    bool same_build;
+    char     ip[16];
+    char     name[NET_NAME_LEN];
+    int      port;
+    bool     same_build;
     uint32_t seen_ms;
+    bool     local;      // true for a 3DS local wireless (UDS) host
+    uint8_t  mac[6];     // host MAC address for UDS
+    uint8_t  channel;    // Wi-Fi channel for UDS
+    uint32_t network_id; // UDS networkID
 } NetHost;
 
 typedef struct NetSearch NetSearch;
@@ -60,7 +65,14 @@ NetSearch *net_search_open(const char *build, int port);
 int net_search_poll(NetSearch *search, uint32_t now_ms, NetHost *out, int max);
 void net_search_close(NetSearch *search);
 // The host calls this each frame while guests may join. It sends one packet a second to
-// address, such as "255.255.255.255".
+// address, such as "255.255.255.255". Unused for local wireless (UDS beacons carry it).
 void net_announce(NetLink *host, const char *address, int port, uint32_t now_ms);
+
+// --- Local wireless (3DS UDS, no router) ---
+// Defined by net_uds.c in console builds. Same net_poll/net_send/net_receive/
+// net_peer_*/net_forget_peer/net_close/net_search_poll/net_search_close API.
+NetLink *net_local_host_open(const char *build, const char *name);
+NetLink *net_local_join(const char *build, const char *name, const NetHost *host);
+NetSearch *net_local_search_open(const char *build);
 
 #endif // NET_LINK_H
