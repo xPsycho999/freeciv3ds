@@ -15,8 +15,10 @@
 
 #include "actions.h"
 #include "city.h"
+#include "citytools.h"
 #include "extras.h"
 #include "game.h"
+#include "improvement.h"
 #include "map.h"
 #include "player.h"
 #include "srv_main.h"
@@ -170,6 +172,101 @@ static void test_found_city(struct player *pov, struct tile *home, int x, int y)
             }
         } adjc_iterate_end;
     }
+}
+
+// A land tile with no city and no units, or NULL.
+static struct tile *empty_land_tile(void)
+{
+    struct tile *found = NULL;
+    whole_map_iterate(&(wld.map), ptile) {
+        if (!found && !is_ocean_tile(ptile) && !tile_city(ptile)
+            && !unit_list_size(ptile->units)) {
+            found = ptile;
+        }
+    } whole_map_iterate_end;
+    return found;
+}
+
+// What the client reads of a city: its style, picture, walls and units. The
+// home city is checked for its style. A second city, on a tile of its own, is
+// used for the rest, and removed again.
+static void test_city_tiles(struct player *pov, struct tile *home)
+{
+    int x, y;
+    TileInfo info;
+    index_to_native_pos(&x, &y, tile_index(home));
+    get_tile_info(x, y, &info);
+    CHECK(info.city_id >= 0, "no city on the home tile");
+    CHECK(!strncmp(info.city_style, "city.", 5), "the home city's style is \"%s\"",
+          info.city_style);
+
+    struct tile *ptile = empty_land_tile();
+    struct unit_type *warriors = unit_type_by_rule_name("Warriors");
+    CHECK(ptile && warriors, "no empty land tile or no Warriors for the city tests");
+    if (!ptile || !warriors) {
+        return;
+    }
+    create_city(pov, ptile, "3DS Test", pov);
+    struct city *pcity = tile_city(ptile);
+    CHECK(pcity != NULL, "create_city() made no city");
+    if (!pcity) {
+        return;
+    }
+    index_to_native_pos(&x, &y, tile_index(ptile));
+
+    get_tile_info(x, y, &info);
+    CHECK(!info.city_occupied, "an empty city reports units");
+    struct unit *punit = create_unit(pov, ptile, warriors, 0, pcity->id, 0);
+    CHECK(punit != NULL, "create_unit() made no unit in the test city");
+    get_tile_info(x, y, &info);
+    CHECK(info.city_occupied, "a city with a unit reports none");
+
+    // The picture steps up at sizes 4, 8, 12 and 16 in classic.
+    static const int sizes[4] = { 4, 8, 12, 16 };
+    int image[4];
+    for (int i = 0; i < 4; i++) {
+        city_size_set(pcity, sizes[i]);
+        get_tile_info(x, y, &info);
+        image[i] = info.city_image;
+    }
+    CHECK(image[0] < image[1] && image[1] < image[2] && image[2] < image[3],
+          "city_image doesn't grow with the size: %d, %d, %d, %d",
+          image[0], image[1], image[2], image[3]);
+
+    get_tile_info(x, y, &info);
+    bool walls_before = info.city_walls;
+    city_add_improvement(pcity, improvement_by_rule_name("City Walls"));
+    get_tile_info(x, y, &info);
+    CHECK(!walls_before && info.city_walls, "City Walls don't show on the city tile");
+
+    if (punit) {
+        wipe_unit(punit, ULR_DISBANDED, NULL);
+    }
+    remove_city(pcity);
+}
+
+// get_tile_water(): land has none, Ocean is shallow and Deep Ocean is deep.
+static void test_water(void)
+{
+    int ocean = 0, deep = 0, land = 0, wrong = 0;
+    whole_map_iterate(&(wld.map), ptile) {
+        int x, y;
+        index_to_native_pos(&x, &y, tile_index(ptile));
+        WaterDepth water = get_tile_water(x, y);
+        if (!is_ocean_tile(ptile)) {
+            land++;
+            wrong += water != WATER_NONE;
+        } else if (!strcmp(terrain_rule_name(tile_terrain(ptile)), "Ocean")) {
+            ocean++;
+            wrong += water != WATER_SHALLOW;
+        } else if (!strcmp(terrain_rule_name(tile_terrain(ptile)), "Deep Ocean")) {
+            deep++;
+            wrong += water != WATER_DEEP;
+        }
+    } whole_map_iterate_end;
+    CHECK(land > 0 && ocean > 0, "the map has %d land and %d Ocean tiles", land, ocean);
+    CHECK(wrong == 0, "get_tile_water() is wrong on %d tiles", wrong);
+    printf("  water: %d land, %d Ocean, %d Deep Ocean tiles\n", land, ocean, deep);
 }
 
 static bool save_exists(const char *file)
@@ -445,6 +542,8 @@ void freeciv3ds_process_pending_actions(void)
                   "no message for a unit without an X action");
         }
         test_found_city(pov, home, x, y);
+        test_city_tiles(pov, home);
+        test_water();
         test_save_names();
     } else {
         check_messages();
