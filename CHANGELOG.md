@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Spies choose their target**: "Sabotage Building..." and "Steal Chosen Tech..." in the menu of a Spy open a list. The list
+  of technologies needs an embassy. A chosen technology is harder to steal than any one.
+- **Airlifts**: a unit in a city with an airport can fly to another city, once per turn and airport.
+- **Paradrops**: Paratroopers in a city or on an airbase can jump up to 10 tiles. Tap the tile to land on. The game says
+  why a tile is not possible, and asks first if you can't see it.
+
 ## v0.6.0 (2026-12-25)
 
 New:

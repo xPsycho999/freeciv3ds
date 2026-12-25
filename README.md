@@ -43,7 +43,7 @@ The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
   goto**: arm a unit, tap **GOTO**, tap a destination — the engine's own pathfinder routes it and
   continues across turns until it arrives.
 - **Unit menu** — **X** lists what the selected unit can do: found a city, build, clean, work or explore
-  automatically, trade, help a wonder, set up an embassy, spy, upgrade. **X** again does the first row. Whatever
+  automatically, trade, help a wonder, set up an embassy, spy, airlift, paradrop, upgrade. **X** again does the first row. Whatever
   is hostile or costs the unit asks first.
 - **Ships** — a unit boards by moving onto a ship next to the coast, or with **X** when both are in the
   same city. Move the ship, tap it again to select a passenger, and move the passenger ashore.
@@ -61,8 +61,6 @@ The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 
 These parts of Freeciv have no controls in this client yet:
 
-- **Units:** airlifts, paradrops, and the actions of Spies that need a second choice, such as which
-  building to sabotage or which technology to steal.
 - **Diplomacy:** treaties about technologies, maps or alliances.
 - **Game:** multiplayer.
 

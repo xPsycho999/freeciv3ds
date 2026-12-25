@@ -383,7 +383,9 @@ void map_look_at(int x, int y)
 {
     int cx, cy;
     view_center_camera(x, y, &cx, &cy);
-    if (abs(cx - ui.cam_x) > ACTIONBAR_X / 2 - 20 || abs(cy - ui.cam_y) > 100) {
+    // Where the middle of the tile is now. The buttons cover the right edge.
+    int sx = 160 + cx - ui.cam_x, sy = 120 + cy - ui.cam_y;
+    if (sx < 20 || sx > ACTIONBAR_X - 40 || sy < 20 || sy > 220) {
         ui.cam_x = cx;
         ui.cam_y = cy;
     }

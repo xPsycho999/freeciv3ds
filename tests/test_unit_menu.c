@@ -676,6 +676,13 @@ static void test_targets(void)
     view_center_camera(30, 30, &cx, &cy);
     CHECK(ui.mode == UI_MAP && s_sent_n == 1 && s_sent_item.command == 5, "airlift not sent");
     CHECK(ui.cam_x == cx && ui.cam_y == cy, "the camera stayed at %d,%d", ui.cam_x, ui.cam_y);
+    // It stays if the tile can be seen, but not if the buttons cover it.
+    ui.cam_x = cx + 60;
+    map_look_at(30, 30);
+    CHECK(ui.cam_x == cx + 60, "the camera moved to a tile that was on the screen");
+    ui.cam_x = cx - 125;
+    map_look_at(30, 30);
+    CHECK(ui.cam_x == cx, "the tile stayed under the buttons");
 }
 
 static void test_paradrop(void)
