@@ -25,6 +25,10 @@
 // interactive turn boundary.
 void fc3ds_server_start(bool is_new_3ds);
 
+// How long the engine wrote saves since the last call, in ms, for perf_log.h.
+// Only while it is not busy.
+float fc3ds_server_take_save_ms(void);
+
 // ---- start choice (New Game / Load Game) ----
 //
 // Exactly one of these must be called, exactly once, to release the server

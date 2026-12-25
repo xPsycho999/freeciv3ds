@@ -10,9 +10,15 @@ New:
 - **Spaceship:** finished parts are placed by themselves. The Spaceship button on the Scores panel shows your ship and
   the ships of others, with the chance of success and the arrival year, and launches it after a question.
 - **Start menu:** a landscape with cities, units and ships moves slowly behind the menu.
-- **Turns:** the map stays on the screen while the other players move, with a small strip below it. A banner shows the
-  number and the year of the new turn.
+- **Turns:** the map stays on the screen while the other players move, with a small strip below it. The number
+  and the year of the new turn follow in the same place.
 - **Animations:** panels, buttons and short messages slide in. "Animations" in the options turns all movement off.
+- **Performance log:** `sdmc:/3ds/freeciv/perf.log` lists how long each turn and its autosave took, and the frame rate.
+  `perf-old.log` is the one of the run before. Attach them if you report that the game is slow.
+
+Fixed:
+
+- The labels of the buttons at the right edge were cut off, above all GOTO.
 
 ## v0.4.0 (2026-12-25)
 

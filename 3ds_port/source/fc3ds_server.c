@@ -40,6 +40,24 @@ static bool s_pending_has_load = false;
 
 static aptHookCookie s_apt_cookie;
 
+// Every save, also the autosave of a turn, goes through here (--wrap in the
+// Makefile), so that perf.log can tell the SD card from the AI.
+static float s_save_ms = 0.0f;
+void __real_save_game(const char *orig_filename, const char *save_reason, bool scenario);
+void __wrap_save_game(const char *orig_filename, const char *save_reason, bool scenario)
+{
+    u64 start = svcGetSystemTick();
+    __real_save_game(orig_filename, save_reason, scenario);
+    s_save_ms += (svcGetSystemTick() - start) / CPU_TICKS_PER_MSEC;
+}
+
+float fc3ds_server_take_save_ms(void)
+{
+    float ms = s_save_ms;
+    s_save_ms = 0.0f;
+    return ms;
+}
+
 // APT dispatches hooks on the main thread. fc3ds_server_pause() stops
 // pump() from ever signalling `go` again, but that alone isn't enough: if
 // suspend arrives while the server is mid-step (e.g. inside the FS call in

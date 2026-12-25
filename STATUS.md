@@ -18,6 +18,9 @@ confirmed the same day. So were the end of a game with the scores, HOME on the e
 game from the setup screen, and the way back to the main menu: loading a save after a game, a new game after
 that, HOME in it, and quitting right after leaving.
 
+The animations passed a hardware test the same day: the start menu, turns, sliding panels, and HOME while the other
+players move. Turns did not feel slower with them.
+
 ## Open issues
 
 - **Starting a new game is slow.** v0.3.0 no longer loads Freeciv's default ruleset first
@@ -29,8 +32,7 @@ that, HOME in it, and quitting right after leaving.
 
 Not verified on hardware:
 
-- The animations: the landscape in the start menu, the strip and the banner of a turn, and sliding panels. Check the
-  frame rate, and whether a turn takes longer now that the map is drawn while the other players move.
+- The wider buttons at the right edge with their measured labels, the turn banner on the bottom screen, and `perf.log`.
 - The X button fix on a New 2DS, the console in #1.
 - The start menu text for a missing `dspfirm.cdc`.
 - Whether pinning the server to core 2 improves performance. It runs without hangs, but was never
@@ -67,5 +69,7 @@ order, screen scaling, and anything that depends on having many saves. Treat it 
 - **Fast test game:** hold L+R while tapping New Game (`romfs/dev.serv`: tiny map, one AI, all techs).
 - **Install path:** `sdmc:/3ds/3ds_port.3dsx`, usually sent over FTP with `ftpd`.
 - **Logs:** `sdmc:/freeciv_out.log` and `sdmc:/freeciv_err.log`, overwritten at each launch.
+- **Speed:** `sdmc:/3ds/freeciv/perf.log` (`perf_log.c`): the time of each turn and its autosave, frame rate, CPU and GPU
+  time, and memory. It is written during long turns, on the way to the start menu, and at the end.
 - **Saves:** `sdmc:/3ds/freeciv/saves/`, gzipped text. Comparing saves from before and after a bug has
   located several of them.

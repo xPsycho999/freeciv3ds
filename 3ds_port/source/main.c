@@ -1,3 +1,5 @@
+#include <sys/stat.h>
+#include <malloc.h>
 #include <3ds.h>
 #include <citro2d.h>
 
@@ -9,6 +11,7 @@
 #include "fc3ds_server.h"
 #include "menu_scene.h"
 #include "options.h"
+#include "perf_log.h"
 #include "render.h"
 #include "render_iso.h"
 #include "ui_anim.h"
@@ -72,6 +75,7 @@ UiState ui = UI_START;
 static bool s_fanfare_played = false;
 static bool s_was_busy = false;
 static uint32_t s_busy_start = 0;
+static int s_logged_turn = 0; // 0: no game yet
 
 // C2D_SceneSize() wants the framebuffer's own portrait size (240 wide) plus
 // tilt=true. The landscape size gives a wrongly scaled picture on hardware.
@@ -131,6 +135,26 @@ static void draw_game(C3D_RenderTarget *top, C3D_RenderTarget *bottom, bool busy
     C3D_FrameEnd(0);
 }
 
+// The engine has finished what it did. For perf.log.
+static void log_step(void)
+{
+    char what[32];
+    int turn = get_game_turn();
+    if (s_logged_turn == 0) {
+        snprintf(what, sizeof(what), "start of the game");
+    } else if (turn != s_logged_turn) {
+        snprintf(what, sizeof(what), "turn %d", turn);
+    } else {
+        snprintf(what, sizeof(what), ui.saving ? "save" : "command");
+    }
+    perf_step(what, fc3ds_server_take_save_ms());
+    if (turn != s_logged_turn) {
+        perf_printf("  memory: %u KB of the heap used, %lu KB linear free",
+                    (unsigned)mallinfo().uordblks / 1024, (unsigned long)linearSpaceFree() / 1024);
+    }
+    s_logged_turn = turn;
+}
+
 // Everything but drawing. Returns whether the server is in the middle of a step.
 static bool run_game_frame(u32 kDown, u32 kHeld)
 {
@@ -152,6 +176,12 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
     if (busy && !s_was_busy) {
         s_busy_start = ui_anim_frame();
     }
+    if (busy && ui_anim_frame() - s_busy_start == UI_ANIM_STRIP_DELAY) {
+        // A long step, so probably a turn: nobody notices the slow SD card now.
+        perf_summary();
+        perf_save();
+    }
+    if (!busy && s_was_busy) log_step();
     s_was_busy = busy;
     if (!busy) {
         ui.saving = false;
@@ -187,6 +217,10 @@ static void leave_game(void)
     menu_reset();
     s_fanfare_played = false;
     s_was_busy = false;
+    s_logged_turn = 0;
+    perf_summary();
+    perf_printf("back to the start menu");
+    perf_save();
 }
 
 int main(int argc, char* argv[])
@@ -211,6 +245,10 @@ int main(int argc, char* argv[])
         printf("New3DS detected: clock speedup enabled\n");
     }
     fflush(stdout);
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/freeciv", 0777);
+    perf_start("sdmc:/3ds/freeciv");
+    perf_printf("built %s %s, %s 3DS", __DATE__, __TIME__, isNew3DS ? "New" : "old");
 
     // Initialize graphics
     gfxInitDefault();
@@ -257,7 +295,14 @@ int main(int argc, char* argv[])
     init_freeciv(isNew3DS);
 
     bool in_game = false;
+    PerfKind kind = PERF_MENU;
+    float logic_ms = 0.0f;
+    u64 last = svcGetSystemTick();
     while (aptMainLoop()) {
+        u64 now = svcGetSystemTick();
+        perf_frame(kind, (now - last) / CPU_TICKS_PER_MSEC,
+                   logic_ms + C3D_GetProcessingTime(), C3D_GetDrawingTime());
+        last = now;
         ui_anim_tick();
         hidScanInput();
         u32 kDown = hidKeysDown();
@@ -267,6 +312,8 @@ int main(int argc, char* argv[])
         }
         if (!in_game) {
             in_game = menu_input(kDown, kHeld);
+            kind = PERF_MENU;
+            logic_ms = (svcGetSystemTick() - now) / CPU_TICKS_PER_MSEC;
             draw_menu(top, bottom, audio_status);
         } else {
             bool busy = run_game_frame(kDown, kHeld);
@@ -275,6 +322,8 @@ int main(int argc, char* argv[])
                 in_game = false;
                 continue; // drawing would read the game
             }
+            kind = busy ? PERF_BUSY : ui.mode == UI_MAP ? PERF_MAP : PERF_PANEL;
+            logic_ms = (svcGetSystemTick() - now) / CPU_TICKS_PER_MSEC;
             draw_game(top, bottom, busy);
         }
     }
@@ -288,6 +337,9 @@ int main(int argc, char* argv[])
     // server thread's own exit() into threadExit(). Then the normal return
     // does a clean libctru shutdown (proper APT close handshake), which
     // returns to the Homebrew Launcher without a crash or hang.
+    perf_summary();
+    perf_printf("end");
+    perf_save();
     fc3ds_server_shutdown();
 
     render_deinit();
