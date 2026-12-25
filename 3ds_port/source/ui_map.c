@@ -5,8 +5,10 @@
 
 #include "fc3ds_server.h"
 #include "game_loop.h"
+#include "map_anim.h"
 #include "options.h"
 #include "render.h"
+#include "render_anim.h"
 #include "render_iso.h"
 #include "ui_anim.h"
 #include "view.h"
@@ -35,6 +37,8 @@ static int          s_goto_x = -1, s_goto_y = -1; // unit_id's destination, -1 i
 static GameResult   s_result;
 static GameEndState s_shown_result = GAME_RUNNING;
 static int          s_last_turn = 0;
+static int          s_pov_idx = -1;      // for map_anim.c, once the player exists
+static ViewMode     s_anim_view = VIEW_ISO; // the view that the animations were made for
 static uint32_t     s_banner_start = 0;
 static bool         s_banner_active = false;
 static char         s_turn_banner[64] = "";
@@ -208,6 +212,13 @@ void map_draw_toast(void)
 void map_tick(bool busy)
 {
     if (s_toast_frames > 0) s_toast_frames--;
+    // Also while the server is busy: the engine sends the moves and fights as they
+    // happen. A panel on top takes them and drops them.
+    if (g_view != s_anim_view) {
+        s_anim_view = g_view;
+        map_anim_reset();
+    }
+    map_anim_tick(g_options.anim_on, ui.mode == UI_MAP, render_anim_hooks());
     if (busy) {
         return;
     }
@@ -429,6 +440,8 @@ void map_reset(void)
     s_last_turn = 0;
     s_banner_active = false;
     s_turn_banner[0] = '\0';
+    s_pov_idx = -1;
+    map_anim_reset();
     city_panel_reset();
 }
 
@@ -450,6 +463,14 @@ void map_refresh(void)
 
     center_on_first_unit();
     log_pov_once();
+    int map_w = 0, map_h = 0;
+    get_map_dimensions(&map_w, &map_h);
+    if (s_pov_idx < 0 && get_game_turn() > 0) {
+        char name[48];
+        bool ai = false;
+        get_pov_summary(name, sizeof(name), &ai, &s_pov_idx);
+    }
+    map_anim_set_world(map_w, map_h, map_wraps_x(), map_wraps_y(), s_pov_idx);
 
     s_have_sel = ui.sel_x >= 0;
     if (s_have_sel) {

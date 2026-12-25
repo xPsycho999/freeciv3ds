@@ -4,7 +4,9 @@
 #include <string.h>
 
 #include "iso_sprites.h"
+#include "map_anim.h"
 #include "render.h"
+#include "render_anim.h"
 #include "view.h"
 
 static void draw(C2D_SpriteSheet sheet, int idx, int x, int y, const C2D_ImageTint *tint)
@@ -434,6 +436,24 @@ static void draw_unit(const IsoTile *t)
     draw_flag(t->sx + 10, t->sy - 4, t->info.unit_owner);
 }
 
+// The same as draw_unit(), at a place between two tiles and maybe fading.
+void iso_anim_unit(const MapDraw *d)
+{
+    const IsoUnitSprite *u = unit_sprite(d->name);
+    C2D_Image img = C2D_SpriteSheetGetImage(g_isoObjects, u->index);
+    int bx = (int)(d->x + 0.5f), by = (int)(d->y + 0.5f);
+    C2D_ImageTint tint;
+    C2D_AlphaImageTint(&tint, d->alpha);
+    C2D_DrawImageAt(img, bx + (ISO_TILE_W - img.subtex->width) / 2 + u->dx,
+                    by + ISO_TILE_H - img.subtex->height + u->dy, ANIM_Z_UNIT,
+                    d->alpha < 1.0f ? &tint : NULL, 1.0f, 1.0f);
+    u32 black = render_anim_alpha(C2D_Color32(0, 0, 0, 0xFF), d->alpha);
+    int fx = bx + 10, fy = by - 4;
+    C2D_DrawRectSolid(fx, fy, ANIM_Z_FLAG, 11, 8, black);
+    C2D_DrawRectSolid(fx + 1, fy + 1, ANIM_Z_FLAG + 0.001f, 9, 6, render_anim_alpha(owner_color(d->owner), d->alpha));
+    C2D_DrawRectSolid(fx, fy + 8, ANIM_Z_FLAG, 2, 6, black);
+}
+
 void iso_draw_pieces(const IsoTile *tiles, int n, int sel_x, int sel_y, int goto_x, int goto_y)
 {
     init_text();
@@ -442,6 +462,13 @@ void iso_draw_pieces(const IsoTile *tiles, int n, int sel_x, int sel_y, int goto
         const TileInfo *info = &t->info;
         bool city = info->city_owner >= 0;
         bool unit = !city && info->visibility == 2 && info->unit_owner >= 0;
+        // A unit that an animation draws itself is not drawn here too.
+        int units = info->num_units;
+        if (unit && map_anim_active()) {
+            bool show_top;
+            units = map_anim_units_left(info->num_units, info->unit_id, &show_top);
+            unit = show_top;
+        }
 
         if (t->x == sel_x && t->y == sel_y) {
             draw_object(ISO_SELECT, t);
@@ -456,9 +483,9 @@ void iso_draw_pieces(const IsoTile *tiles, int n, int sel_x, int sel_y, int goto
             C2D_PlainImageTint(&fog, C2D_Color32(0, 0, 0, 0xFF), 0.4f);
             draw_tall(ISO_FORTRESS_FG, t, info->visibility == 1 ? &fog : NULL);
         }
-        if (unit && info->num_units > 1) {
+        if (unit && units > 1) {
             // Beside the flag: a city name one row up ends above this.
-            draw_count(info->num_units, t->sx + 22, t->sy - 5);
+            draw_count(units, t->sx + 22, t->sy - 5);
         }
         if (t->x == goto_x && t->y == goto_y) {
             draw_object(ISO_GOTO, t);

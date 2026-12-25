@@ -5,6 +5,8 @@
 #include "menu_scene.h"
 #include "minimap_frame.h"
 #include "options.h"
+#include "map_anim.h"
+#include "render_anim.h"
 #include "render_iso.h"
 #include "sprites.h"
 #include "ui_anim.h"
@@ -498,6 +500,7 @@ static void update_minimap_slice(int rows_per_frame)
 // Cached snapshots for busy-frame redraws so nothing reads Freeciv state.
 #define OH_MAX_TILES (14 * 11)
 typedef struct {
+    int x, y; // the map tile, for the edits of map_anim.c
     int draw_x, draw_y;
     bool is_sel, is_goto;
     TileInfo info;
@@ -525,6 +528,7 @@ typedef struct {
 } TopCache;
 
 static OverheadCache s_oh_cache;
+static int s_oh_cam_x, s_oh_cam_y; // of the cached frame
 static TopCache s_top_cache;
 
 void render_forget_map(void)
@@ -1030,7 +1034,7 @@ static void draw_tile_entities(const TileInfo *info, int draw_x, int draw_y)
                         draw_x, draw_y, 0.6f, NULL, 1.0f, 1.0f);
         C2D_DrawRectSolid(draw_x + 11, draw_y - 3, 0.65f, 8, 5,
                           owner_color(info->city_owner));
-    } else if (info->unit_owner >= 0) {
+    } else if (info->unit_owner >= 0 && !(map_anim_active() && map_anim_hides(info->unit_id))) {
         int sprite_idx = get_unit_sprite(info->unit_name);
         C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprite_idx),
                         draw_x, draw_y, 0.6f, NULL, 1.0f, 1.0f);
@@ -1185,12 +1189,44 @@ bool render_bottom_has_cache(void)
     return s_oh_cache.valid;
 }
 
+// What map_anim.c draws in the overhead view: the unit sprite of d.
+static void draw_anim_unit(const MapDraw *d)
+{
+    float x = (float)(int)(d->x + 0.5f), y = (float)(int)(d->y + 0.5f);
+    C2D_ImageTint tint;
+    C2D_AlphaImageTint(&tint, d->alpha);
+    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, get_unit_sprite(d->name)),
+                    x, y, ANIM_Z_UNIT, d->alpha < 1.0f ? &tint : NULL, 1.0f, 1.0f);
+    C2D_DrawRectSolid(x + 11, y - 3, ANIM_Z_FLAG, 8, 5, render_anim_alpha(owner_color(d->owner), d->alpha));
+}
+
+int render_bottom_probe(int x, int y)
+{
+    for (int i = 0; i < s_oh_cache.count; i++) {
+        if (s_oh_cache.tiles[i].x == x && s_oh_cache.tiles[i].y == y) {
+            return s_oh_cache.tiles[i].info.visibility;
+        }
+    }
+    return 0;
+}
+
+void render_bottom_cache_edit(const MapEdit *e)
+{
+    for (int i = 0; i < s_oh_cache.count; i++) {
+        if (s_oh_cache.tiles[i].x == e->x && s_oh_cache.tiles[i].y == e->y) {
+            map_edit_apply(&s_oh_cache.tiles[i].info, e);
+            return;
+        }
+    }
+}
+
 void render_bottom_screen_cached(void)
 {
     if (!g_spriteSheet || !s_oh_cache.valid) return;
     for (int i = 0; i < s_oh_cache.count; i++) {
         draw_overhead_cached_tile(&s_oh_cache.tiles[i]);
     }
+    render_anim_draw(s_oh_cam_x, s_oh_cam_y, draw_anim_unit);
 }
 
 void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_id,
@@ -1233,6 +1269,8 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
 
             OverheadCachedTile slot;
             memset(&slot, 0, sizeof(slot));
+            slot.x = x;
+            slot.y = y;
             slot.draw_x = draw_x;
             slot.draw_y = draw_y;
             slot.is_sel = (x == sel_x && y == sel_y);
@@ -1300,6 +1338,9 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
             draw_overhead_cached_tile(&slot);
         }
     }
+    s_oh_cam_x = cam_x;
+    s_oh_cam_y = cam_y;
+    render_anim_draw(cam_x, cam_y, draw_anim_unit);
 
     (void)touch_px; (void)touch_py;
 }

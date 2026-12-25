@@ -4,6 +4,7 @@
 #include <citro2d.h>
 #include "audio.h"
 #include "game_loop.h"
+#include "map_anim.h"
 #include "newgame.h"
 
 extern C2D_SpriteSheet g_spriteSheet;
@@ -42,6 +43,10 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
 // Redraws the last overhead map frame without reading game state.
 void render_bottom_screen_cached(void);
 bool render_bottom_has_cache(void);
+// For map_anim.c: the visibility of a tile in that cache (0 if it is not there), and
+// a change to it, so that a busy turn can move units on the cached map.
+int render_bottom_probe(int x, int y);
+void render_bottom_cache_edit(const MapEdit *e);
 
 // Which headline render_processing_overlay() shows - the server-thread step
 // that's making the app "busy" this frame. PROC_SAVING exists because an

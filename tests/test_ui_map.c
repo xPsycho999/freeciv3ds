@@ -8,6 +8,7 @@
 #include "game_loop.h"
 #include "options.h"
 #include "render.h"
+#include "render_anim.h"
 #include "render_iso.h"
 #include "ui.h"
 #include "view.h"
@@ -67,6 +68,8 @@ bool render_iso_has_cache(void) { return false; }
 bool render_iso_ready(void) { return true; }
 void render_bottom_screen_cached(void) {}
 bool render_bottom_has_cache(void) { return false; }
+bool freeciv_take_unit_event(UnitEvent *out) { return false; }
+const MapAnimHooks *render_anim_hooks(void) { return NULL; }
 void render_top_screen_cached(void) {}
 void render_turn_banner(const char *text, uint32_t start, bool animate) {}
 void render_toast(const char *text) {}

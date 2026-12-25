@@ -11,10 +11,12 @@
 #include "fc3ds_server.h"
 #include "game_loop.h"
 #include "iso_sprites.h"
+#include "map_anim.h"
 #include "menu_scene.h"
 #include "newgame.h"
 #include "options.h"
 #include "render.h"
+#include "render_anim.h"
 #include "render_iso.h"
 #include "render_spaceship.h"
 #include "ui.h"
@@ -59,9 +61,12 @@ bool C2D_DrawImageAt(C2D_Image img, float x, float y, float depth,
 static float s_min_rect_y, s_max_rect_x;       // reset by the tests that use them
 static float s_text_w = 40.0f;                 // width of every text at scale 1
 static float s_min_text_x, s_max_text_x;
+static u32 s_probe_rgb;       // counts the rects of this colour: a unit's flag
+static int s_probe_hits;
 bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, u32 color)
 {
     s_drawn_rects++;
+    if (s_probe_rgb && (color & 0xFFFFFF) == s_probe_rgb) s_probe_hits++;
     if (x < s_min_rect_x) s_min_rect_x = x;
     if (y < s_min_rect_y) s_min_rect_y = y;
     if (x + w > s_max_rect_x) s_max_rect_x = x + w;
@@ -180,6 +185,18 @@ bool has_road_at(int x, int y)
 }
 bool has_rail_at(int x, int y) { note_game_read("has_rail_at"); return false; }
 bool has_maglev_at(int x, int y) { note_game_read("has_maglev_at"); return false; }
+// The units of the animation tests. The game state, as the server leaves it.
+static struct { int id, owner, x, y; } s_units[2];
+// What the server tells about moves and fights.
+static UnitEvent s_events[8];
+static int s_ev_head, s_ev_tail;
+bool freeciv_take_unit_event(UnitEvent *out)
+{
+    if (s_ev_tail == s_ev_head) return false;
+    *out = s_events[s_ev_tail++];
+    return true;
+}
+
 void get_tile_info(int x, int y, TileInfo *out)
 {
     note_game_read("get_tile_info");
@@ -203,6 +220,14 @@ void get_tile_info(int x, int y, TileInfo *out)
         out->unit_owner = 0;
         out->num_units = 1;
         strcpy(out->unit_name, "Warriors");
+    }
+    for (int i = 0; i < 2; i++) {
+        if (s_units[i].id && s_units[i].x == x && s_units[i].y == y) {
+            out->unit_owner = s_units[i].owner;
+            out->unit_id = s_units[i].id;
+            out->num_units = 1;
+            strcpy(out->unit_name, "Warriors");
+        }
     }
 }
 void get_minimap_tile_info(int x, int y, MinimapTileInfo *out)
@@ -590,12 +615,156 @@ static void test_turn_banner_place(void)
     render_deinit();
 }
 
+// --- Units that glide and fights, in the busy frames and the live ones --------
+
+static void draw_bottom(bool live)
+{
+    s_drawn_images = s_drawn_rects = s_drawn_texts = 0;
+    int cx, cy;
+    view_center_camera(9, 9, &cx, &cy);
+    if (live) {
+        if (g_view == VIEW_ISO) render_iso_map(cx, cy, -1, -1, -1, -1, -1);
+        else render_bottom_screen(cx, cy, -1, -1, -1, -1, -1, -1, -1);
+    } else {
+        if (g_view == VIEW_ISO) render_iso_draw_cached();
+        else render_bottom_screen_cached();
+    }
+}
+
+static int flags_of(int owner)
+{
+    s_probe_rgb = owner_color(owner) & 0xFFFFFF;
+    s_probe_hits = 0;
+    return 0;
+}
+
+static void anim_frame(bool anim_on, bool busy)
+{
+    s_busy = busy;
+    s_busy_reads = 0;
+    s_first_bad_fn = NULL;
+    ui_anim_tick();
+    map_anim_tick(anim_on, true, render_anim_hooks());
+}
+
+static void test_map_anim_views(ViewMode view)
+{
+    const char *name = view == VIEW_ISO ? "iso" : "overhead";
+    g_view = view;
+    g_options.anim_on = true;
+    const int mine = 3, theirs = 4;
+
+    // A move of the player's unit, with the server busy for the first frames.
+    for (int busy_frames = 0; busy_frames <= 40; busy_frames += 4) {
+        map_anim_reset();
+        map_anim_set_world(16, 16, true, true, mine);
+        ui_anim_set_frame(5000);
+        s_ev_head = s_ev_tail = 0;
+        s_units[0].id = 42; s_units[0].owner = mine; s_units[0].x = 8; s_units[0].y = 9;
+        s_units[1].id = 0;
+        s_busy = false;
+        draw_bottom(true);
+        flags_of(mine);
+        draw_bottom(true);
+        CHECK(s_probe_hits == 1, "%s: the unit is drawn once at rest (%d)", name, s_probe_hits);
+        draw_bottom(true); // for the cache of the busy frames
+
+        s_units[0].x = 9; // the game has moved it
+        s_events[s_ev_head++] = (UnitEvent){ .type = UNIT_EVENT_MOVE, .to_x = 9, .to_y = 9,
+            .unit = { .id = 42, .owner = mine, .x = 8, .y = 9, .hp = 10, .name = "Warriors" } };
+        int bad = 0, reads = 0;
+        for (int f = 0; f < 16; f++) {
+            bool busy = f < busy_frames;
+            anim_frame(true, busy);
+            flags_of(mine);
+            if (!busy) {
+                s_busy = false;
+                draw_bottom(true);
+            } else {
+                draw_bottom(false);
+            }
+            if (s_probe_hits != 1) bad++;
+            reads += s_busy_reads;
+        }
+        CHECK(bad == 0, "%s: busy %d frames: the unit is drawn once in each frame (wrong in %d)", name, busy_frames, bad);
+        CHECK(reads == 0, "%s: busy frames with animations read the game (%d)", name, reads);
+        CHECK(!map_anim_active(), "%s: the move is over", name);
+    }
+
+    // A fight that the player wins, while the server is busy.
+    map_anim_reset();
+    map_anim_set_world(16, 16, true, true, mine);
+    ui_anim_set_frame(6000);
+    s_units[0].id = 42; s_units[0].owner = mine; s_units[0].x = 8; s_units[0].y = 9;
+    s_units[1].id = 43; s_units[1].owner = theirs; s_units[1].x = 9; s_units[1].y = 9;
+    s_ev_head = s_ev_tail = 0;
+    s_busy = false;
+    draw_bottom(true);
+    draw_bottom(true);
+    int baseline = s_drawn_images + s_drawn_rects + s_drawn_texts;
+    int baseline_texts = s_drawn_texts;
+    s_events[s_ev_head++] = (UnitEvent){ .type = UNIT_EVENT_COMBAT,
+        .unit = { .id = 42, .owner = mine, .x = 8, .y = 9, .hp = 7, .name = "Legion" },
+        .defender = { .id = 43, .owner = theirs, .x = 9, .y = 9, .hp = 0, .name = "Phalanx" } };
+    int attacker_bad = 0, loser_bad = 0, max_extra = 0, label_frames = 0, reads = 0;
+    for (int f = 0; f < 60; f++) {
+        anim_frame(true, true);
+        flags_of(mine);
+        draw_bottom(false);
+        if (s_probe_hits != 1) attacker_bad++;
+        int total = s_drawn_images + s_drawn_rects + s_drawn_texts;
+        flags_of(theirs);
+        draw_bottom(false);
+        int expect = f < MAP_ANIM_HIT_FRAME + MAP_ANIM_FADE_FRAMES ? 1 : 0;
+        if (s_probe_hits != expect) loser_bad++;
+        if (total - baseline > max_extra) max_extra = total - baseline;
+        if (s_drawn_texts > baseline_texts) label_frames++;
+        reads += s_busy_reads;
+    }
+    CHECK(attacker_bad == 0, "%s: the winner is drawn once in each frame (%d wrong)", name, attacker_bad);
+    CHECK(loser_bad == 0, "%s: the loser is drawn until it has faded and not again (%d wrong)", name, loser_bad);
+    CHECK(max_extra <= ANIM_MAX_OBJECTS, "%s: a fight draws %d more than the map alone", name, max_extra);
+    CHECK(label_frames >= 38 && label_frames <= 46, "%s: the label shows for %d frames", name, label_frames);
+    CHECK(reads == 0, "%s: a fight in the busy frames reads the game (%d)", name, reads);
+
+    // Animations off: the unit is where it is, and the label shows.
+    map_anim_reset();
+    map_anim_set_world(16, 16, true, true, mine);
+    s_units[0].id = 42; s_units[0].owner = mine; s_units[0].x = 8; s_units[0].y = 9;
+    s_units[1].id = 43; s_units[1].owner = theirs; s_units[1].x = 9; s_units[1].y = 9;
+    s_busy = false;
+    draw_bottom(true);
+    draw_bottom(true);
+    s_events[s_ev_head++] = (UnitEvent){ .type = UNIT_EVENT_COMBAT,
+        .unit = { .id = 42, .owner = mine, .x = 8, .y = 9, .hp = 7, .name = "Legion" },
+        .defender = { .id = 43, .owner = theirs, .x = 9, .y = 9, .hp = 0, .name = "Phalanx" } };
+    anim_frame(false, true);
+    flags_of(theirs);
+    draw_bottom(false);
+    CHECK(s_probe_hits == 0, "%s: with animations off the loser is gone at once", name);
+    CHECK(s_drawn_texts > baseline_texts, "%s: and the label shows", name);
+    s_units[0].id = s_units[1].id = 0;
+}
+
+static void test_map_anim(void)
+{
+    render_init();
+    g_spriteSheet = &s_dummy_sheet;
+    g_isoTerrain = &s_dummy_sheet;
+    g_isoObjects = &s_dummy_sheet;
+    test_map_anim_views(VIEW_ISO);
+    test_map_anim_views(VIEW_OVERHEAD);
+    s_probe_rgb = 0;
+    render_deinit();
+}
+
 int main(void)
 {
     test_easing();
     test_menu_scene();
     test_input_during_slide();
     test_busy_reads_nothing();
+    test_map_anim();
     test_action_bar_labels_fit();
     test_options_labels_fit();
     test_turn_banner_place();

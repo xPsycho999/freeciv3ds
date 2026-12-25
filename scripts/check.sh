@@ -29,19 +29,19 @@ gcc -g -O1 -Wall -Itests/preview -I3ds_port/source tests/test_map_anim.c 3ds_por
     3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_map_anim"
 gcc -g -O1 -Wall -I3ds_port/source tests/test_perf.c 3ds_port/source/perf_log.c -o "$OUT/test_perf"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
+    3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_unit_menu.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
+    3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
     3ds_port/source/ui_spaceship.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_unit_menu"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_newgame.c \
     3ds_port/source/ui_menu.c 3ds_port/source/ui_anim.c 3ds_port/source/newgame.c -o "$OUT/test_newgame"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_scores.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
+    3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
     3ds_port/source/ui_spaceship.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_scores"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_city_ui.c \
     3ds_port/source/ui_city.c 3ds_port/source/view.c -o "$OUT/test_city_ui"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_spaceship.c \
-    3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
+    3ds_port/source/map_anim.c 3ds_port/source/ui_map.c 3ds_port/source/ui_city.c 3ds_port/source/ui_panels.c \
     3ds_port/source/ui_spaceship.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_spaceship"
 python3 tests/preview/gen.py 3ds_port/gfx "$FC/data/themes/gui-sdl2/human/DejaVuSans.ttf" "$OUT"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I"$OUT" -I3ds_port/source tests/test_anim.c \
@@ -49,7 +49,7 @@ gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I"$OUT" -I3ds_port/source t
     3ds_port/source/newgame.c 3ds_port/source/options.c 3ds_port/source/view.c \
     3ds_port/source/render.c 3ds_port/source/render_city.c 3ds_port/source/render_spaceship.c \
     3ds_port/source/render_iso.c 3ds_port/source/render_iso_terrain.c \
-    3ds_port/source/render_iso_objects.c -lm -o "$OUT/test_anim"
+    3ds_port/source/render_iso_objects.c 3ds_port/source/render_anim.c 3ds_port/source/map_anim.c -lm -o "$OUT/test_anim"
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c 3ds_port/source/newgame.c -o "$OUT/newgame.o"
