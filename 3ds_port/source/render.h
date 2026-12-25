@@ -274,4 +274,11 @@ typedef struct {
 void render_options_top(void);
 void render_options_panel(const OptionLine *lines, int n);
 
+// ---- Unit action menu (bottom screen, PANEL_* list layout) ----
+// Top screen reuses map_draw_top().
+void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,
+                            int scroll, int selected);
+// Shares the diplomacy stage-3 Yes/No layout (DIPLO_YESNO_*).
+void render_unit_menu_ask(const char *question, const char *note);
+
 #endif // RENDER_H
