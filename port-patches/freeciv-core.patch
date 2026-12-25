@@ -333,10 +333,10 @@ index 6eae94b..0eddcdb 100644
      game.info.is_new_game = TRUE;
    } while (TRUE);
 diff --git a/server/unithand.c b/server/unithand.c
-index 015749b..6594bbe 100644
+index 015749b..3a6cb2c 100644
 --- a/server/unithand.c
 +++ b/server/unithand.c
-@@ -4538,6 +4538,16 @@ static void see_combat(struct unit *pattacker, struct unit *pdefender)
+@@ -4538,6 +4538,22 @@ static void see_combat(struct unit *pattacker, struct unit *pdefender)
  static void send_combat(struct unit *pattacker, struct unit *pdefender,
                          int att_veteran, int def_veteran, int bombard)
  {
@@ -350,11 +350,17 @@ index 015749b..6594bbe 100644
 +    fc3ds_queue_audio_event(1001, utype_index(pattacker->utype), utype_index(pdefender->utype));
 +  }
 +#endif
++#if defined(__3DS__) || defined(FC3DS_TEST)
++  /* 3DS: shows the fight on the map, see 3ds_port/source/game_loop.c. The
++   * loser has 0 hit points here, but is still on its tile. */
++  extern void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender);
++  freeciv3ds_on_combat(pattacker, pdefender);
++#endif
    struct packet_unit_combat_info combat;
  
    combat.attacker_unit_id = pattacker->id;
 diff --git a/server/unittools.c b/server/unittools.c
-index bb1b21b..3c2c769 100644
+index bb1b21b..e65f695 100644
 --- a/server/unittools.c
 +++ b/server/unittools.c
 @@ -3700,6 +3700,13 @@ static void wakeup_neighbor_sentries(struct unit *punit)
@@ -371,7 +377,7 @@ index bb1b21b..3c2c769 100644
        }
      } unit_list_iterate_end;
    } square_iterate_end;
-@@ -4286,6 +4293,15 @@ bool unit_move(struct unit *punit, struct tile *pdesttile, int move_cost,
+@@ -4286,6 +4293,21 @@ bool unit_move(struct unit *punit, struct tile *pdesttile, int move_cost,
    /* Wakeup units and make contact. */
    if (unit_lives) {
      wakeup_neighbor_sentries(punit);
@@ -383,6 +389,12 @@ index bb1b21b..3c2c769 100644
 +      extern Unit_type_id utype_index(const struct unit_type *punittype);
 +      fc3ds_queue_audio_event(1002, utype_index(punit->utype), 0);
 +    }
++#endif
++#if defined(__3DS__) || defined(FC3DS_TEST)
++    /* 3DS: shows the move on the map, see 3ds_port/source/game_loop.c. */
++    extern void freeciv3ds_on_unit_move(struct unit *moved, struct tile *from,
++                                        struct tile *to);
++    freeciv3ds_on_unit_move(punit, psrctile, pdesttile);
 +#endif
    }
  

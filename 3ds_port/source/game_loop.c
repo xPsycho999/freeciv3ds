@@ -21,6 +21,7 @@
 #include "stdinhand.h"
 #include "extras.h"
 #include "unithand.h"
+#include "maphand.h"
 #include "unittools.h"
 #include "actions.h"
 #include "citytools.h"
@@ -2450,6 +2451,79 @@ void get_tile_details(int x, int y, TileDetails *out)
     out->food = city_tile_output(NULL, ptile, FALSE, O_FOOD);
     out->shields = city_tile_output(NULL, ptile, FALSE, O_SHIELD);
     out->trade = city_tile_output(NULL, ptile, FALSE, O_TRADE);
+}
+
+// --- Moves and fights on the map ---------------------------------------------
+// Written on the server thread by the hooks below, read on the main thread at the
+// same time. Each index is changed by one side only, as in audio.c.
+#define MAP_EVENTS 64
+static MapEvent s_map_events[MAP_EVENTS];
+static volatile int s_map_event_head, s_map_event_tail;
+
+static MapEvent *new_map_event(void)
+{
+    if ((s_map_event_head + 1) % MAP_EVENTS == s_map_event_tail) {
+        return NULL;
+    }
+    MapEvent *ev = &s_map_events[s_map_event_head];
+    memset(ev, 0, sizeof(*ev));
+    return ev;
+}
+
+static void send_map_event(void)
+{
+    __sync_synchronize(); // the event before the index
+    s_map_event_head = (s_map_event_head + 1) % MAP_EVENTS;
+}
+
+bool freeciv_take_map_event(MapEvent *out)
+{
+    if (s_map_event_tail == s_map_event_head) {
+        return false;
+    }
+    __sync_synchronize();
+    *out = s_map_events[s_map_event_tail];
+    __sync_synchronize();
+    s_map_event_tail = (s_map_event_tail + 1) % MAP_EVENTS;
+    return true;
+}
+
+static void fill_event_unit(MapEventUnit *out, const struct unit *punit, const struct tile *ptile)
+{
+    out->id = punit->id;
+    out->owner = player_index(unit_owner(punit));
+    out->hp = punit->hp;
+    index_to_native_pos(&out->x, &out->y, tile_index(ptile));
+    fc_strlcpy(out->name, unit_rule_name(punit), sizeof(out->name));
+}
+
+// Called from server/unittools.c and unithand.c, see port-patches/.
+void freeciv3ds_on_unit_move(struct unit *punit, struct tile *from, struct tile *to)
+{
+    struct player *pov = get_pov_player();
+    MapEvent *ev;
+    if (!pov || !can_player_see_unit(pov, punit) || !(ev = new_map_event())) {
+        return;
+    }
+    ev->type = MAP_EVENT_MOVE;
+    fill_event_unit(&ev->unit, punit, from);
+    index_to_native_pos(&ev->to_x, &ev->to_y, tile_index(to));
+    send_map_event();
+}
+
+void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender)
+{
+    struct player *pov = get_pov_player();
+    MapEvent *ev;
+    if (!pov || (!map_is_known_and_seen(unit_tile(attacker), pov, V_MAIN)
+                 && !map_is_known_and_seen(unit_tile(defender), pov, V_MAIN))
+        || !(ev = new_map_event())) {
+        return;
+    }
+    ev->type = MAP_EVENT_COMBAT;
+    fill_event_unit(&ev->unit, attacker, unit_tile(attacker));
+    fill_event_unit(&ev->defender, defender, unit_tile(defender));
+    send_map_event();
 }
 
 // --- Message log ------------------------------------------------------------

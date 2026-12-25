@@ -367,6 +367,64 @@ static void test_move_busy_units(struct player *pov)
     }
 }
 
+// What the animations on the map are made of.
+static void test_map_events(struct player *pov)
+{
+    MapEvent ev;
+    while (freeciv_take_map_event(&ev)) {}
+
+    struct tile *from = workable_tile();
+    struct unit *punit = from ? create_unit(pov, from, unit_type_by_rule_name("Horsemen"), 0, 0, -1) : NULL;
+    CHECK(punit != NULL, "no unit for the map events");
+    if (!punit) {
+        return;
+    }
+    char notice[64];
+    int x, y, id = punit->id;
+    index_to_native_pos(&x, &y, tile_index(from));
+    CHECK(press_dpad(punit, notice, sizeof(notice)), "the Horsemen don't move: %s", notice);
+    int to_x, to_y;
+    index_to_native_pos(&to_x, &to_y, tile_index(unit_tile(punit)));
+    CHECK(freeciv_take_map_event(&ev) && ev.type == MAP_EVENT_MOVE, "a move makes no event");
+    CHECK(ev.unit.id == id && ev.unit.owner == player_index(pov) && !strcmp(ev.unit.name, "Horsemen"),
+          "the event is about %d %s of %d", ev.unit.id, ev.unit.name, ev.unit.owner);
+    CHECK(ev.unit.x == x && ev.unit.y == y && ev.to_x == to_x && ev.to_y == to_y,
+          "the event goes from %d,%d to %d,%d", ev.unit.x, ev.unit.y, ev.to_x, ev.to_y);
+    CHECK(!freeciv_take_map_event(&ev), "one move makes two events");
+
+    // A fight: the attacker, the defender, and who is left.
+    struct player *enemy = NULL;
+    players_iterate(p) {
+        if (p != pov && p->is_alive && !is_barbarian(p)) enemy = p;
+    } players_iterate_end;
+    struct tile *there = NULL;
+    adjc_iterate(&(wld.map), unit_tile(punit), ptile) {
+        if (!there && !is_ocean_tile(ptile) && !tile_city(ptile) && unit_list_size(ptile->units) == 0) there = ptile;
+    } adjc_iterate_end;
+    struct unit *victim = enemy && there ? create_unit(enemy, there, unit_type_by_rule_name("Workers"), 0, 0, -1) : NULL;
+    CHECK(victim != NULL, "nobody to fight");
+    if (victim) {
+        extern void freeciv3ds_on_combat(struct unit *attacker, struct unit *defender);
+        int hp = victim->hp;
+        victim->hp = 0;
+        freeciv3ds_on_combat(punit, victim);
+        victim->hp = hp;
+        index_to_native_pos(&x, &y, tile_index(there));
+        CHECK(freeciv_take_map_event(&ev) && ev.type == MAP_EVENT_COMBAT, "a fight makes no event");
+        CHECK(ev.unit.id == id && ev.unit.hp > 0 && ev.unit.x == to_x && ev.unit.y == to_y, "the attacker is wrong");
+        CHECK(ev.defender.id == victim->id && ev.defender.hp == 0 && ev.defender.x == x && ev.defender.y == y
+              && ev.defender.owner == player_index(enemy) && !strcmp(ev.defender.name, "Workers"),
+              "the defender is wrong");
+        // Too many at once must not overwrite one that is being read.
+        for (int i = 0; i < 1000; i++) freeciv3ds_on_combat(punit, victim);
+        int n = 0;
+        while (freeciv_take_map_event(&ev)) n++;
+        CHECK(n > 10 && n < 1000, "%d of 1000 events are left", n);
+        wipe_unit(victim, ULR_DISBANDED, NULL);
+    }
+    wipe_unit(punit, ULR_DISBANDED, NULL);
+}
+
 // --- Land units on ships -----------------------------------------------------
 // A coast painted on the open map: s_land with an inland strip west of it, two
 // ocean tiles east of it, and a second island behind them.
@@ -3122,6 +3180,7 @@ void freeciv3ds_process_pending_actions(void)
         test_found_city(pov, home, x, y);
         test_city_tiles(pov, home);
         test_move_busy_units(pov);
+        test_map_events(pov);
         test_ships(pov);
         test_declare_war(pov);
         test_city_pages(pov);

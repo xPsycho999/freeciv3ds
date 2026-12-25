@@ -55,6 +55,8 @@ $CC -c tests/test_client.c -o "$OUT/test_client.o"
 # These replace the library's copies, which were built without the hooks.
 $CC -c "$FC/server/sernet.c" -o "$OUT/sernet.o"
 $CC -c "$FC/server/notify.c" -o "$OUT/notify.o"
+$CC -c "$FC/server/unittools.c" -o "$OUT/unittools.o"
+$CC -c "$FC/server/unithand.c" -o "$OUT/unithand.o"
 $CC -c "$FC/server/srv_main.c" -o "$OUT/srv_main.o"
 # libtool adds whatever libraries this machine's Freeciv was configured with.
 (cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -o "$OUT/test_client" "$OUT"/*.o \
