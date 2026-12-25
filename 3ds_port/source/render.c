@@ -1060,6 +1060,11 @@ static const int s_coast_d_sprites[8] = {
     sprites_coast_cell_d000_idx, sprites_coast_cell_d100_idx, sprites_coast_cell_d010_idx, sprites_coast_cell_d110_idx,
     sprites_coast_cell_d001_idx, sprites_coast_cell_d101_idx, sprites_coast_cell_d011_idx, sprites_coast_cell_d111_idx
 };
+// Whole-tile coast "frame" sprite: the main coastline curve, drawn on top of the
+// corner texture fill. Indexed by N|E<<1|S<<2|W<<3, where a bit is 1 if that
+// neighbour is water too (opposite polarity from the corner cells above).
+// Trident also has a "sea foam" layer over this, but its opaque white
+// highlights read as a solid white block at this tile size, so it is skipped.
 static const int s_coast_l1_sprites[16] = {
     sprites_coast_l1_n0e0s0w0_idx, sprites_coast_l1_n1e0s0w0_idx, sprites_coast_l1_n0e1s0w0_idx, sprites_coast_l1_n1e1s0w0_idx,
     sprites_coast_l1_n0e0s1w0_idx, sprites_coast_l1_n1e0s1w0_idx, sprites_coast_l1_n0e1s1w0_idx, sprites_coast_l1_n1e1s1w0_idx,
@@ -1188,6 +1193,10 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
     int map_w = 40, map_h = 40;
     get_map_dimensions(&map_w, &map_h);
 
+    // WRAPX: a column can be visible directly or one wrap over, so draw_x is
+    // mapped into [0, world_w) and pulled to the negative side when that copy is
+    // the one on screen. Without this, a unit or city at the seam looked boxed in
+    // by a false hard border.
     const bool wrapx = map_wraps_x();
     const int world_w = map_w * TILE_PX;
     s_oh_cache.count = 0;

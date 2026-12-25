@@ -173,22 +173,28 @@ void map_toast(const char *text)
     s_toast_frames = TOAST_FRAMES;
 }
 
+static float toast_y_offset(void)
+{
+    if (!g_options.anim_on) {
+        return 0.0f;
+    }
+    int elapsed = TOAST_FRAMES - s_toast_frames;
+    if (elapsed < UI_ANIM_TOAST_IN) {
+        float t = ui_anim_ease_out((float)elapsed / (float)UI_ANIM_TOAST_IN);
+        return -34.0f * (1.0f - t);
+    }
+    if (s_toast_frames < UI_ANIM_TOAST_OUT) {
+        float t = ui_anim_ease_in((float)(UI_ANIM_TOAST_OUT - s_toast_frames)
+                                  / (float)UI_ANIM_TOAST_OUT);
+        return -34.0f * t;
+    }
+    return 0.0f;
+}
+
 void map_draw_toast(void)
 {
     if (s_toast_frames > 0) {
-        float y_off = 0.0f;
-        if (g_options.anim_on) {
-            int elapsed = TOAST_FRAMES - s_toast_frames;
-            if (elapsed < UI_ANIM_TOAST_IN) {
-                float t = ui_anim_ease_out((float)elapsed / (float)UI_ANIM_TOAST_IN);
-                y_off = -34.0f * (1.0f - t);
-            } else if (s_toast_frames < UI_ANIM_TOAST_OUT) {
-                float t = ui_anim_ease_in((float)(UI_ANIM_TOAST_OUT - s_toast_frames)
-                                          / (float)UI_ANIM_TOAST_OUT);
-                y_off = -34.0f * t;
-            }
-        }
-        render_toast_at(s_toast_text, y_off);
+        render_toast_at(s_toast_text, toast_y_offset());
     }
 }
 
@@ -450,31 +456,6 @@ void map_refresh(void)
     }
 }
 
-static float toast_y_offset(void)
-{
-    if (!g_options.anim_on) {
-        return 0.0f;
-    }
-    int elapsed = TOAST_FRAMES - s_toast_frames;
-    if (elapsed < UI_ANIM_TOAST_IN) {
-        float t = ui_anim_ease_out((float)elapsed / (float)UI_ANIM_TOAST_IN);
-        return -34.0f * (1.0f - t);
-    }
-    if (s_toast_frames < UI_ANIM_TOAST_OUT) {
-        float t = ui_anim_ease_in((float)(UI_ANIM_TOAST_OUT - s_toast_frames)
-                                  / (float)UI_ANIM_TOAST_OUT);
-        return -34.0f * t;
-    }
-    return 0.0f;
-}
-
-static void draw_toast_if_active(void)
-{
-    if (s_toast_frames > 0) {
-        render_toast_at(s_toast_text, toast_y_offset());
-    }
-}
-
 void map_draw_top(void)
 {
     render_top_screen(s_have_sel ? &s_sel_info : NULL, &s_hud, ui.sel_x, ui.sel_y, ui.unit_id,
@@ -493,7 +474,7 @@ void map_draw_bottom(void)
                              s_touch_px, s_touch_py, s_goto_x, s_goto_y);
     }
     render_action_bar();
-    draw_toast_if_active();
+    map_draw_toast();
 }
 
 void map_draw_top_cached(void)
@@ -512,5 +493,5 @@ void map_draw_bottom_cached(void)
         render_bottom_screen_cached();
     }
     render_action_bar();
-    draw_toast_if_active();
+    map_draw_toast();
 }
