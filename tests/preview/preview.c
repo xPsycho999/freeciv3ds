@@ -24,12 +24,15 @@
 #include "audio.h"
 #include "game_loop.h"
 #include "government.h"
+#include "menu_scene.h"
+#include "options.h"
 #include "render.h"
 #include "render_iso.h"
 #include "render_spaceship.h"
 #include "spacerace.h"
 #include "spaceship.h"
 #include "ui.h"
+#include "ui_anim.h"
 #include "view.h"
 
 #include "showcase.h"
@@ -41,11 +44,11 @@ extern struct player *get_pov_player(void);
 #define MAX_PANELS 16
 
 static struct {
-    int turns, scale, seed, tile_x, tile_y, city_size;
-    bool reveal, showcase, found_city, has_tile;
+    int turns, scale, seed, tile_x, tile_y, city_size, frame, pressed;
+    bool reveal, showcase, found_city, has_tile, anim_on, has_anim;
     const char *prefix, *panels[MAX_PANELS], *player_name;
     int n_panels;
-} opt = { .turns = -1, .scale = 1, .seed = 1, .found_city = true };
+} opt = { .turns = -1, .scale = 1, .seed = 1, .found_city = true, .pressed = -1, .anim_on = true };
 
 static C3D_RenderTarget *s_top, *s_bottom;
 static bool s_loaded; // from a save
@@ -63,12 +66,55 @@ void fc3ds_server_mark_work_pending(void) {}
 void fc3ds_server_request_end_turn(void) {}
 void fc3ds_server_begin_new_game(bool dev, const NewGameConfig *cfg) {}
 void fc3ds_server_begin_load_game(const char *filename) {}
-bool fc3ds_server_is_busy(void) { return false; }
+static bool s_preview_busy = false;
+bool fc3ds_server_is_busy(void) { return s_preview_busy; }
 
 // --- Drawing ----------------------------------------------------------------
 
 typedef void (*DrawFn)(void);
 static void start_top(void) { menu_draw_top(AUDIO_OK); }
+static void start_top_nosound(void) { menu_draw_top(AUDIO_NO_FIRMWARE); }
+static void start_bot_pressed(void) { render_start_menu_anim(0, g_options.anim_on, opt.pressed); }
+static void loading_top(void)
+{
+    menu_scene_draw_top(g_options.anim_on);
+    render_busy_strip(400, 240, PROC_LOADING, 0, g_options.anim_on);
+}
+static void loading_bot(void)
+{
+    menu_scene_draw_bottom(g_options.anim_on);
+    render_busy_strip(320, 240, PROC_LOADING, 0, g_options.anim_on);
+}
+static ProcessingReason s_busy_reason = PROC_TURN;
+static void busy_top(void)
+{
+    map_draw_top_cached();
+    render_busy_strip(400, 240, s_busy_reason, 0, g_options.anim_on);
+}
+static void busy_bot(void)
+{
+    map_draw_bottom_cached();
+    render_busy_strip(320, 240, s_busy_reason, 0, g_options.anim_on);
+}
+static void banner_top(void)
+{
+    map_draw_top_cached();
+    render_turn_banner("Turn 27 - 2700 BC", 0, g_options.anim_on);
+}
+static void toast_bot(void)
+{
+    map_draw_bottom_cached();
+    float y_off = 0.0f;
+    if (g_options.anim_on) {
+        int e = (int)ui_anim_frame();
+        if (e < UI_ANIM_TOAST_IN) {
+            y_off = -34.0f * (1.0f - ui_anim_ease_out((float)e / (float)UI_ANIM_TOAST_IN));
+        } else if (e >= 90 - UI_ANIM_TOAST_OUT) {
+            y_off = -34.0f * ui_anim_ease_in((float)(e - (90 - UI_ANIM_TOAST_OUT)) / (float)UI_ANIM_TOAST_OUT);
+        }
+    }
+    render_toast_at("Saved", y_off);
+}
 
 // The frame, as draw_game() in main.c draws it.
 static void frame(DrawFn top, DrawFn bottom)
@@ -358,10 +404,57 @@ static bool panel_picture(const char *panel)
         { "government", UI_GOVERNMENT }, { "diplomacy", UI_DIPLOMACY },
         { "messages", UI_MESSAGES }, { "options", UI_OPTIONS },
     };
+    if (!strcmp(panel, "menu-nosound")) {
+        ui_anim_set_frame(0);
+        menu_reset();
+        ui_anim_set_frame((uint32_t)opt.frame);
+        picture("menu-nosound", start_top_nosound, start_bot_pressed);
+        return true;
+    }
+    if (!strcmp(panel, "menu-fallback")) {
+        C2D_SpriteSheet t = g_isoTerrain, o = g_isoObjects;
+        g_isoTerrain = g_isoObjects = NULL;
+        ui_anim_set_frame(0);
+        menu_reset();
+        ui_anim_set_frame((uint32_t)opt.frame);
+        picture("menu-fallback", start_top, start_bot_pressed);
+        g_isoTerrain = t;
+        g_isoObjects = o;
+        return true;
+    }
+    if (!strcmp(panel, "loading")) {
+        ui_anim_set_frame((uint32_t)opt.frame);
+        s_preview_busy = true;
+        picture("loading", loading_top, loading_bot);
+        s_preview_busy = false;
+        return true;
+    }
+    if (!strcmp(panel, "turn-busy") || !strcmp(panel, "turn-saving")) {
+        s_busy_reason = !strcmp(panel, "turn-saving") ? PROC_SAVING : PROC_TURN;
+        ui_anim_set_frame((uint32_t)opt.frame);
+        s_preview_busy = true;
+        picture(panel, busy_top, busy_bot);
+        s_preview_busy = false;
+        return true;
+    }
+    if (!strcmp(panel, "turn-banner")) {
+        ui_anim_set_frame((uint32_t)opt.frame);
+        s_preview_busy = true;
+        picture("turn-banner", banner_top, map_draw_bottom_cached);
+        s_preview_busy = false;
+        return true;
+    }
+    if (!strcmp(panel, "toast")) {
+        ui_anim_set_frame((uint32_t)opt.frame);
+        s_preview_busy = true;
+        picture("toast", map_draw_top_cached, toast_bot);
+        s_preview_busy = false;
+        return true;
+    }
     if (!strcmp(panel, "menu") || !strcmp(panel, "load")
         || !strcmp(panel, "newgame") || !strcmp(panel, "nations")) {
-        menu_input(KEY_B, 0); // leave sub-screen
-        menu_input(KEY_B, 0); // leave setup if open
+        ui_anim_set_frame(0);
+        menu_reset();
         if (!strcmp(panel, "load")) {
             s_touch = (touchPosition){ STARTMENU_BTN_X + 1, STARTMENU_LOAD_Y + 1 };
             menu_input(KEY_TOUCH, 0);
@@ -373,7 +466,12 @@ static bool panel_picture(const char *panel)
                 menu_input(KEY_TOUCH, 0);
             }
         }
-        picture(panel, start_top, menu_draw_bottom);
+        ui_anim_set_frame((uint32_t)opt.frame);
+        if (!strcmp(panel, "menu") && opt.pressed >= 0) {
+            picture(panel, start_top, start_bot_pressed);
+        } else {
+            picture(panel, start_top, menu_draw_bottom);
+        }
         return true;
     }
 
@@ -415,12 +513,15 @@ static bool panel_picture(const char *panel)
             auto_arrange_workers(pcity);
             city_refresh(pcity);
         }
+        ui_anim_set_frame(0);
         open_city(pcity->id);
         int tab = !strcmp(panel, "citizens") ? CITY_PAGE_CITIZENS
                   : !strcmp(panel, "buildings") ? CITY_PAGE_BUILDINGS
                                                 : CITY_PAGE_BUILD;
         s_touch = (touchPosition){ CITY_TAB_X(tab) + 12, CITY_TAB_Y + 10 };
         panel_touch();
+        ui_anim_set_frame(0);
+        panel_mark_opened();
     } else {
         int i = 0, n = sizeof(PANELS) / sizeof(PANELS[0]);
         while (i < n && strcmp(panel, PANELS[i].name)) i++;
@@ -428,12 +529,14 @@ static bool panel_picture(const char *panel)
             fprintf(stderr, "preview: no panel \"%s\"\n", panel);
             return false;
         }
+        ui_anim_set_frame(0);
         open_panel(PANELS[i].mode);
         if (!strcmp(panel, "techtree")) {
             panel_keys(KEY_Y);
         }
     }
     panel_refresh();
+    ui_anim_set_frame((uint32_t)opt.frame);
     picture(panel, panel_draw_top, panel_draw_bottom);
     ui.mode = UI_MAP;
     return true;
@@ -570,10 +673,14 @@ static void usage(void)
          "  --panel NAME     also draw city, citizens, buildings, research, techtree, rates, government,\n"
          "                   diplomacy, treaty, war, treaty-senate, messages, options,\n"
          "                   unitmenu, unitask, victory, defeat, scores, spaceship, menu, load,\n"
-         "                   newgame or nations; can be repeated.\n"
+         "                   newgame, nations, menu-nosound, menu-fallback, loading, turn-busy,\n"
+         "                   turn-saving, turn-banner or toast; can be repeated.\n"
          "                   The treaty pictures show the first other player at peace; war has the\n"
          "                   pictures show the first other player at peace; war has the\n"
          "                   question open; treaty-senate has a senate that blocks the cancel\n"
+         "  --frame N        animation frame number (60 fps; default 0)\n"
+         "  --anim on|off    set Animations option (default on)\n"
+         "  --pressed N      show start menu button N (0..2) pressed in\n"
          "  --player-name N  the name of that player for treaty and war\n"
          "  --city-size N    grow/shrink the first city before city/citizens/buildings\n"
          "  --out PREFIX     start of the file names, in tests/build/preview/\n"
@@ -589,8 +696,8 @@ int main(int argc, char **argv)
         { "view", 1, 0, 'v' }, { "tile", 1, 0, 'c' }, { "reveal", 0, 0, 'r' },
         { "showcase", 0, 0, 'S' }, { "panel", 1, 0, 'p' }, { "out", 1, 0, 'o' },
         { "scale", 1, 0, 'x' }, { "seed", 1, 0, 'e' }, { "no-city", 0, 0, 'n' },
-        { "player-name", 1, 0, 'N' },
-        { "city-size", 1, 0, 'Z' },
+        { "player-name", 1, 0, 'N' }, { "city-size", 1, 0, 'Z' },
+        { "frame", 1, 0, 'f' }, { "anim", 1, 0, 'a' }, { "pressed", 1, 0, 'P' },
         { "help", 0, 0, 'h' }, { 0 }
     };
     // Set by preview.sh: where to work, and where the .serv files are.
@@ -622,6 +729,14 @@ int main(int argc, char **argv)
         case 'n': opt.found_city = false; break;
         case 'N': opt.player_name = optarg; break;
         case 'Z': opt.city_size = atoi(optarg); break;
+        case 'f': opt.frame = atoi(optarg); break;
+        case 'a':
+            opt.has_anim = true;
+            if (!strcmp(optarg, "on")) opt.anim_on = true;
+            else if (!strcmp(optarg, "off")) opt.anim_on = false;
+            else { usage(); return 2; }
+            break;
+        case 'P': opt.pressed = atoi(optarg); break;
         case 'h': usage(); return 0;
         default: usage(); return 2;
         }
@@ -659,6 +774,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    g_options.anim_on = opt.anim_on;
     setvbuf(stdout, NULL, _IOLBF, 0);
     s_top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
     s_bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);

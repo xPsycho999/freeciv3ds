@@ -8,6 +8,7 @@
 
 #include "fc3ds_server.h"
 #include "newgame.h"
+#include "options.h"
 #include "render.h"
 #include "ui.h"
 
@@ -18,6 +19,7 @@ static int s_checks, s_failures;
 } while (0)
 
 UiState ui;
+Options g_options = { .iso_view = true, .dpad_by_map = true, .anim_on = true };
 
 // --- Stub state --------------------------------------------------------------
 static touchPosition s_touch;
@@ -64,6 +66,9 @@ int hit_test_scroll_list(int py, int scroll, int n)
 }
 
 void render_start_menu(void) { s_drew_start_menu = true; }
+void render_start_menu_anim(uint32_t start, bool anim, int pressed) { s_drew_start_menu = true; }
+void render_set_slide(float dx, float z_base) {}
+void menu_scene_draw_bottom(bool animate) {}
 void render_start_top(AudioStatus audio) {}
 void render_load_picker(const SaveFile *files, int n, int scroll) { s_drew_load = true; }
 void render_newgame_top(const NewGameConfig *cfg, int row)

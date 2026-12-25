@@ -8,8 +8,16 @@
 #include "render.h"
 #include "render_iso.h"
 #include "render_spaceship.h"
+#include "ui_anim.h"
 #include "ui_spaceship.h"
 #include "view.h"
+
+static uint32_t s_panel_open_frame = 0;
+
+void panel_mark_opened(void)
+{
+    s_panel_open_frame = ui_anim_frame();
+}
 
 // Each panel has its own section below: its data, saved by refresh() for
 // drawing, and its functions. PANELS at the end ties them together. The
@@ -493,9 +501,21 @@ static void menu_tap(void)
     s_question_wait = QUESTION_DELAY;
 }
 
+static void anim_label(char *out, size_t n)
+{
+    snprintf(out, n, "Animations: %s", g_options.anim_on ? "On" : "Off");
+}
+
+static void anim_tap(void)
+{
+    g_options.anim_on = !g_options.anim_on;
+    save_options();
+}
+
 static const OptionRow OPTION_ROWS[] = {
     { view_label, view_available, view_tap },
     { dpad_label, dpad_available, dpad_tap },
+    { anim_label, always, anim_tap },
     { menu_label, always, menu_tap }, // last: not in the start menu itself
 };
 #define OPTION_ROW_COUNT ((int)(sizeof(OPTION_ROWS) / sizeof(OPTION_ROWS[0])))
@@ -509,6 +529,7 @@ void panel_open_options(bool in_game)
 {
     ui.mode = UI_OPTIONS;
     ui.scroll = 0;
+    s_panel_open_frame = ui_anim_frame();
     s_options_in_game = in_game;
     s_options_ask = false;
 }
@@ -692,6 +713,7 @@ void open_unit_menu(int unit_id, int x, int y, bool from_request)
 
     ui.mode = UI_UNIT_MENU;
     ui.scroll = 0;
+    s_panel_open_frame = ui_anim_frame();
     s_menu_unit_id = unit_id;
     s_menu_x = x;
     s_menu_y = y;
@@ -719,6 +741,7 @@ void open_unit_disband(int unit_id, int x, int y)
 
     ui.mode = UI_UNIT_MENU;
     ui.scroll = 0;
+    s_panel_open_frame = ui_anim_frame();
     s_menu_unit_id = unit_id;
     s_menu_x = x;
     s_menu_y = y;
@@ -932,6 +955,7 @@ static const Panel PANELS[] = {
 void open_panel(UiMode mode)
 {
     ui.mode = mode;
+    s_panel_open_frame = ui_anim_frame();
     // Messages open at the newest; refresh() brings this into range.
     ui.scroll = mode == UI_MESSAGES ? MESSAGE_LOG_LINES : 0;
     if (mode == UI_RESEARCH)  s_tree_view = false;
@@ -963,5 +987,10 @@ void panel_draw_top(void)
 
 void panel_draw_bottom(void)
 {
+    float dx = ui_anim_slide_offset(s_panel_open_frame, UI_ANIM_PANEL_FRAMES,
+                                    UI_ANIM_PANEL_SLIDE_PX, g_options.anim_on);
+    float z = (ui.mode == UI_OPTIONS && !s_options_in_game) ? 0.7f : 0.0f;
+    render_set_slide(dx, z);
     PANELS[ui.mode].draw_bottom();
+    render_set_slide(0.0f, 0.0f);
 }

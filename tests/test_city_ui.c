@@ -151,6 +151,7 @@ void freeciv_request_city_change_specialist(int city_id, int from, int to)
 
 void map_toast(const char *text) { snprintf(s_last_toast, sizeof(s_last_toast), "%s", text); }
 void map_draw_toast(void) {}
+void panel_mark_opened(void) {}
 int clamp_scroll(int scroll, int n, int visible)
 {
     int max = n > visible ? n - visible : 0;

@@ -51,10 +51,12 @@ enum { ROAD = 1, RAIL = 2, MAGLEV = 4 };
 
 // Where the listed tiles are on the screen, so that a neighbour is found
 // without reading it again. The tiles' boxes lie on a 32x16 grid.
-#define GRID_COLS 16
+#define GRID_COLS 18
 #define GRID_ROWS 24
 static const IsoTile *s_grid[GRID_ROWS][GRID_COLS];
 static int s_phase_x, s_phase_y;
+// Cached road/rail/maglev/city neighbor states for busy-frame redraws.
+static u8 s_nb_cache[ISO_MAX_TILES][8];
 
 static int grid_col(int sx) { return (sx - s_phase_x) / 32 + 3; }
 static int grid_row(int sy) { return (sy - s_phase_y) / 16 + 4; }
@@ -103,18 +105,19 @@ static void neighbour(const IsoTile *t, int dx, int dy, int *kinds, bool *city)
         return;
     }
     // Off the screen, or unknown: an unknown tile must not show its road.
+    const IsoSource *src = iso_get_source();
     int x = t->x + dx, y = t->y + dy;
     MinimapTileInfo info;
-    get_minimap_tile_info(x, y, &info);
+    src->get_minimap_tile_info(x, y, &info);
     *kinds = 0;
     *city = false;
     if (info.visibility != 0) {
-        *kinds = road_kinds(has_road_at(x, y), has_rail_at(x, y), has_maglev_at(x, y));
+        *kinds = road_kinds(src->has_road_at(x, y), src->has_rail_at(x, y), src->has_maglev_at(x, y));
         *city = info.city_owner >= 0;
     }
 }
 
-static void draw_roads(const IsoTile *t)
+static void draw_roads(const IsoTile *t, int tile_idx, bool save_nb, bool use_cache)
 {
     // n, ne, e, se, s, sw, w, nw, as the sprites are ordered.
     static const int DX[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
@@ -132,7 +135,16 @@ static void draw_roads(const IsoTile *t)
     for (int d = 0; d < 8; d++) {
         int theirs;
         bool their_city;
-        neighbour(t, DX[d], DY[d], &theirs, &their_city);
+        if (use_cache && tile_idx >= 0 && tile_idx < ISO_MAX_TILES) {
+            u8 v = s_nb_cache[tile_idx][d];
+            theirs = v & 7;
+            their_city = (v & 8) != 0;
+        } else {
+            neighbour(t, DX[d], DY[d], &theirs, &their_city);
+            if (save_nb && tile_idx >= 0 && tile_idx < ISO_MAX_TILES) {
+                s_nb_cache[tile_idx][d] = (u8)((theirs & 7) | (their_city ? 8 : 0));
+            }
+        }
         // A city joins whatever the other side has.
         int both = (city ? theirs : mine) & (their_city ? mine : theirs);
         if (city && their_city) {
@@ -221,7 +233,7 @@ static void draw_sight(const IsoTile *t)
     }
 }
 
-void iso_draw_extras(const IsoTile *tiles, int n)
+static void draw_extras_impl(const IsoTile *tiles, int n, bool save_nb, bool use_cache)
 {
     fill_grid(tiles, n);
     for (int i = 0; i < n; i++) {
@@ -231,10 +243,25 @@ void iso_draw_extras(const IsoTile *tiles, int n)
             draw_ground(ISO_IRRIGATION, &tiles[i]);
         }
     }
-    for (int i = 0; i < n; i++) draw_roads(&tiles[i]);
+    for (int i = 0; i < n; i++) draw_roads(&tiles[i], i, save_nb, use_cache);
     for (int i = 0; i < n; i++) draw_works(&tiles[i]);
     for (int i = 0; i < n; i++) draw_borders(&tiles[i]);
     for (int i = 0; i < n; i++) draw_sight(&tiles[i]);
+}
+
+void iso_draw_extras(const IsoTile *tiles, int n)
+{
+    draw_extras_impl(tiles, n, false, false);
+}
+
+void iso_draw_extras_save(const IsoTile *tiles, int n)
+{
+    draw_extras_impl(tiles, n, true, false);
+}
+
+void iso_draw_extras_cached(const IsoTile *tiles, int n)
+{
+    draw_extras_impl(tiles, n, false, true);
 }
 
 // --- Text -------------------------------------------------------------------

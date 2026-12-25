@@ -9,6 +9,42 @@
 
 #define CITY_GARRISON_VISIBLE 3
 
+// Slide-aware wrappers for the bottom-screen city pages (render_slide_x() is 0 on top screen).
+static inline void c_rect(float x, float y, float z, float w, float h, u32 color)
+{
+    C2D_DrawRectSolid(x + render_slide_x(), y, z, w, h, color);
+}
+
+static inline void c_text(float x, float y, float scale, u32 color, const char *str)
+{
+    render_draw_text(x + render_slide_x(), y, scale, color, str);
+}
+
+static inline void c_text_z(float x, float y, float z, float scale, u32 color, const char *str)
+{
+    render_draw_text_z(x + render_slide_x(), y, z, scale, color, str);
+}
+
+static inline void c_text_fit(float x, float y, float scale, float max_w, u32 color, const char *str)
+{
+    render_draw_text_fit(x + render_slide_x(), y, scale, max_w, color, str);
+}
+
+static inline void c_hollow(float x, float y, float w, float h, float t, u32 color)
+{
+    render_draw_hollow_rect(x + render_slide_x(), y, w, h, t, color);
+}
+
+static inline void c_img(C2D_Image img, float x, float y, float z, const C2D_ImageTint *tint)
+{
+    C2D_DrawImageAt(img, x + render_slide_x(), y, z, tint, 1.0f, 1.0f);
+}
+
+static inline void c_terrain(TerrainType t, int x, int y, float z, const C2D_ImageTint *tint)
+{
+    render_draw_overhead_terrain(t, x + (int)render_slide_x(), y, z, tint);
+}
+
 void render_city_tabs(int active_page)
 {
     static const char *const LABELS[3] = { "Build", "Citizens", "Buildings" };
@@ -23,18 +59,18 @@ void render_city_tabs(int active_page)
         int x = CITY_TAB_X(i);
         int w = CITY_TAB_W(i);
         bool active = (i == active_page);
-        C2D_DrawRectSolid(x, CITY_TAB_Y, 0.0f, w, CITY_TAB_H, active ? bg_on : bg_off);
+        c_rect(x, CITY_TAB_Y, 0.0f, w, CITY_TAB_H, active ? bg_on : bg_off);
         if (active) {
-            C2D_DrawRectSolid(x, CITY_TAB_Y + CITY_TAB_H - 3, 0.0f, w, 3, line);
+            c_rect(x, CITY_TAB_Y + CITY_TAB_H - 3, 0.0f, w, 3, line);
         } else {
-            C2D_DrawRectSolid(x, CITY_TAB_Y + CITY_TAB_H - 1, 0.0f, w, 1,
-                              C2D_Color32(0x34, 0x44, 0x58, 0xFF));
+            c_rect(x, CITY_TAB_Y + CITY_TAB_H - 1, 0.0f, w, 1,
+                   C2D_Color32(0x34, 0x44, 0x58, 0xFF));
         }
         if (i > 0) {
-            C2D_DrawRectSolid(x, CITY_TAB_Y, 0.0f, 1, CITY_TAB_H, sep);
+            c_rect(x, CITY_TAB_Y, 0.0f, 1, CITY_TAB_H, sep);
         }
-        render_draw_text_fit(x + 12, CITY_TAB_Y + 5, 0.52f, w - 16.0f,
-                             active ? white : dim, LABELS[i]);
+        c_text_fit(x + 12, CITY_TAB_Y + 5, 0.52f, w - 16.0f,
+                   active ? white : dim, LABELS[i]);
     }
 }
 
@@ -152,21 +188,21 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
     render_city_tabs(0);
 
     // NOW/QUEUE toggle sits right below the tabs and clear of the list/footer.
-    C2D_DrawRectSolid(CITY_TOGGLE_X, CITY_TOGGLE_Y, 0.0f, CITY_TOGGLE_W, CITY_TOGGLE_H,
-                      queue_mode ? C2D_Color32(0x80, 0x60, 0x20, 0xFF)
-                                 : C2D_Color32(0x20, 0x60, 0x30, 0xFF));
-    render_draw_text(CITY_TOGGLE_X + 8, CITY_TOGGLE_Y + 4, 0.45f, white,
-                     queue_mode ? "QUEUE" : "NOW");
+    c_rect(CITY_TOGGLE_X, CITY_TOGGLE_Y, 0.0f, CITY_TOGGLE_W, CITY_TOGGLE_H,
+           queue_mode ? C2D_Color32(0x80, 0x60, 0x20, 0xFF)
+                      : C2D_Color32(0x20, 0x60, 0x30, 0xFF));
+    c_text(CITY_TOGGLE_X + 8, CITY_TOGGLE_Y + 4, 0.45f, white,
+           queue_mode ? "QUEUE" : "NOW");
 
     snprintf(line, sizeof(line), "Now: %s (%d/%d, %dt)",
              info->producing[0] ? info->producing : "?",
              info->shield_stock, info->prod_cost, info->prod_turns);
-    render_draw_text_fit(8, 35, 0.45f, 214.0f, white, line);
-    render_draw_text(8, 59, 0.43f, dim,
-                     queue_mode ? "Tap: add to queue ->" : "Tap: build now ->");
+    c_text_fit(8, 35, 0.45f, 214.0f, white, line);
+    c_text(8, 59, 0.43f, dim,
+           queue_mode ? "Tap: add to queue ->" : "Tap: build now ->");
     snprintf(line, sizeof(line), "%s (size %d)", info->name[0] ? info->name : "?", info->size);
-    render_draw_text_fit(180, 59, 0.43f, 132.0f, C2D_Color32(0x8C, 0xA0, 0xB4, 0xFF), line);
-    C2D_DrawRectSolid(0, 82, 0.0f, 320, 1, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
+    c_text_fit(180, 59, 0.43f, 132.0f, C2D_Color32(0x8C, 0xA0, 0xB4, 0xFF), line);
+    c_rect(0, 82, 0.0f, 320, 1, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
 
     // Buildable list (left column) - names truncated so they never run into
     // the worklist column starting at CITY_WORKLIST_COL_X.
@@ -186,8 +222,8 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
     // Worklist column (right, "beside" the buildables list) - not
     // independently scrollable, so only the first PANEL_ROWS_VISIBLE
     // queued items show; "x" hints that tapping a row removes it.
-    C2D_DrawRectSolid(CITY_WORKLIST_COL_X - 4, PANEL_LIST_Y, 0.0f, 2,
-                      PANEL_ROW_H * PANEL_ROWS_VISIBLE, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
+    c_rect(CITY_WORKLIST_COL_X - 4, PANEL_LIST_Y, 0.0f, 2,
+           PANEL_ROW_H * PANEL_ROWS_VISIBLE, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
     ScrollRow wrows[PANEL_ROWS_VISIBLE];
     int wvisible = 0;
     for (int i = 0; i < PANEL_ROWS_VISIBLE && i < worklist_n; i++) {
@@ -197,16 +233,16 @@ void render_city_panel(const CityInfo *info, const BuildOption *opts, int n, int
     }
     draw_scroll_list(CITY_WORKLIST_COL_X + 4, wrows, wvisible);
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
-                      C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    c_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
+           C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     if (info->can_buy) {
         snprintf(line, sizeof(line), "Buy (%d g)", info->buy_cost);
-        render_draw_text(12, PANEL_FOOTER_Y + 6, 0.55f, C2D_Color32(0x60, 0xE0, 0x60, 0xFF), line);
+        c_text(12, PANEL_FOOTER_Y + 6, 0.55f, C2D_Color32(0x60, 0xE0, 0x60, 0xFF), line);
     } else {
-        render_draw_text(12, PANEL_FOOTER_Y + 6, 0.55f, dim, "Buy");
+        c_text(12, PANEL_FOOTER_Y + 6, 0.55f, dim, "Buy");
     }
-    render_draw_text(110, PANEL_FOOTER_Y + 8, 0.42f, dim, "Y: unit out");
-    render_draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    c_text(110, PANEL_FOOTER_Y + 8, 0.42f, dim, "Y: unit out");
+    c_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
 }
 
 // --- Citizens page ----------------------------------------------------------
@@ -247,10 +283,10 @@ static void draw_tile_yields(int cx, int cy, const CityTile *t, bool compact)
     int h = compact ? 11 : 12;
     int bx = cx - w / 2;
     int by = cy - h / 2;
-    C2D_DrawRectSolid(bx, by, 0.60f, w, h, bg);
+    c_rect(bx, by, 0.60f, w, h, bg);
     if (worked) {
-        C2D_DrawRectSolid(bx, by, 0.61f, w, 1, cf);
-        C2D_DrawRectSolid(bx, by + h - 1, 0.61f, w, 1, cf);
+        c_rect(bx, by, 0.61f, w, 1, cf);
+        c_rect(bx, by + h - 1, 0.61f, w, 1, cf);
     }
 
     char d[4];
@@ -258,11 +294,11 @@ static void draw_tile_yields(int cx, int cy, const CityTile *t, bool compact)
     int step = compact ? 8 : 9;
     int ty = by + 1;
     snprintf(d, sizeof(d), "%d", t->food);
-    render_draw_text_z(bx + 2, ty, 0.65f, sc, cf, d);
+    c_text_z(bx + 2, ty, 0.65f, sc, cf, d);
     snprintf(d, sizeof(d), "%d", t->shields);
-    render_draw_text_z(bx + 2 + step, ty, 0.65f, sc, cs, d);
+    c_text_z(bx + 2 + step, ty, 0.65f, sc, cs, d);
     snprintf(d, sizeof(d), "%d", t->trade);
-    render_draw_text_z(bx + 2 + step * 2, ty, 0.65f, sc, ct, d);
+    c_text_z(bx + 2 + step * 2, ty, 0.65f, sc, ct, d);
 }
 
 static void draw_iso_city_sprite(const CityTilesInfo *tiles, const CityTile *t, int sx, int sy)
@@ -284,8 +320,8 @@ static void draw_iso_city_sprite(const CityTilesInfo *tiles, const CityTile *t, 
     if (img_idx > 4) img_idx = 4;
     int idx = (t->city_walls ? wall_base : base) + img_idx;
     C2D_Image img = C2D_SpriteSheetGetImage(g_isoObjects, idx);
-    C2D_DrawImageAt(img, sx + (ISO_TILE_W - img.subtex->width) / 2 + off_x,
-                    sy + ISO_TILE_H - img.subtex->height + off_y, 0.20f, NULL, 1.0f, 1.0f);
+    c_img(img, sx + (ISO_TILE_W - img.subtex->width) / 2 + off_x,
+          sy + ISO_TILE_H - img.subtex->height + off_y, 0.20f, NULL);
 }
 
 static void iso_tile_screen_pos(const CityTile *t, int *sx, int *sy)
@@ -314,12 +350,10 @@ static void draw_citizens_iso(const CityTilesInfo *tiles)
         const C2D_ImageTint *tint = dim ? &dim_tint : NULL;
         if (t->terrain == TERRAIN_OCEAN) {
             int oidx = ISO_OCEAN + (t->water == WATER_DEEP ? 80 : 40);
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoTerrain, oidx),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoTerrain, oidx), sx, sy, 0.20f, tint);
         } else {
             int gidx = ISO_GROUND + t->terrain - TERRAIN_GRASSLAND;
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoTerrain, gidx),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoTerrain, gidx), sx, sy, 0.20f, tint);
         }
     }
 
@@ -348,8 +382,8 @@ static void draw_citizens_iso(const CityTilesInfo *tiles)
             }
         }
         C2D_Image img = C2D_SpriteSheetGetImage(g_isoTerrain, family + bits);
-        C2D_DrawImageAt(img, sx + (ISO_TILE_W - img.subtex->width) / 2,
-                        sy + ISO_TILE_H - img.subtex->height, 0.20f, tint, 1.0f, 1.0f);
+        c_img(img, sx + (ISO_TILE_W - img.subtex->width) / 2,
+              sy + ISO_TILE_H - img.subtex->height, 0.20f, tint);
     }
 
     for (int i = 0; i < tiles->count; i++) {
@@ -368,26 +402,20 @@ static void draw_citizens_iso(const CityTilesInfo *tiles)
                     bits |= 1 << d;
                 }
             }
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_RIVER + bits),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_RIVER + bits), sx, sy, 0.20f, tint);
         }
         if (t->has_farmland) {
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_FARMLAND),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_FARMLAND), sx, sy, 0.20f, tint);
         } else if (t->has_irrigation) {
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_IRRIGATION),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_IRRIGATION), sx, sy, 0.20f, tint);
         }
         if (t->has_mine) {
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoObjects, ISO_MINE),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoObjects, ISO_MINE), sx, sy, 0.20f, tint);
         }
         if (t->has_rail) {
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_RAIL + 8),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_RAIL + 8), sx, sy, 0.20f, tint);
         } else if (t->has_road) {
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_ROAD + 8),
-                            sx, sy, 0.20f, tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoTerrain, ISO_ROAD + 8), sx, sy, 0.20f, tint);
         }
     }
 
@@ -399,8 +427,7 @@ static void draw_citizens_iso(const CityTilesInfo *tiles)
         if (t->status == CITY_TILE_CENTER) {
             draw_iso_city_sprite(tiles, t, sx, sy);
         } else if (t->status == CITY_TILE_WORKED) {
-            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_isoObjects, ISO_SELECT),
-                            sx, sy, 0.20f, &worked_tint, 1.0f, 1.0f);
+            c_img(C2D_SpriteSheetGetImage(g_isoObjects, ISO_SELECT), sx, sy, 0.20f, &worked_tint);
         }
     }
 
@@ -430,16 +457,16 @@ static void draw_citizens_overhead(const CityInfo *info, const CityTilesInfo *ti
         int sy = CITY_MAP_CY_OVERHEAD - OVERHEAD_TILE_PX / 2 + t->dy * OVERHEAD_TILE_PX;
         bool dim = (t->status == CITY_TILE_OTHER_CITY || t->status == CITY_TILE_BLOCKED);
 
-        render_draw_overhead_terrain(t->terrain, sx, sy, 0.20f, dim ? &dim_tint : NULL);
+        c_terrain(t->terrain, sx, sy, 0.20f, dim ? &dim_tint : NULL);
         if (dim) {
-            C2D_DrawRectSolid(sx, sy, 0.30f, OVERHEAD_TILE_PX, OVERHEAD_TILE_PX,
-                              C2D_Color32(0x10, 0x10, 0x18, 0x90));
+            c_rect(sx, sy, 0.30f, OVERHEAD_TILE_PX, OVERHEAD_TILE_PX,
+                   C2D_Color32(0x10, 0x10, 0x18, 0x90));
         } else if (t->status == CITY_TILE_CENTER) {
-            C2D_DrawRectSolid(sx + 8, sy + 3, 0.40f, 14, 12, center_col);
-            render_draw_hollow_rect(sx, sy, OVERHEAD_TILE_PX, OVERHEAD_TILE_PX, 2.0f,
-                                    C2D_Color32(0xFF, 0xE0, 0x60, 0xFF));
+            c_rect(sx + 8, sy + 3, 0.40f, 14, 12, center_col);
+            c_hollow(sx, sy, OVERHEAD_TILE_PX, OVERHEAD_TILE_PX, 2.0f,
+                     C2D_Color32(0xFF, 0xE0, 0x60, 0xFF));
         } else if (t->status == CITY_TILE_WORKED) {
-            render_draw_hollow_rect(sx, sy, OVERHEAD_TILE_PX, OVERHEAD_TILE_PX, 2.0f, worked_col);
+            c_hollow(sx, sy, OVERHEAD_TILE_PX, OVERHEAD_TILE_PX, 2.0f, worked_col);
         }
 
         draw_tile_yields(sx + OVERHEAD_TILE_PX / 2, sy + OVERHEAD_TILE_PX - 7, t, true);
@@ -459,13 +486,13 @@ void render_city_citizens_panel(const CityInfo *info, const CityTilesInfo *tiles
     u32 yellow = C2D_Color32(0xFF, 0xD8, 0x50, 0xFF);
     u32 cyan   = C2D_Color32(0x58, 0xE0, 0xFF, 0xFF);
 
-    C2D_DrawRectSolid(0, CITY_MAP_Y, 0.0f, 320, CITY_MAP_H, C2D_Color32(0x10, 0x14, 0x1C, 0xFF));
+    c_rect(0, CITY_MAP_Y, 0.0f, 320, CITY_MAP_H, C2D_Color32(0x10, 0x14, 0x1C, 0xFF));
 
     // Tiny legend tucked into the open top corners above the diamond.
-    render_draw_text_z(6, CITY_MAP_Y + 2, 0.70f, 0.36f, green, "F");
-    render_draw_text_z(14, CITY_MAP_Y + 2, 0.70f, 0.36f, yellow, "S");
-    render_draw_text_z(22, CITY_MAP_Y + 2, 0.70f, 0.36f, cyan, "T");
-    render_draw_text_z(218, CITY_MAP_Y + 2, 0.70f, 0.34f, dim, "Green:work  Dim:held");
+    c_text_z(6, CITY_MAP_Y + 2, 0.70f, 0.36f, green, "F");
+    c_text_z(14, CITY_MAP_Y + 2, 0.70f, 0.36f, yellow, "S");
+    c_text_z(22, CITY_MAP_Y + 2, 0.70f, 0.36f, cyan, "T");
+    c_text_z(218, CITY_MAP_Y + 2, 0.70f, 0.34f, dim, "Green:work  Dim:held");
 
     if (tiles->valid) {
         if (g_view == VIEW_ISO && render_iso_ready()) {
@@ -476,8 +503,8 @@ void render_city_citizens_panel(const CityInfo *info, const CityTilesInfo *tiles
     }
 
     // Specialists row.
-    C2D_DrawRectSolid(0, CITY_SPEC_Y - 2, 0.0f, 320, CITY_SPEC_H + 4,
-                      C2D_Color32(0x18, 0x1E, 0x26, 0xFF));
+    c_rect(0, CITY_SPEC_Y - 2, 0.0f, 320, CITY_SPEC_H + 4,
+           C2D_Color32(0x18, 0x1E, 0x26, 0xFF));
     if (spec_n > 0) {
         int slot_w = 320 / spec_n;
         for (int i = 0; i < spec_n; i++) {
@@ -488,10 +515,10 @@ void render_city_citizens_panel(const CityInfo *info, const CityTilesInfo *tiles
             u32 bg = !s->allowed ? C2D_Color32(0x22, 0x24, 0x28, 0xFF)
                      : active    ? C2D_Color32(0x2E, 0x4E, 0x70, 0xFF)
                                  : C2D_Color32(0x24, 0x2C, 0x36, 0xFF);
-            C2D_DrawRectSolid(bx, CITY_SPEC_Y, 0.0f, bw, CITY_SPEC_H, bg);
+            c_rect(bx, CITY_SPEC_Y, 0.0f, bw, CITY_SPEC_H, bg);
             if (active) {
-                render_draw_hollow_rect(bx, CITY_SPEC_Y, bw, CITY_SPEC_H, 1.0f,
-                                        C2D_Color32(0x70, 0xB4, 0xEC, 0xFF));
+                c_hollow(bx, CITY_SPEC_Y, bw, CITY_SPEC_H, 1.0f,
+                         C2D_Color32(0x70, 0xB4, 0xEC, 0xFF));
             }
             char line[40];
             if (s->lux > 0) {
@@ -503,15 +530,15 @@ void render_city_citizens_panel(const CityInfo *info, const CityTilesInfo *tiles
             } else {
                 snprintf(line, sizeof(line), "%.3s:%d", s->name, s->count);
             }
-            render_draw_text_fit(bx + 6, CITY_SPEC_Y + 6, 0.44f, bw - 10.0f,
-                                 !s->allowed ? grey : (active ? white : dim), line);
+            c_text_fit(bx + 6, CITY_SPEC_Y + 6, 0.44f, bw - 10.0f,
+                       !s->allowed ? grey : (active ? white : dim), line);
         }
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
-                      C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    render_draw_text(8, PANEL_FOOTER_Y + 8, 0.40f, dim, "Tile: toggle  City: auto  Spec: next");
-    render_draw_text(248, PANEL_FOOTER_Y + 6, 0.52f, white, "Close");
+    c_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
+           C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    c_text(8, PANEL_FOOTER_Y + 8, 0.40f, dim, "Tile: toggle  City: auto  Spec: next");
+    c_text(248, PANEL_FOOTER_Y + 6, 0.52f, white, "Close");
 }
 
 // --- Buildings page ---------------------------------------------------------
@@ -529,22 +556,22 @@ void render_city_buildings_panel(const CityInfo *info, const CityBuilding *list,
     char line[96];
 
     snprintf(line, sizeof(line), "%s (%d built)", info->name[0] ? info->name : "?", n);
-    render_draw_text_fit(8, 34, 0.48f, 170.0f, white, line);
+    c_text_fit(8, 34, 0.48f, 170.0f, white, line);
     if (info->did_sell) {
-        render_draw_text_fit(8, 52, 0.42f, 304.0f, orange,
-                             "Sold this turn (limit: 1 sale per city each turn)");
+        c_text_fit(8, 52, 0.42f, 304.0f, orange,
+                   "Sold this turn (limit: 1 sale per city each turn)");
     } else {
-        render_draw_text_fit(8, 52, 0.42f, 304.0f, dim,
-                             "Limit: 1 sale per city each turn. Tap to sell.");
+        c_text_fit(8, 52, 0.42f, 304.0f, dim,
+                   "Limit: 1 sale per city each turn. Tap to sell.");
     }
 
-    render_draw_text(8, 72, 0.40f, dim, "Building");
-    render_draw_text(162, 72, 0.40f, dim, "Upkeep");
-    render_draw_text(214, 72, 0.40f, dim, "Sell / Status");
-    C2D_DrawRectSolid(0, 86, 0.0f, 320, 1, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
+    c_text(8, 72, 0.40f, dim, "Building");
+    c_text(162, 72, 0.40f, dim, "Upkeep");
+    c_text(214, 72, 0.40f, dim, "Sell / Status");
+    c_rect(0, 86, 0.0f, 320, 1, C2D_Color32(0x40, 0x48, 0x54, 0xFF));
 
     if (n == 0) {
-        render_draw_text(8, PANEL_LIST_Y + 8, 0.48f, dim, "(no buildings yet)");
+        c_text(8, PANEL_LIST_Y + 8, 0.48f, dim, "(no buildings yet)");
     } else {
         for (int i = 0; i < PANEL_ROWS_VISIBLE; i++) {
             int idx = scroll + i;
@@ -552,33 +579,33 @@ void render_city_buildings_panel(const CityInfo *info, const CityBuilding *list,
             const CityBuilding *b = &list[idx];
             float ry = PANEL_LIST_Y + i * PANEL_ROW_H + 2;
             u32 name_col = b->can_sell ? white : grey;
-            render_draw_text_fit(8, ry, 0.45f, 150.0f, name_col, b->name);
+            c_text_fit(8, ry, 0.45f, 150.0f, name_col, b->name);
 
             if (b->upkeep > 0) {
                 snprintf(line, sizeof(line), "%dg", b->upkeep);
             } else {
                 snprintf(line, sizeof(line), "-");
             }
-            render_draw_text(168, ry, 0.45f, b->can_sell ? dim : grey, line);
+            c_text(168, ry, 0.45f, b->can_sell ? dim : grey, line);
 
             if (b->can_sell) {
                 snprintf(line, sizeof(line), "Sell %dg", b->sell_gold);
-                render_draw_text_fit(214, ry, 0.45f, 100.0f, green, line);
+                c_text_fit(214, ry, 0.45f, 100.0f, green, line);
             } else {
-                render_draw_text_fit(214, ry, 0.42f, 100.0f, grey, b->reason);
+                c_text_fit(214, ry, 0.42f, 100.0f, grey, b->reason);
             }
         }
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
-                      C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    c_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
+           C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     if (n > PANEL_ROWS_VISIBLE) {
         int end = scroll + PANEL_ROWS_VISIBLE;
         if (end > n) end = n;
         snprintf(line, sizeof(line), "%d-%d of %d", scroll + 1, end, n);
-        render_draw_text(12, PANEL_FOOTER_Y + 8, 0.44f, dim, line);
+        c_text(12, PANEL_FOOTER_Y + 8, 0.44f, dim, line);
     } else {
-        render_draw_text(12, PANEL_FOOTER_Y + 8, 0.44f, dim, "Tap row: sell");
+        c_text(12, PANEL_FOOTER_Y + 8, 0.44f, dim, "Tap row: sell");
     }
-    render_draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    c_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
 }

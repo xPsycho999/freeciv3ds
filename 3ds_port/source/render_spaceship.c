@@ -252,13 +252,14 @@ void render_spaceship_top(const SpaceshipInfo *ship, int player_idx, int player_
 
 static void draw_row(int idx, const char *label, const char *val, u32 val_col)
 {
+    float dx = render_slide_x();
     u32 bg  = (idx % 2 == 0) ? C2D_Color32(0x18, 0x1E, 0x2A, 0xFF)
                              : C2D_Color32(0x12, 0x16, 0x20, 0xFF);
     u32 dim = C2D_Color32(0xA4, 0xAE, 0xBE, 0xFF);
     float y = 32.0f + idx * 19.0f;
-    C2D_DrawRectSolid(4, y, 0.0f, 312, 18, bg);
-    draw_text_fit(10, y + 2.0f, 0.42f, 120.0f, dim, label);
-    draw_text_fit(134, y + 2.0f, 0.42f, 178.0f, val_col, val);
+    C2D_DrawRectSolid(4 + dx, y, 0.0f, 312, 18, bg);
+    draw_text_fit(10 + dx, y + 2.0f, 0.42f, 120.0f, dim, label);
+    draw_text_fit(134 + dx, y + 2.0f, 0.42f, 178.0f, val_col, val);
 }
 
 void render_spaceship_panel(const SpaceshipInfo *ship, int player_idx, int player_count,
@@ -267,6 +268,7 @@ void render_spaceship_panel(const SpaceshipInfo *ship, int player_idx, int playe
     ensure_textbuf();
     C2D_TextBufClear(s_textBuf);
 
+    float dx = render_slide_x();
     u32 white  = C2D_Color32(0xF0, 0xF0, 0xF0, 0xFF);
     u32 dim    = C2D_Color32(0xA0, 0xA8, 0xB8, 0xFF);
     u32 gold   = C2D_Color32(0xFF, 0xD8, 0x58, 0xFF);
@@ -274,44 +276,44 @@ void render_spaceship_panel(const SpaceshipInfo *ship, int player_idx, int playe
     u32 grey_b = C2D_Color32(0x38, 0x3C, 0x44, 0xFF);
 
     if (asking) {
-        C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x58, 0x38, 0xFF));
-        draw_text_fit(8, 5, 0.58f, 304.0f, white, "Launch spaceship?");
+        C2D_DrawRectSolid(dx, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x58, 0x38, 0xFF));
+        draw_text_fit(8 + dx, 5, 0.58f, 304.0f, white, "Launch spaceship?");
 
         char line1[64], line2[64];
         snprintf(line1, sizeof(line1), "Success chance: %d%%", ship->success_pct);
         snprintf(line2, sizeof(line2), "Estimated arrival: %s",
                  ship->arrival_text[0] ? ship->arrival_text : "unknown");
-        draw_text_fit(16, 48, 0.54f, 288.0f, white, "Launch your spaceship now?");
-        draw_text_fit(16, 74, 0.50f, 288.0f, gold, line1);
-        draw_text_fit(16, 96, 0.50f, 288.0f, dim, line2);
+        draw_text_fit(16 + dx, 48, 0.54f, 288.0f, white, "Launch your spaceship now?");
+        draw_text_fit(16 + dx, 74, 0.50f, 288.0f, gold, line1);
+        draw_text_fit(16 + dx, 96, 0.50f, 288.0f, dim, line2);
 
-        draw_rect_border(DIPLO_YES_X, DIPLO_YESNO_Y, DIPLO_YESNO_W, DIPLO_YESNO_H,
+        draw_rect_border(DIPLO_YES_X + dx, DIPLO_YESNO_Y, DIPLO_YESNO_W, DIPLO_YESNO_H,
                          green, C2D_Color32(0x60, 0xD0, 0x80, 0xFF));
-        draw_text_fit(DIPLO_YES_X + 42, DIPLO_YESNO_Y + 24, 0.62f, DIPLO_YESNO_W - 50, white, "Launch");
+        draw_text_fit(DIPLO_YES_X + 42 + dx, DIPLO_YESNO_Y + 24, 0.62f, DIPLO_YESNO_W - 50, white, "Launch");
 
-        draw_rect_border(DIPLO_NO_X, DIPLO_YESNO_Y, DIPLO_YESNO_W, DIPLO_YESNO_H,
+        draw_rect_border(DIPLO_NO_X + dx, DIPLO_YESNO_Y, DIPLO_YESNO_W, DIPLO_YESNO_H,
                          grey_b, C2D_Color32(0x78, 0x80, 0x90, 0xFF));
-        draw_text_fit(DIPLO_NO_X + 44, DIPLO_YESNO_Y + 24, 0.62f, DIPLO_YESNO_W - 52, white, "Cancel");
+        draw_text_fit(DIPLO_NO_X + 44 + dx, DIPLO_YESNO_Y + 24, 0.62f, DIPLO_YESNO_W - 52, white, "Cancel");
         return;
     }
 
     // Header
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x1C, 0x30, 0x58, 0xFF));
+    C2D_DrawRectSolid(dx, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x1C, 0x30, 0x58, 0xFF));
     char hdr[64];
     if (ship->is_self) {
         snprintf(hdr, sizeof(hdr), "Spaceship (%s)", ship->owner_name[0] ? ship->owner_name : "You");
     } else {
         snprintf(hdr, sizeof(hdr), "%s", ship->owner_name[0] ? ship->owner_name : "Opponent");
     }
-    draw_text_fit(8, 5, 0.54f, player_count > 1 ? 230.0f : 304.0f, white, hdr);
+    draw_text_fit(8 + dx, 5, 0.54f, player_count > 1 ? 230.0f : 304.0f, white, hdr);
 
     if (player_count > 1) {
         u32 btn_bg = C2D_Color32(0x2E, 0x48, 0x74, 0xFF);
         u32 btn_bd = C2D_Color32(0x68, 0x8C, 0xC4, 0xFF);
-        draw_rect_border(SPACESHIP_PREV_X, 3, SPACESHIP_PREV_W, PANEL_HEADER_H - 6, btn_bg, btn_bd);
-        draw_text_fit(SPACESHIP_PREV_X + 10, 4, 0.56f, 16.0f, white, "<");
-        draw_rect_border(SPACESHIP_NEXT_X, 3, SPACESHIP_NEXT_W, PANEL_HEADER_H - 6, btn_bg, btn_bd);
-        draw_text_fit(SPACESHIP_NEXT_X + 10, 4, 0.56f, 16.0f, white, ">");
+        draw_rect_border(SPACESHIP_PREV_X + dx, 3, SPACESHIP_PREV_W, PANEL_HEADER_H - 6, btn_bg, btn_bd);
+        draw_text_fit(SPACESHIP_PREV_X + 10 + dx, 4, 0.56f, 16.0f, white, "<");
+        draw_rect_border(SPACESHIP_NEXT_X + dx, 3, SPACESHIP_NEXT_W, PANEL_HEADER_H - 6, btn_bg, btn_bd);
+        draw_text_fit(SPACESHIP_NEXT_X + 10 + dx, 4, 0.56f, 16.0f, white, ">");
     }
 
     // Rows
@@ -358,17 +360,17 @@ void render_spaceship_panel(const SpaceshipInfo *ship, int player_idx, int playe
     draw_row(8, "Travel / Arrival", buf, (ship->fuel > 0 && ship->propulsion > 0) ? white : dim);
 
     // Footer
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
+    C2D_DrawRectSolid(dx, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y,
                       C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     if (ship->is_self) {
         u32 lbg = ship->can_launch ? green : grey_b;
         u32 lbd = ship->can_launch ? C2D_Color32(0x60, 0xD0, 0x80, 0xFF)
                                    : C2D_Color32(0x56, 0x5A, 0x64, 0xFF);
-        draw_rect_border(SPACESHIP_LAUNCH_X, PANEL_FOOTER_Y + 4, SPACESHIP_LAUNCH_W, 26, lbg, lbd);
-        draw_text_fit(SPACESHIP_LAUNCH_X + 48, PANEL_FOOTER_Y + 8, 0.52f,
+        draw_rect_border(SPACESHIP_LAUNCH_X + dx, PANEL_FOOTER_Y + 4, SPACESHIP_LAUNCH_W, 26, lbg, lbd);
+        draw_text_fit(SPACESHIP_LAUNCH_X + 48 + dx, PANEL_FOOTER_Y + 8, 0.52f,
                       SPACESHIP_LAUNCH_W - 56, ship->can_launch ? white : dim, "Launch");
     } else if (player_count > 1) {
-        draw_text_fit(12, PANEL_FOOTER_Y + 10, 0.42f, 160.0f, dim, "< / >: Other ships");
+        draw_text_fit(12 + dx, PANEL_FOOTER_Y + 10, 0.42f, 160.0f, dim, "< / >: Other ships");
     }
-    draw_text_fit(SPACESHIP_CLOSE_X + 28, PANEL_FOOTER_Y + 8, 0.54f, 100.0f, white, "Close");
+    draw_text_fit(SPACESHIP_CLOSE_X + 28 + dx, PANEL_FOOTER_Y + 8, 0.54f, 100.0f, white, "Close");
 }

@@ -14,7 +14,7 @@
 #define OPTIONS_MAX  65536 // a bigger file isn't ours to rewrite
 #define LINE_BUF     256   // longer lines are kept as they are, and not read
 
-#define OPTIONS_DEFAULTS { .iso_view = true, .dpad_by_map = true }
+#define OPTIONS_DEFAULTS { .iso_view = true, .dpad_by_map = true, .anim_on = true }
 static const Options DEFAULTS = OPTIONS_DEFAULTS;
 Options g_options = OPTIONS_DEFAULTS;
 
@@ -26,6 +26,7 @@ typedef struct {
 static const OptionKey KEYS[] = {
     { "view", "iso", "overhead", offsetof(Options, iso_view) },
     { "dpad", "map", "screen", offsetof(Options, dpad_by_map) },
+    { "anim", "on", "off", offsetof(Options, anim_on) },
 };
 #define KEY_COUNT ((int)(sizeof(KEYS) / sizeof(KEYS[0])))
 

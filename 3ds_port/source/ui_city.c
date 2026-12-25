@@ -108,6 +108,7 @@ void open_city(int city_id)
 {
     ui.mode = UI_CITY;
     ui.scroll = 0;
+    panel_mark_opened();
     s_city_id = city_id;
     s_garrison_sel = 0;
     s_queue_mode = false;
@@ -150,6 +151,7 @@ static void city_touch_tabs(int px)
                 s_city_page = (CityPage)i;
                 ui.scroll = 0;
                 s_sell_ask = false;
+                panel_mark_opened();
             }
             return;
         }

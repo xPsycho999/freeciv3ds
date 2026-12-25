@@ -2,8 +2,12 @@
 #include "render_spaceship.h"
 #include "game_loop.h"
 #include "fc3ds_server.h"
+#include "menu_scene.h"
 #include "minimap_frame.h"
+#include "options.h"
+#include "render_iso.h"
 #include "sprites.h"
+#include "ui_anim.h"
 #include "view.h"
 #include <citro2d.h>
 #include <stdio.h>
@@ -14,6 +18,24 @@
 
 C2D_SpriteSheet g_spriteSheet;
 static C2D_TextBuf g_textBuf;
+static C2D_TextBuf s_bannerBuf;
+static char s_banner_cached[64] = "";
+static C2D_Text s_banner_txt;
+static float s_banner_w = 0.0f;
+
+static float s_slide_x = 0.0f;
+static float s_panel_z = 0.0f;
+
+void render_set_slide(float dx, float z_base)
+{
+    s_slide_x = dx;
+    s_panel_z = z_base;
+}
+
+float render_slide_x(void)
+{
+    return s_slide_x;
+}
 
 static C2D_TextBuf s_staticTextBuf;
 static C2D_Text s_txt_title;
@@ -42,6 +64,10 @@ static C2D_Text s_txt_gov_revolt_hint;
 static C2D_Text s_txt_no_clauses_hint;
 static C2D_Text s_txt_y_tree_view;
 static C2D_Text s_txt_y_flat_list;
+static C2D_Text s_txt_tap_choose;
+static C2D_Text s_txt_strip_loading;
+static C2D_Text s_txt_strip_saving;
+static C2D_Text s_txt_strip_turn;
 
 typedef struct {
     const char *normalized_name;
@@ -166,6 +192,8 @@ static int get_unit_sprite(const char *rule_name)
 void render_init(void)
 {
     g_textBuf = C2D_TextBufNew(4096);
+    s_bannerBuf = C2D_TextBufNew(96);
+    s_banner_cached[0] = '\0';
 
     s_staticTextBuf = C2D_TextBufNew(4096);
     C2D_TextParse(&s_txt_title, s_staticTextBuf, "Freeciv 3DS");
@@ -194,6 +222,10 @@ void render_init(void)
     C2D_TextParse(&s_txt_no_clauses_hint, s_staticTextBuf, "(no clauses proposed yet)");
     C2D_TextParse(&s_txt_y_tree_view, s_staticTextBuf, "Y: Tree View");
     C2D_TextParse(&s_txt_y_flat_list, s_staticTextBuf, "Y: Flat List");
+    C2D_TextParse(&s_txt_tap_choose, s_staticTextBuf, "Tap to choose");
+    C2D_TextParse(&s_txt_strip_loading, s_staticTextBuf, "Generating world...");
+    C2D_TextParse(&s_txt_strip_saving, s_staticTextBuf, "Saving...");
+    C2D_TextParse(&s_txt_strip_turn, s_staticTextBuf, "Other players move...");
 
     C2D_TextOptimize(&s_txt_title);
     C2D_TextOptimize(&s_txt_tap_map_hint);
@@ -221,6 +253,10 @@ void render_init(void)
     C2D_TextOptimize(&s_txt_no_clauses_hint);
     C2D_TextOptimize(&s_txt_y_tree_view);
     C2D_TextOptimize(&s_txt_y_flat_list);
+    C2D_TextOptimize(&s_txt_tap_choose);
+    C2D_TextOptimize(&s_txt_strip_loading);
+    C2D_TextOptimize(&s_txt_strip_saving);
+    C2D_TextOptimize(&s_txt_strip_turn);
 }
 
 // Distinct per-player colors (index 0..). -1 -> neutral gray.
@@ -261,6 +297,41 @@ static void draw_text_z(float x, float y, float z, float scale, u32 color, const
 static void draw_text(float x, float y, float scale, u32 color, const char *str)
 {
     draw_text_z(x, y, 0.0f, scale, color, str);
+}
+
+// Slide-aware panel helpers: shift horizontally by s_slide_x and lift depth
+// by s_panel_z so sliding menu sub-screens draw cleanly over the landscape.
+static inline void p_rect(float x, float y, float z, float w, float h, u32 color)
+{
+    C2D_DrawRectSolid(x + s_slide_x, y, z + s_panel_z, w, h, color);
+}
+
+static inline void p_text(float x, float y, float scale, u32 color, const char *str)
+{
+    draw_text_z(x + s_slide_x, y, s_panel_z, scale, color, str);
+}
+
+static inline void p_c2d_text(const C2D_Text *txt, float x, float y, float scale, u32 color)
+{
+    C2D_DrawText(txt, C2D_WithColor, x + s_slide_x, y, s_panel_z, scale, scale, color);
+}
+
+static void draw_text_fit_zx(float x, float y, float z, float scale, float max_w, u32 color, const char *str)
+{
+    C2D_Text txt;
+    float w = 0.0f;
+    C2D_TextParse(&txt, g_textBuf, str);
+    C2D_TextOptimize(&txt);
+    C2D_TextGetDimensions(&txt, scale, scale, &w, NULL);
+    if (w > max_w) {
+        scale *= max_w / w;
+    }
+    C2D_DrawText(&txt, C2D_WithColor, x, y, z, scale, scale, color);
+}
+
+static inline void p_text_fit(float x, float y, float scale, float max_w, u32 color, const char *str)
+{
+    draw_text_fit_zx(x + s_slide_x, y, s_panel_z, scale, max_w, color, str);
 }
 
 // --- Minimap Globals ---
@@ -408,11 +479,47 @@ static void update_minimap_slice(int rows_per_frame)
     }
 }
 
+// Cached snapshots for busy-frame redraws so nothing reads Freeciv state.
+#define OH_MAX_TILES (14 * 11)
+typedef struct {
+    int draw_x, draw_y;
+    bool is_sel, is_goto;
+    TileInfo info;
+    u8 mask_land;   // bits: N,S,E,W,NW,NE,SW,SE
+    u8 mask_same;   // N | E<<1 | S<<2 | W<<3
+    u8 mask_river;
+    u8 mask_road;
+    u8 mask_rail;
+    u8 mask_maglev;
+} OverheadCachedTile;
+
+typedef struct {
+    bool valid;
+    int count;
+    OverheadCachedTile tiles[OH_MAX_TILES];
+} OverheadCache;
+
+typedef struct {
+    bool valid;
+    bool has_sel;
+    TileInfo sel;
+    HudInfo hud;
+    int sel_x, sel_y, armed_unit_id, cam_x, cam_y, turn;
+    bool goto_armed, wraps_x, wraps_y;
+} TopCache;
+
+static OverheadCache s_oh_cache;
+static TopCache s_top_cache;
+
 void render_forget_map(void)
 {
     free(s_minimap_colors);
     s_minimap_colors = NULL;
     s_minimap_initialized = false;
+    s_oh_cache.valid = false;
+    s_oh_cache.count = 0;
+    s_top_cache.valid = false;
+    render_iso_forget_cache();
 }
 
 void render_deinit(void)
@@ -421,6 +528,11 @@ void render_deinit(void)
     if (s_staticTextBuf) {
         C2D_TextBufDelete(s_staticTextBuf);
         s_staticTextBuf = NULL;
+    }
+    if (s_bannerBuf) {
+        C2D_TextBufDelete(s_bannerBuf);
+        s_bannerBuf = NULL;
+        s_banner_cached[0] = '\0';
     }
 }
 
@@ -448,7 +560,8 @@ static void draw_hollow_rect(float x, float y, float w, float h, float thickness
 
 // The overhead view: the bottom screen is a rectangle on the square minimap.
 // On a side that doesn't wrap, the rectangle is kept inside the map.
-static void draw_overhead_frame(float dest_x, float dest_y, float S, int cam_x, int cam_y)
+static void draw_overhead_frame(float dest_x, float dest_y, float S, int cam_x, int cam_y,
+                                bool wraps_x, bool wraps_y)
 {
     // Draw camera frustum
     float viewport_w_tiles = 320.0f / 30.0f;
@@ -457,7 +570,7 @@ static void draw_overhead_frame(float dest_x, float dest_y, float S, int cam_x, 
     float tile_cam_x = (float)cam_x / 30.0f;
     float tile_cam_y = (float)cam_y / 30.0f;
 
-    if (map_wraps_x()) {
+    if (wraps_x) {
         tile_cam_x = fmodf(tile_cam_x, (float)s_map_w);
         if (tile_cam_x < 0.0f) tile_cam_x += s_map_w;
     } else {
@@ -465,7 +578,7 @@ static void draw_overhead_frame(float dest_x, float dest_y, float S, int cam_x, 
         if (tile_cam_x + viewport_w_tiles > s_map_w) tile_cam_x = s_map_w - viewport_w_tiles;
     }
 
-    if (map_wraps_y()) {
+    if (wraps_y) {
         tile_cam_y = fmodf(tile_cam_y, (float)s_map_h);
         if (tile_cam_y < 0.0f) tile_cam_y += s_map_h;
     } else {
@@ -475,7 +588,7 @@ static void draw_overhead_frame(float dest_x, float dest_y, float S, int cam_x, 
 
     u32 frustum_color = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
 
-    if (map_wraps_x() && (tile_cam_x + viewport_w_tiles > s_map_w)) {
+    if (wraps_x && (tile_cam_x + viewport_w_tiles > s_map_w)) {
         float first_w_tiles = (float)s_map_w - tile_cam_x;
         float second_w_tiles = viewport_w_tiles - first_w_tiles;
 
@@ -491,7 +604,8 @@ static void draw_overhead_frame(float dest_x, float dest_y, float S, int cam_x, 
 
 // The isometric view: the bottom screen is a diamond on the square minimap. Its
 // corners are the corners of the screen, in tile coordinates, as floats.
-static void draw_iso_frame(float dest_x, float dest_y, float S, int cam_x, int cam_y)
+static void draw_iso_frame(float dest_x, float dest_y, float S, int cam_x, int cam_y,
+                           bool wraps_x, bool wraps_y)
 {
     // Top left, top right, bottom right, bottom left, in world pixels.
     const float wx[4] = { cam_x, cam_x + 320.0f, cam_x + 320.0f, cam_x };
@@ -502,7 +616,7 @@ static void draw_iso_frame(float dest_x, float dest_y, float S, int cam_x, int c
     }
 
     FrameLine lines[FRAME_MAX_LINES];
-    int n = minimap_frame(corner, (float)s_map_w, (float)s_map_h, map_wraps_x(), map_wraps_y(),
+    int n = minimap_frame(corner, (float)s_map_w, (float)s_map_h, wraps_x, wraps_y,
                           lines, FRAME_MAX_LINES);
     u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
     for (int i = 0; i < n; i++) {
@@ -511,8 +625,9 @@ static void draw_iso_frame(float dest_x, float dest_y, float S, int cam_x, int c
     }
 }
 
-void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
-                       int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y)
+static void render_top_screen_impl(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y,
+                                   int armed_unit_id, bool goto_armed, int cam_x, int cam_y,
+                                   int turn, bool wraps_x, bool wraps_y)
 {
     C2D_TextBufClear(g_textBuf);
 
@@ -521,10 +636,6 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int s
     u32 label = C2D_Color32(0x8C, 0xA0, 0xB4, 0xFF);
 
     char line[96];
-    int turn = get_game_turn();
-
-    // Scan slice of minimap
-    update_minimap_slice(5);
 
     // --- Title bar ---
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 30, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
@@ -667,13 +778,50 @@ void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int s
         }
 
         if (g_view == VIEW_ISO) {
-            draw_iso_frame(dest_x, dest_y, S, cam_x, cam_y);
+            draw_iso_frame(dest_x, dest_y, S, cam_x, cam_y, wraps_x, wraps_y);
         } else {
-            draw_overhead_frame(dest_x, dest_y, S, cam_x, cam_y);
+            draw_overhead_frame(dest_x, dest_y, S, cam_x, cam_y, wraps_x, wraps_y);
         }
     }
+}
 
+void render_top_screen(const TileInfo *sel, const HudInfo *hud, int sel_x, int sel_y, int armed_unit_id,
+                       int touch_px, int touch_py, bool goto_armed, int cam_x, int cam_y)
+{
+    int turn = get_game_turn();
+    bool wraps_x = map_wraps_x();
+    bool wraps_y = map_wraps_y();
+    update_minimap_slice(5);
+
+    s_top_cache.valid = true;
+    s_top_cache.has_sel = (sel != NULL);
+    if (sel) s_top_cache.sel = *sel;
+    if (hud) s_top_cache.hud = *hud;
+    s_top_cache.sel_x = sel_x;
+    s_top_cache.sel_y = sel_y;
+    s_top_cache.armed_unit_id = armed_unit_id;
+    s_top_cache.goto_armed = goto_armed;
+    s_top_cache.cam_x = cam_x;
+    s_top_cache.cam_y = cam_y;
+    s_top_cache.turn = turn;
+    s_top_cache.wraps_x = wraps_x;
+    s_top_cache.wraps_y = wraps_y;
+
+    render_top_screen_impl(sel, hud, sel_x, sel_y, armed_unit_id,
+                           goto_armed, cam_x, cam_y, turn, wraps_x, wraps_y);
     (void)touch_px; (void)touch_py;
+}
+
+void render_top_screen_cached(void)
+{
+    if (!s_top_cache.valid) {
+        return;
+    }
+    render_top_screen_impl(s_top_cache.has_sel ? &s_top_cache.sel : NULL,
+                           &s_top_cache.hud, s_top_cache.sel_x, s_top_cache.sel_y,
+                           s_top_cache.armed_unit_id, s_top_cache.goto_armed,
+                           s_top_cache.cam_x, s_top_cache.cam_y,
+                           s_top_cache.turn, s_top_cache.wraps_x, s_top_cache.wraps_y);
 }
 // Neighbour lookups for coastline / terrain-edge matching. Coordinates are
 // native; on a wrapping axis an out-of-range x/y is a real neighbour across the
@@ -896,6 +1044,139 @@ static void draw_goto_marker(int draw_x, int draw_y)
     C2D_DrawRectSolid(cx - 2, cy - 5, z, 4, 10, c);
 }
 
+static const int s_coast_u_sprites[8] = {
+    sprites_coast_cell_u000_idx, sprites_coast_cell_u100_idx, sprites_coast_cell_u010_idx, sprites_coast_cell_u110_idx,
+    sprites_coast_cell_u001_idx, sprites_coast_cell_u101_idx, sprites_coast_cell_u011_idx, sprites_coast_cell_u111_idx
+};
+static const int s_coast_r_sprites[8] = {
+    sprites_coast_cell_r000_idx, sprites_coast_cell_r100_idx, sprites_coast_cell_r010_idx, sprites_coast_cell_r110_idx,
+    sprites_coast_cell_r001_idx, sprites_coast_cell_r101_idx, sprites_coast_cell_r011_idx, sprites_coast_cell_r111_idx
+};
+static const int s_coast_l_sprites[8] = {
+    sprites_coast_cell_l000_idx, sprites_coast_cell_l100_idx, sprites_coast_cell_l010_idx, sprites_coast_cell_l110_idx,
+    sprites_coast_cell_l001_idx, sprites_coast_cell_l101_idx, sprites_coast_cell_l011_idx, sprites_coast_cell_l111_idx
+};
+static const int s_coast_d_sprites[8] = {
+    sprites_coast_cell_d000_idx, sprites_coast_cell_d100_idx, sprites_coast_cell_d010_idx, sprites_coast_cell_d110_idx,
+    sprites_coast_cell_d001_idx, sprites_coast_cell_d101_idx, sprites_coast_cell_d011_idx, sprites_coast_cell_d111_idx
+};
+// Whole-tile coast "frame" sprite: the main coastline curve, drawn on top of the
+// corner texture fill. Indexed by N|E<<1|S<<2|W<<3, where a bit is 1 if that
+// neighbour is water too (opposite polarity from the corner cells above).
+// Trident also has a "sea foam" layer over this, but its opaque white
+// highlights read as a solid white block at this tile size, so it is skipped.
+static const int s_coast_l1_sprites[16] = {
+    sprites_coast_l1_n0e0s0w0_idx, sprites_coast_l1_n1e0s0w0_idx, sprites_coast_l1_n0e1s0w0_idx, sprites_coast_l1_n1e1s0w0_idx,
+    sprites_coast_l1_n0e0s1w0_idx, sprites_coast_l1_n1e0s1w0_idx, sprites_coast_l1_n0e1s1w0_idx, sprites_coast_l1_n1e1s1w0_idx,
+    sprites_coast_l1_n0e0s0w1_idx, sprites_coast_l1_n1e0s0w1_idx, sprites_coast_l1_n0e1s0w1_idx, sprites_coast_l1_n1e1s0w1_idx,
+    sprites_coast_l1_n0e0s1w1_idx, sprites_coast_l1_n1e0s1w1_idx, sprites_coast_l1_n0e1s1w1_idx, sprites_coast_l1_n1e1s1w1_idx
+};
+
+static void draw_overhead_cached_tile(const OverheadCachedTile *t)
+{
+    int draw_x = t->draw_x, draw_y = t->draw_y;
+    const TileInfo *info = &t->info;
+    if (info->visibility == 0) {
+        return;
+    }
+
+    if (info->terrain == TERRAIN_OCEAN) {
+        int N  = (t->mask_land >> 0) & 1;
+        int S  = (t->mask_land >> 1) & 1;
+        int E  = (t->mask_land >> 2) & 1;
+        int W  = (t->mask_land >> 3) & 1;
+        int NW = (t->mask_land >> 4) & 1;
+        int NE = (t->mask_land >> 5) & 1;
+        int SW = (t->mask_land >> 6) & 1;
+        int SE = (t->mask_land >> 7) & 1;
+
+        draw_ocean_cell(draw_x, draw_y, 0,  0,  W, NW, N, s_coast_u_sprites);
+        draw_ocean_cell(draw_x, draw_y, 15, 0,  N, NE, E, s_coast_r_sprites);
+        draw_ocean_cell(draw_x, draw_y, 0,  15, S, SW, W, s_coast_l_sprites);
+        draw_ocean_cell(draw_x, draw_y, 15, 15, E, SE, S, s_coast_d_sprites);
+
+        int whole_idx = (!N) | ((!E) << 1) | ((!S) << 2) | ((!W) << 3);
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, s_coast_l1_sprites[whole_idx]),
+                        draw_x, draw_y, 0.493f, NULL, 1.0f, 1.0f);
+    } else if (info->terrain == TERRAIN_GRASSLAND) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grassland_idx), draw_x, draw_y, 0.5f, NULL, 1.0f, 1.0f);
+    } else {
+        int sprite_idx = terrain_match_sprites[info->terrain][t->mask_same];
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprite_idx), draw_x, draw_y, 0.5f, NULL, 1.0f, 1.0f);
+    }
+
+    if (info->terrain != TERRAIN_OCEAN) {
+        if (info->has_farmland) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_farmland_idx), draw_x, draw_y, 0.51f, NULL, 1.0f, 1.0f);
+        } else if (info->has_irrigation) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_irrigation_idx), draw_x, draw_y, 0.51f, NULL, 1.0f, 1.0f);
+        }
+        if (info->has_river) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, river_sprites[t->mask_river]), draw_x, draw_y, 0.52f, NULL, 1.0f, 1.0f);
+        }
+        if (info->has_maglev) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, maglev_sprites[t->mask_maglev]), draw_x, draw_y, 0.53f, NULL, 1.0f, 1.0f);
+        } else if (info->has_rail) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, rail_sprites[t->mask_rail]), draw_x, draw_y, 0.53f, NULL, 1.0f, 1.0f);
+        } else if (info->has_road) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, road_sprites[t->mask_road]), draw_x, draw_y, 0.53f, NULL, 1.0f, 1.0f);
+        }
+        if (info->has_mine) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_mine_idx), draw_x, draw_y, 0.54f, NULL, 1.0f, 1.0f);
+        }
+        if (info->resource_tag[0]) {
+            int res_sprite = get_resource_sprite(info->resource_tag);
+            if (res_sprite >= 0) {
+                C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, res_sprite), draw_x, draw_y, 0.55f, NULL, 1.0f, 1.0f);
+            }
+        }
+        if (info->has_village) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_village_idx), draw_x, draw_y, 0.56f, NULL, 1.0f, 1.0f);
+        }
+        if (info->has_pollution) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_pollution_idx), draw_x, draw_y, 0.57f, NULL, 1.0f, 1.0f);
+        } else if (info->has_fallout) {
+            C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_fallout_idx), draw_x, draw_y, 0.57f, NULL, 1.0f, 1.0f);
+        }
+    }
+
+    if (info->visibility == 1) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_fog_idx), draw_x, draw_y, 0.58f, NULL, 1.0f, 1.0f);
+    }
+    if (info->darkness_idx > 0) {
+        int darkness_sprite = darkness_sprites[info->darkness_idx];
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, darkness_sprite), draw_x, draw_y, 0.59f, NULL, 1.0f, 1.0f);
+    }
+    if (info->tile_owner != -1) {
+        C2D_ImageTint tint;
+        C2D_PlainImageTint(&tint, owner_color(info->tile_owner), 1.0f);
+        if (info->border_n) C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_n_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
+        if (info->border_s) C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_s_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
+        if (info->border_e) C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_e_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
+        if (info->border_w) C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_w_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
+    }
+    if (info->visibility == 2) {
+        draw_tile_entities(info, draw_x, draw_y);
+    } else if (info->city_owner != -1) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_city_idx), draw_x, draw_y, 0.7f, NULL, 1.0f, 1.0f);
+    }
+    if (t->is_sel)  draw_selection(draw_x, draw_y);
+    if (t->is_goto) draw_goto_marker(draw_x, draw_y);
+}
+
+bool render_bottom_has_cache(void)
+{
+    return s_oh_cache.valid;
+}
+
+void render_bottom_screen_cached(void)
+{
+    if (!g_spriteSheet || !s_oh_cache.valid) return;
+    for (int i = 0; i < s_oh_cache.count; i++) {
+        draw_overhead_cached_tile(&s_oh_cache.tiles[i]);
+    }
+}
+
 void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_unit_id,
                           int touch_px, int touch_py, int goto_x, int goto_y)
 {
@@ -911,75 +1192,45 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
 
     int map_w = 40, map_h = 40;
     get_map_dimensions(&map_w, &map_h);
-    const int coast_u_sprites[8] = {
-        sprites_coast_cell_u000_idx, sprites_coast_cell_u100_idx, sprites_coast_cell_u010_idx, sprites_coast_cell_u110_idx,
-        sprites_coast_cell_u001_idx, sprites_coast_cell_u101_idx, sprites_coast_cell_u011_idx, sprites_coast_cell_u111_idx
-    };
-    const int coast_r_sprites[8] = {
-        sprites_coast_cell_r000_idx, sprites_coast_cell_r100_idx, sprites_coast_cell_r010_idx, sprites_coast_cell_r110_idx,
-        sprites_coast_cell_r001_idx, sprites_coast_cell_r101_idx, sprites_coast_cell_r011_idx, sprites_coast_cell_r111_idx
-    };
-    const int coast_l_sprites[8] = {
-        sprites_coast_cell_l000_idx, sprites_coast_cell_l100_idx, sprites_coast_cell_l010_idx, sprites_coast_cell_l110_idx,
-        sprites_coast_cell_l001_idx, sprites_coast_cell_l101_idx, sprites_coast_cell_l011_idx, sprites_coast_cell_l111_idx
-    };
-    const int coast_d_sprites[8] = {
-        sprites_coast_cell_d000_idx, sprites_coast_cell_d100_idx, sprites_coast_cell_d010_idx, sprites_coast_cell_d110_idx,
-        sprites_coast_cell_d001_idx, sprites_coast_cell_d101_idx, sprites_coast_cell_d011_idx, sprites_coast_cell_d111_idx
-    };
 
-    // Whole-tile cardinal-matched coast "frame" sprite: the main coastline
-    // curve, drawn on top of the corner texture fill. Indexed by bit
-    // N|E<<1|S<<2|W<<3, where each bit is 1 if that cardinal neighbor is
-    // water too (freeciv's MATCH_SAME convention - opposite polarity from
-    // the corner-cell quadrants above). Mostly transparent when fully
-    // surrounded by water. (trident also ships a layer2 "sea foam" pass on
-    // top of this, but its opaque white highlights read as a solid white
-    // block at this tile size, so we skip it.)
-    const int coast_l1_sprites[16] = {
-        sprites_coast_l1_n0e0s0w0_idx, sprites_coast_l1_n1e0s0w0_idx, sprites_coast_l1_n0e1s0w0_idx, sprites_coast_l1_n1e1s0w0_idx,
-        sprites_coast_l1_n0e0s1w0_idx, sprites_coast_l1_n1e0s1w0_idx, sprites_coast_l1_n0e1s1w0_idx, sprites_coast_l1_n1e1s1w0_idx,
-        sprites_coast_l1_n0e0s0w1_idx, sprites_coast_l1_n1e0s0w1_idx, sprites_coast_l1_n0e1s0w1_idx, sprites_coast_l1_n1e1s0w1_idx,
-        sprites_coast_l1_n0e0s1w1_idx, sprites_coast_l1_n1e0s1w1_idx, sprites_coast_l1_n0e1s1w1_idx, sprites_coast_l1_n1e1s1w1_idx
-    };
-
-    // WRAPX: the native grid is a cylinder of circumference world_w px. A
-    // column can be visible either directly or one wrap over, so map draw_x
-    // into [0, world_w) and pull it onto the negative side when that copy is
-    // the one on screen. world_w (1440 for 48 tiles) >> screen (320), so each
-    // tile shows at most once. Without this a unit/city right at the seam
-    // looked "boxed in by a false hard border".
+    // WRAPX: a column can be visible directly or one wrap over, so draw_x is
+    // mapped into [0, world_w) and pulled to the negative side when that copy is
+    // the one on screen. Without this, a unit or city at the seam looked boxed in
+    // by a false hard border.
     const bool wrapx = map_wraps_x();
     const int world_w = map_w * TILE_PX;
+    s_oh_cache.count = 0;
+    s_oh_cache.valid = true;
+
     for (int y = 0; y < map_h; y++) {
         for (int x = 0; x < map_w; x++) {
-            // Overhead square grid: tile (x,y) occupies [x*30, y*30]..[+30,+30].
             int draw_x = x * TILE_PX - cam_x;
             int draw_y = y * TILE_PX - cam_y;
 
             if (wrapx) {
-                draw_x = ((draw_x % world_w) + world_w) % world_w; // [0, world_w)
-                if (draw_x >= 320) draw_x -= world_w;              // visible on the left instead
+                draw_x = ((draw_x % world_w) + world_w) % world_w;
+                if (draw_x >= 320) draw_x -= world_w;
             }
-
             if (draw_x <= -TILE_PX || draw_x >= 320 || draw_y <= -TILE_PX || draw_y >= 240) {
                 continue;
             }
 
-            TileInfo info;
-            get_tile_info(x, y, &info);
-            if (x == sel_x && y == sel_y) {
-                tile_info_show_unit(&info, x, y, armed_unit_id);
-            }
+            OverheadCachedTile slot;
+            memset(&slot, 0, sizeof(slot));
+            slot.draw_x = draw_x;
+            slot.draw_y = draw_y;
+            slot.is_sel = (x == sel_x && y == sel_y);
+            slot.is_goto = (x == goto_x && y == goto_y);
 
-            if (info.visibility == 0) {
-                // Unexplored (unknown) tile, stays black
+            get_tile_info(x, y, &slot.info);
+            if (slot.is_sel) {
+                tile_info_show_unit(&slot.info, x, y, armed_unit_id);
+            }
+            if (slot.info.visibility == 0) {
                 continue;
             }
 
-            if (info.terrain == TERRAIN_OCEAN) {
-                // Trident has no flat "whole ocean" sprite; the four coast-cell
-                // quadrants below already tile seamlessly to cover the full cell.
+            if (slot.info.terrain == TERRAIN_OCEAN) {
                 int N  = is_land(x, y - 1, map_w, map_h);
                 int S  = is_land(x, y + 1, map_w, map_h);
                 int E  = is_land(x + 1, y, map_w, map_h);
@@ -988,144 +1239,49 @@ void render_bottom_screen(int cam_x, int cam_y, int sel_x, int sel_y, int armed_
                 int NE = is_land(x + 1, y - 1, map_w, map_h);
                 int SW = is_land(x - 1, y + 1, map_w, map_h);
                 int SE = is_land(x + 1, y + 1, map_w, map_h);
-
-                draw_ocean_cell(draw_x, draw_y, 0,  0,  W, NW, N, coast_u_sprites);
-                draw_ocean_cell(draw_x, draw_y, 15, 0,  N, NE, E, coast_r_sprites);
-                draw_ocean_cell(draw_x, draw_y, 0,  15, S, SW, W, coast_l_sprites);
-                draw_ocean_cell(draw_x, draw_y, 15, 15, E, SE, S, coast_d_sprites);
-
-                // Whole-tile coastline curve on top of the corner texture fill.
-                int whole_idx = (!N) | ((!E) << 1) | ((!S) << 2) | ((!W) << 3);
-                C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, coast_l1_sprites[whole_idx]),
-                                draw_x, draw_y, 0.493f, NULL, 1.0f, 1.0f);
-            } else if (info.terrain == TERRAIN_GRASSLAND) {
-                C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grassland_idx), draw_x, draw_y, 0.5f, NULL, 1.0f, 1.0f);
-            } else {
-                int N  = is_same_terrain(x, y - 1, map_w, map_h, info.terrain);
-                int S  = is_same_terrain(x, y + 1, map_w, map_h, info.terrain);
-                int E  = is_same_terrain(x + 1, y, map_w, map_h, info.terrain);
-                int W  = is_same_terrain(x - 1, y, map_w, map_h, info.terrain);
-                int match_idx = N | (E << 1) | (S << 2) | (W << 3);
-                int sprite_idx = terrain_match_sprites[info.terrain][match_idx];
-                C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprite_idx), draw_x, draw_y, 0.5f, NULL, 1.0f, 1.0f);
+                slot.mask_land = (u8)(N | (S << 1) | (E << 2) | (W << 3)
+                                      | (NW << 4) | (NE << 5) | (SW << 6) | (SE << 7));
+            } else if (slot.info.terrain != TERRAIN_GRASSLAND) {
+                int N = is_same_terrain(x, y - 1, map_w, map_h, slot.info.terrain);
+                int S = is_same_terrain(x, y + 1, map_w, map_h, slot.info.terrain);
+                int E = is_same_terrain(x + 1, y, map_w, map_h, slot.info.terrain);
+                int W = is_same_terrain(x - 1, y, map_w, map_h, slot.info.terrain);
+                slot.mask_same = (u8)(N | (E << 1) | (S << 2) | (W << 3));
             }
 
-            // Draw overlays on top of the terrain (except on raw ocean tiles)
-            if (info.terrain != TERRAIN_OCEAN) {
-                // 1. Irrigation / Farmland
-                if (info.has_farmland) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_farmland_idx), draw_x, draw_y, 0.51f, NULL, 1.0f, 1.0f);
-                } else if (info.has_irrigation) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_irrigation_idx), draw_x, draw_y, 0.51f, NULL, 1.0f, 1.0f);
-                }
-
-                // 2. River
-                if (info.has_river) {
+            if (slot.info.terrain != TERRAIN_OCEAN) {
+                if (slot.info.has_river) {
                     int rN = has_river_at(x, y - 1);
                     int rS = has_river_at(x, y + 1);
                     int rE = has_river_at(x + 1, y);
                     int rW = has_river_at(x - 1, y);
-                    int r_idx = rN | (rE << 1) | (rS << 2) | (rW << 3);
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, river_sprites[r_idx]), draw_x, draw_y, 0.52f, NULL, 1.0f, 1.0f);
+                    slot.mask_river = (u8)(rN | (rE << 1) | (rS << 2) | (rW << 3));
                 }
-
-                // 3. Roads / Railroads / Maglevs
-                if (info.has_maglev) {
+                if (slot.info.has_maglev) {
                     int mN = has_maglev_at(x, y - 1);
                     int mS = has_maglev_at(x, y + 1);
                     int mE = has_maglev_at(x + 1, y);
                     int mW = has_maglev_at(x - 1, y);
-                    int m_idx = mN | (mE << 1) | (mS << 2) | (mW << 3);
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, maglev_sprites[m_idx]), draw_x, draw_y, 0.53f, NULL, 1.0f, 1.0f);
-                } else if (info.has_rail) {
+                    slot.mask_maglev = (u8)(mN | (mE << 1) | (mS << 2) | (mW << 3));
+                } else if (slot.info.has_rail) {
                     int rN = has_rail_at(x, y - 1);
                     int rS = has_rail_at(x, y + 1);
                     int rE = has_rail_at(x + 1, y);
                     int rW = has_rail_at(x - 1, y);
-                    int r_idx = rN | (rE << 1) | (rS << 2) | (rW << 3);
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, rail_sprites[r_idx]), draw_x, draw_y, 0.53f, NULL, 1.0f, 1.0f);
-                } else if (info.has_road) {
+                    slot.mask_rail = (u8)(rN | (rE << 1) | (rS << 2) | (rW << 3));
+                } else if (slot.info.has_road) {
                     int rN = has_road_at(x, y - 1);
                     int rS = has_road_at(x, y + 1);
                     int rE = has_road_at(x + 1, y);
                     int rW = has_road_at(x - 1, y);
-                    int r_idx = rN | (rE << 1) | (rS << 2) | (rW << 3);
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, road_sprites[r_idx]), draw_x, draw_y, 0.53f, NULL, 1.0f, 1.0f);
-                }
-
-                // 4. Mine
-                if (info.has_mine) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_mine_idx), draw_x, draw_y, 0.54f, NULL, 1.0f, 1.0f);
-                }
-
-                // 5. Resource / Special
-                if (info.resource_tag[0]) {
-                    int res_sprite = get_resource_sprite(info.resource_tag);
-                    if (res_sprite >= 0) {
-                        C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, res_sprite), draw_x, draw_y, 0.55f, NULL, 1.0f, 1.0f);
-                    }
-                }
-
-                // 6. Goody Hut / Village
-                if (info.has_village) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_village_idx), draw_x, draw_y, 0.56f, NULL, 1.0f, 1.0f);
-                }
-
-                // 7. Pollution / Fallout
-                if (info.has_pollution) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_pollution_idx), draw_x, draw_y, 0.57f, NULL, 1.0f, 1.0f);
-                } else if (info.has_fallout) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_fallout_idx), draw_x, draw_y, 0.57f, NULL, 1.0f, 1.0f);
+                    slot.mask_road = (u8)(rN | (rE << 1) | (rS << 2) | (rW << 3));
                 }
             }
 
-            // Draw Fog of War overlay (tx.fog) if known unseen (fogged)
-            if (info.visibility == 1) {
-                C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_tx_fog_idx), draw_x, draw_y, 0.58f, NULL, 1.0f, 1.0f);
+            if (s_oh_cache.count < OH_MAX_TILES) {
+                s_oh_cache.tiles[s_oh_cache.count++] = slot;
             }
-
-            // Draw Darkness overlay if any neighbor is unknown
-            if (info.darkness_idx > 0) {
-                int darkness_sprite = darkness_sprites[info.darkness_idx];
-                C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, darkness_sprite), draw_x, draw_y, 0.59f, NULL, 1.0f, 1.0f);
-            }
-
-            // Draw borders
-            if (info.tile_owner != -1) {
-                u32 bcolor = owner_color(info.tile_owner);
-                C2D_ImageTint tint;
-                C2D_PlainImageTint(&tint, bcolor, 1.0f);
-                
-                if (info.border_n) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_n_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
-                }
-                if (info.border_s) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_s_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
-                }
-                if (info.border_e) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_e_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
-                }
-                if (info.border_w) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_grid_borders_w_idx), draw_x, draw_y, 0.6f, &tint, 1.0f, 1.0f);
-                }
-            }
-
-            // Draw entities based on visibility
-            if (info.visibility == 2) {
-                draw_tile_entities(&info, draw_x, draw_y);
-            } else {
-                // Under Fog of War (visibility == 1), we still draw city centers but no units
-                if (info.city_owner != -1) {
-                    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_spriteSheet, sprites_city_idx), draw_x, draw_y, 0.7f, NULL, 1.0f, 1.0f);
-                }
-            }
-
-            if (x == sel_x && y == sel_y) {
-                draw_selection(draw_x, draw_y);
-            }
-            if (x == goto_x && y == goto_y) {
-                draw_goto_marker(draw_x, draw_y);
-            }
+            draw_overhead_cached_tile(&slot);
         }
     }
 
@@ -1190,7 +1346,7 @@ void draw_scroll_list(int x, const ScrollRow *rows, int count)
 {
     for (int i = 0; i < count; i++) {
         float y = PANEL_LIST_Y + i * PANEL_ROW_H;
-        draw_text(x, y + 2, 0.45f, rows[i].color, rows[i].text);
+        p_text(x, y + 2, 0.45f, rows[i].color, rows[i].text);
     }
 }
 
@@ -1244,8 +1400,8 @@ void render_research_panel(const TechOption *opts, int n, int scroll)
     u32 white = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
     u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    C2D_DrawText(&s_txt_choose_research_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_c2d_text(&s_txt_choose_research_header, 8, 5, 0.6f, white);
 
     ScrollRow rows[PANEL_ROWS_VISIBLE];
     int visible = 0;
@@ -1258,9 +1414,9 @@ void render_research_panel(const TechOption *opts, int n, int scroll)
     }
     draw_scroll_list(8, rows, visible);
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    C2D_DrawText(&s_txt_y_tree_view, C2D_WithColor, 12, PANEL_FOOTER_Y + 8, 0.0f, 0.42f, 0.42f, dim);
-    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_c2d_text(&s_txt_y_tree_view, 12, PANEL_FOOTER_Y + 8, 0.42f, dim);
+    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
 }
 
 // Shared row-walk for the tiered tech-tree view, used
@@ -1292,8 +1448,8 @@ void render_tech_tree_panel(const TechNode *nodes, int n, int scroll)
     u32 locked = C2D_Color32(0x60, 0x60, 0x60, 0xFF); // UNKNOWN - grey, non-tappable
     char label[8];
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    C2D_DrawText(&s_txt_tech_tree_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_c2d_text(&s_txt_tech_tree_header, 8, 5, 0.6f, white);
 
     int idx = 0, tier_row = 0, display_row = 0;
     while (idx < n && display_row < PANEL_ROWS_VISIBLE) {
@@ -1305,7 +1461,7 @@ void render_tech_tree_panel(const TechNode *nodes, int n, int scroll)
         float y = PANEL_LIST_Y + display_row * PANEL_ROW_H;
 
         snprintf(label, sizeof(label), "T%d", tier);
-        draw_text(2, y + 2, 0.4f, dim, label);
+        p_text(2, y + 2, 0.4f, dim, label);
 
         int shown = end - start;
         if (shown > TECHTREE_MAX_BOXES_PER_ROW) {
@@ -1320,24 +1476,24 @@ void render_tech_tree_panel(const TechNode *nodes, int n, int scroll)
             // staying a plain int here instead of pulling in VUT_* enums.
             u32 color = (node->state == 2) ? known
                       : (node->state == 1) ? bright : locked;
-            C2D_DrawRectSolid(bx, y, 0.0f, TECHTREE_BOX_W, PANEL_ROW_H - 2, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+            p_rect(bx, y, 0.0f, TECHTREE_BOX_W, PANEL_ROW_H - 2, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
             char nm[10];
             snprintf(nm, sizeof(nm), "%.8s", node->name);
-            draw_text(bx + 2, y + 2, 0.35f, color, nm);
+            p_text(bx + 2, y + 2, 0.35f, color, nm);
         }
         if (end - start > shown) {
             float bx = TECHTREE_TIER_LABEL_W + shown * (TECHTREE_BOX_W + TECHTREE_BOX_GAP);
             char more[16];
             snprintf(more, sizeof(more), "+%d", end - start - shown);
-            draw_text(bx + 2, y + 2, 0.35f, dim, more);
+            p_text(bx + 2, y + 2, 0.35f, dim, more);
         }
 
         display_row++;
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    C2D_DrawText(&s_txt_y_flat_list, C2D_WithColor, 12, PANEL_FOOTER_Y + 8, 0.0f, 0.42f, 0.42f, dim);
-    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_c2d_text(&s_txt_y_flat_list, 12, PANEL_FOOTER_Y + 8, 0.42f, dim);
+    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
 }
 
 int techtree_hit_test(const TechNode *nodes, int n, int scroll, int px, int py)
@@ -1383,26 +1539,26 @@ void render_rates_panel(const CivInfo *civ)
     u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
     char line[48];
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    C2D_DrawText(&s_txt_tax_science_rates_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_c2d_text(&s_txt_tax_science_rates_header, 8, 5, 0.6f, white);
 
     snprintf(line, sizeof(line), "Tax:      %d%%", civ->tax);
-    draw_text(8, RATES_TAX_Y, 0.6f, white, line);
-    draw_text(RATES_BTN_MINUS_X, RATES_TAX_Y, 0.6f, white, "-");
-    draw_text(RATES_BTN_PLUS_X, RATES_TAX_Y, 0.6f, white, "+");
+    p_text(8, RATES_TAX_Y, 0.6f, white, line);
+    p_text(RATES_BTN_MINUS_X, RATES_TAX_Y, 0.6f, white, "-");
+    p_text(RATES_BTN_PLUS_X, RATES_TAX_Y, 0.6f, white, "+");
 
     snprintf(line, sizeof(line), "Luxury:   %d%%", civ->lux);
-    draw_text(8, RATES_LUX_Y, 0.6f, white, line);
-    draw_text(RATES_BTN_MINUS_X, RATES_LUX_Y, 0.6f, white, "-");
-    draw_text(RATES_BTN_PLUS_X, RATES_LUX_Y, 0.6f, white, "+");
+    p_text(8, RATES_LUX_Y, 0.6f, white, line);
+    p_text(RATES_BTN_MINUS_X, RATES_LUX_Y, 0.6f, white, "-");
+    p_text(RATES_BTN_PLUS_X, RATES_LUX_Y, 0.6f, white, "+");
 
     snprintf(line, sizeof(line), "Science:  %d%%  (auto)", civ->sci);
-    draw_text(8, RATES_SCI_Y, 0.6f, dim, line);
+    p_text(8, RATES_SCI_Y, 0.6f, dim, line);
     snprintf(line, sizeof(line), "Max rate: %d%%", civ->max_rate);
-    draw_text(8, RATES_SCI_Y + 30, 0.5f, dim, line);
+    p_text(8, RATES_SCI_Y + 30, 0.5f, dim, line);
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
 }
 
 void render_government_panel(const GovOption *opts, int n, int scroll, int current_gov_id)
@@ -1414,8 +1570,8 @@ void render_government_panel(const GovOption *opts, int n, int scroll, int curre
     u32 grey  = C2D_Color32(0x60, 0x60, 0x60, 0xFF);
     u32 cur   = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    C2D_DrawText(&s_txt_choose_government_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_c2d_text(&s_txt_choose_government_header, 8, 5, 0.6f, white);
 
     ScrollRow rows[PANEL_ROWS_VISIBLE];
     int visible = 0;
@@ -1430,9 +1586,161 @@ void render_government_panel(const GovOption *opts, int n, int scroll, int curre
     }
     draw_scroll_list(8, rows, visible);
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    C2D_DrawText(&s_txt_gov_revolt_hint, C2D_WithColor, 12, PANEL_FOOTER_Y + 8, 0.0f, 0.38f, 0.38f, dim);
-    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_c2d_text(&s_txt_gov_revolt_hint, 12, PANEL_FOOTER_Y + 8, 0.38f, dim);
+    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
+}
+
+// Calm atlas hourglass drawn with two triangles and rotated around its centre.
+static void draw_hourglass(float cx, float cy, float z, float angle, float sand_frac, u32 gold, u32 rim)
+{
+    float ca = cosf(angle), sa = sinf(angle);
+    float rx[4], ry[4];
+    const float hx = 6.0f, hy = 7.5f;
+    const float px[4] = { -hx,  hx, -hx,  hx };
+    const float py[4] = { -hy, -hy,  hy,  hy };
+    for (int i = 0; i < 4; i++) {
+        rx[i] = cx + px[i] * ca - py[i] * sa;
+        ry[i] = cy + px[i] * sa + py[i] * ca;
+    }
+    // Glass bulbs.
+    u32 glass = C2D_Color32(0x28, 0x3A, 0x52, 0xE0);
+    C2D_DrawTriangle(rx[0], ry[0], glass, rx[1], ry[1], glass, cx, cy, glass, z);
+    C2D_DrawTriangle(rx[2], ry[2], glass, rx[3], ry[3], glass, cx, cy, glass, z);
+
+    // Sand draining gently from top bulb to bottom bulb.
+    float top_s = sand_frac;
+    float bot_s = 1.0f - sand_frac;
+    if (top_s > 0.05f) {
+        float t = top_s;
+        float tx0 = cx + (-hx * t) * ca - (-hy * t) * sa;
+        float ty0 = cy + (-hx * t) * sa + (-hy * t) * ca;
+        float tx1 = cx + ( hx * t) * ca - (-hy * t) * sa;
+        float ty1 = cy + ( hx * t) * sa + (-hy * t) * ca;
+        C2D_DrawTriangle(tx0, ty0, gold, tx1, ty1, gold, cx, cy, gold, z);
+    }
+    if (bot_s > 0.05f) {
+        float bh = hy * (1.0f - bot_s * 0.85f);
+        float bx0 = cx + (-hx * 0.9f) * ca - hy * sa;
+        float by0 = cy + (-hx * 0.9f) * sa + hy * ca;
+        float bx1 = cx + ( hx * 0.9f) * ca - hy * sa;
+        float by1 = cy + ( hx * 0.9f) * sa + hy * ca;
+        float bpx = cx + 0.0f * ca - bh * sa;
+        float bpy = cy + 0.0f * sa + bh * ca;
+        C2D_DrawTriangle(bx0, by0, gold, bx1, by1, gold, bpx, bpy, gold, z);
+    }
+
+    // End caps.
+    C2D_DrawLine(rx[0], ry[0], rim, rx[1], ry[1], rim, 2.0f, z + 0.01f);
+    C2D_DrawLine(rx[2], ry[2], rim, rx[3], ry[3], rim, 2.0f, z + 0.01f);
+    // Side walls.
+    C2D_DrawLine(rx[0], ry[0], rim, rx[3], ry[3], rim, 1.25f, z + 0.01f);
+    C2D_DrawLine(rx[1], ry[1], rim, rx[2], ry[2], rim, 1.25f, z + 0.01f);
+}
+
+void render_busy_strip(int screen_w, int screen_h, ProcessingReason reason,
+                       uint32_t busy_start, bool animate)
+{
+    uint32_t now = ui_anim_frame();
+    int32_t elapsed = (int32_t)(now - busy_start);
+    if (elapsed < 0) elapsed = 0;
+
+    // Short steps do not flash when animations are on.
+    const bool delay = (reason != PROC_LOADING) && animate;
+    if (delay && elapsed < UI_ANIM_STRIP_DELAY) {
+        return;
+    }
+
+    const float strip_h = 28.0f;
+    float slide = 1.0f;
+    if (animate) {
+        uint32_t slide_start = delay ? (busy_start + UI_ANIM_STRIP_DELAY) : busy_start;
+        slide = ui_anim_eased(slide_start, UI_ANIM_STRIP_SLIDE);
+    }
+    float y = (float)screen_h - strip_h * slide;
+    const float Z = 0.92f;
+
+    u32 bg     = C2D_Color32(0x14, 0x1C, 0x28, 0xF2);
+    u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+    u32 gold   = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+
+    C2D_DrawRectSolid(0, y, Z, screen_w, strip_h, bg);
+    C2D_DrawRectSolid(0, y, Z, screen_w, 2, border);
+
+    const C2D_Text *label = reason == PROC_LOADING ? &s_txt_strip_loading
+                          : reason == PROC_SAVING  ? &s_txt_strip_saving
+                                                   : &s_txt_strip_turn;
+    C2D_DrawText(label, C2D_WithColor, 12, y + 6, Z, 0.58f, 0.58f, white);
+
+    // Hourglass drains for 72 frames, then turns gently for 18 frames.
+    float angle = 0.0f;
+    float sand = 0.55f;
+    if (animate) {
+        int cycle = elapsed % 90;
+        if (cycle < 72) {
+            sand = 1.0f - (float)cycle / 72.0f;
+            angle = 0.0f;
+        } else {
+            float t = ui_anim_ease_in_out((float)(cycle - 72) / 18.0f);
+            angle = t * 3.14159265f;
+            sand = 0.0f;
+        }
+    }
+    draw_hourglass((float)screen_w - 24.0f, y + strip_h * 0.5f + 1.0f, Z, angle, sand, gold, border);
+}
+
+void render_turn_banner(const char *text, uint32_t start_frame, bool animate)
+{
+    if (!text || !text[0] || !s_bannerBuf) {
+        return;
+    }
+    uint32_t now = ui_anim_frame();
+    int32_t elapsed = (int32_t)(now - start_frame);
+    if (elapsed < 0 || elapsed >= (animate ? UI_ANIM_BANNER_TOTAL : 60)) {
+        return;
+    }
+
+    if (strcmp(s_banner_cached, text) != 0) {
+        C2D_TextBufClear(s_bannerBuf);
+        snprintf(s_banner_cached, sizeof(s_banner_cached), "%s", text);
+        C2D_TextParse(&s_banner_txt, s_bannerBuf, s_banner_cached);
+        C2D_TextOptimize(&s_banner_txt);
+        C2D_TextGetDimensions(&s_banner_txt, 0.65f, 0.65f, &s_banner_w, NULL);
+    }
+
+    const float bh = 28.0f;
+    const float target_y = 32.0f;
+    const float hidden_y = -bh - 4.0f;
+    float y = target_y;
+    if (animate) {
+        if (elapsed < UI_ANIM_BANNER_IN) {
+            float t = ui_anim_ease_out((float)elapsed / (float)UI_ANIM_BANNER_IN);
+            y = ui_anim_lerp(hidden_y, target_y, t);
+        } else if (elapsed >= UI_ANIM_BANNER_IN + UI_ANIM_BANNER_HOLD) {
+            int out_e = elapsed - (UI_ANIM_BANNER_IN + UI_ANIM_BANNER_HOLD);
+            float t = ui_anim_ease_in((float)out_e / (float)UI_ANIM_BANNER_OUT);
+            y = ui_anim_lerp(target_y, hidden_y, t);
+        }
+    }
+
+    float bw = s_banner_w + 40.0f;
+    if (bw < 180.0f) bw = 180.0f;
+    if (bw > 360.0f) bw = 360.0f;
+    float bx = (400.0f - bw) * 0.5f;
+    const float Z = 0.91f;
+
+    u32 bg   = C2D_Color32(0x14, 0x1C, 0x28, 0xF4);
+    u32 gold = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 edge = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+
+    C2D_DrawRectSolid(bx, y, Z, bw, bh, bg);
+    C2D_DrawRectSolid(bx, y, Z, bw, 2, gold);
+    C2D_DrawRectSolid(bx, y + bh - 2, Z, bw, 2, gold);
+    C2D_DrawRectSolid(bx, y + 2, Z, 2, bh - 4, edge);
+    C2D_DrawRectSolid(bx + bw - 2, y + 2, Z, 2, bh - 4, edge);
+    C2D_DrawText(&s_banner_txt, C2D_WithColor,
+                 bx + (bw - s_banner_w) * 0.5f, y + 5, Z, 0.65f, 0.65f, gold);
 }
 
 void render_processing_overlay(int screen_w, int screen_h, ProcessingReason reason)
@@ -1505,19 +1813,19 @@ void render_messages_panel(int n, int scroll)
     bool older = scroll > 0;
     bool newer = scroll + MESSAGES_ROWS_VISIBLE < n;
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, bg);
-    draw_text(8, 5, 0.6f, white, "Messages");
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, bg);
+    p_text(8, 5, 0.6f, white, "Messages");
 
-    C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_OLDER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, older ? bg : bg_off);
-    draw_text(MESSAGES_BTN_X + 16, MESSAGES_OLDER_Y + 9, 0.6f, older ? white : grey, "Older");
-    C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_NEWER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, newer ? bg : bg_off);
-    draw_text(MESSAGES_BTN_X + 16, MESSAGES_NEWER_Y + 9, 0.6f, newer ? white : grey, "Newer");
-    C2D_DrawRectSolid(MESSAGES_BTN_X, MESSAGES_SCORES_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, bg);
-    draw_text(MESSAGES_BTN_X + 16, MESSAGES_SCORES_Y + 9, 0.6f, white, "Scores");
+    p_rect(MESSAGES_BTN_X, MESSAGES_OLDER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, older ? bg : bg_off);
+    p_text(MESSAGES_BTN_X + 16, MESSAGES_OLDER_Y + 9, 0.6f, older ? white : grey, "Older");
+    p_rect(MESSAGES_BTN_X, MESSAGES_NEWER_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, newer ? bg : bg_off);
+    p_text(MESSAGES_BTN_X + 16, MESSAGES_NEWER_Y + 9, 0.6f, newer ? white : grey, "Newer");
+    p_rect(MESSAGES_BTN_X, MESSAGES_SCORES_Y, 0.0f, MESSAGES_BTN_W, MESSAGES_BTN_H, bg);
+    p_text(MESSAGES_BTN_X + 16, MESSAGES_SCORES_Y + 9, 0.6f, white, "Scores");
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(8, PANEL_FOOTER_Y + 8, 0.42f, dim, "D-Pad: scroll  L/R: page");
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(8, PANEL_FOOTER_Y + 8, 0.42f, dim, "D-Pad: scroll  L/R: page");
+    p_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
 }
 
 void render_action_bar(void)
@@ -1541,22 +1849,27 @@ void render_action_bar(void)
     }
 }
 
-void render_toast(const char *text)
+void render_toast_at(const char *text, float y_offset)
 {
-    // Unlike every other rect+text pair in this file, this one overlays the
-    // live UI_MAP map render, whose terrain/overlay/unit stack goes up to
-    // z=0.7 (see render_bottom_screen()) - z=0.0f (the safe value
-    // everywhere else, since panels never draw anything else over
-    // themselves) loses the PICA200 depth test and renders invisibly behind
-    // the map. 0.9f clears that whole stack with margin.
-    const float TOAST_Z = 0.9f;
+    // Draw at z=0.92f so it clears the live map's terrain/unit stack (up to z=0.75f).
+    // Parse once to both measure and draw.
+    const float TOAST_Z = 0.92f;
     float text_w = 0.0f;
     C2D_Text txt;
     C2D_TextParse(&txt, g_textBuf, text);
+    C2D_TextOptimize(&txt);
     C2D_TextGetDimensions(&txt, 0.5f, 0.5f, &text_w, NULL);
     float w = text_w + 16.0f < 140.0f ? 140.0f : text_w + 16.0f;
-    C2D_DrawRectSolid(8, 8, TOAST_Z, w, 22, C2D_Color32(0x20, 0x60, 0x30, 0xE0));
-    draw_text_z(16, 13, TOAST_Z, 0.5f, C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF), text);
+    float y = 8.0f + y_offset;
+    C2D_DrawRectSolid(8, y, TOAST_Z, w, 22, C2D_Color32(0x14, 0x1C, 0x28, 0xE8));
+    C2D_DrawRectSolid(8, y, TOAST_Z, w, 2, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+    C2D_DrawText(&txt, C2D_WithColor, 16, y + 5, TOAST_Z, 0.5f, 0.5f,
+                 C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF));
+}
+
+void render_toast(const char *text)
+{
+    render_toast_at(text, 0.0f);
 }
 
 // enum diplstate_type's 0..5 values (see PlayerOption's comment in
@@ -1647,20 +1960,23 @@ static void draw_yesno_panel(const char *question, const char *detail)
     u32 red   = C2D_Color32(0xA8, 0x28, 0x28, 0xFF);
     u32 steel = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
-    draw_text_fit(8, 5, 0.6f, 304.0f, white, question);
+    if (s_panel_z > 0.0f) {
+        p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
+    }
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    p_text_fit(8, 5, 0.6f, 304.0f, white, question);
 
     if (detail && detail[0]) {
-        draw_text_fit(8, 60, 0.6f, 304.0f, dim, detail);
+        p_text_fit(8, 60, 0.6f, 304.0f, dim, detail);
     }
 
-    C2D_DrawRectSolid(DIPLO_YES_X, DIPLO_YESNO_Y, 0.0f, DIPLO_YESNO_W, DIPLO_YESNO_H, red);
-    draw_text(DIPLO_YES_X + 50, DIPLO_YESNO_Y + 22, 0.9f, white, "Yes");
-    C2D_DrawRectSolid(DIPLO_NO_X, DIPLO_YESNO_Y, 0.0f, DIPLO_YESNO_W, DIPLO_YESNO_H, steel);
-    draw_text(DIPLO_NO_X + 52, DIPLO_YESNO_Y + 22, 0.9f, white, "No");
+    p_rect(DIPLO_YES_X, DIPLO_YESNO_Y, 0.0f, DIPLO_YESNO_W, DIPLO_YESNO_H, red);
+    p_text(DIPLO_YES_X + 50, DIPLO_YESNO_Y + 22, 0.9f, white, "Yes");
+    p_rect(DIPLO_NO_X, DIPLO_YESNO_Y, 0.0f, DIPLO_YESNO_W, DIPLO_YESNO_H, steel);
+    p_text(DIPLO_NO_X + 52, DIPLO_YESNO_Y + 22, 0.9f, white, "No");
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(8, PANEL_FOOTER_Y + 6, 0.5f, dim, "B: No");
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(8, PANEL_FOOTER_Y + 6, 0.5f, dim, "B: No");
 }
 
 // The question of stage 3. It names the step, the result is one line, and
@@ -1689,10 +2005,10 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     u32 red    = C2D_Color32(0xA8, 0x28, 0x28, 0xFF);
     char line[64];
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
 
     if (stage == 1) {
-        C2D_DrawText(&s_txt_choose_player_header, C2D_WithColor, 8, 5, 0.0f, 0.6f, 0.6f, white);
+        p_c2d_text(&s_txt_choose_player_header, 8, 5, 0.6f, white);
 
         ScrollRow rows[PANEL_ROWS_VISIBLE];
         int visible = 0;
@@ -1706,8 +2022,8 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
         }
         draw_scroll_list(8, rows, visible);
 
-        C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-        C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+        p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+        p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
         return;
     }
 
@@ -1718,16 +2034,16 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
 
     // The name is shrunk, not cut, so that it never runs under the button.
     snprintf(line, sizeof(line), "%.24s", counterpart_name);
-    draw_text_fit(8, 5, 0.6f, DIPLO_CANCEL_BTN_X - 16.0f, white, line);
+    p_text_fit(8, 5, 0.6f, DIPLO_CANCEL_BTN_X - 16.0f, white, line);
 
     // The red button ends the state by one step. Grey: the engine says no
     // right now, and the top screen says why.
     if (state->cancel_state != state->state) {
         bool ok = state->cancel == CANCEL_ALLOWED;
-        C2D_DrawRectSolid(DIPLO_CANCEL_BTN_X, DIPLO_CANCEL_BTN_Y, 0.0f, DIPLO_CANCEL_BTN_W,
-                          DIPLO_CANCEL_BTN_H, ok ? red : C2D_Color32(0x50, 0x50, 0x50, 0xFF));
-        draw_text(DIPLO_CANCEL_BTN_X + 6, DIPLO_CANCEL_BTN_Y + 5, 0.5f, ok ? white : dim,
-                  state->cancel_state == DIPLO_STATE_WAR ? "Declare war" : "End alliance");
+        p_rect(DIPLO_CANCEL_BTN_X, DIPLO_CANCEL_BTN_Y, 0.0f, DIPLO_CANCEL_BTN_W,
+               DIPLO_CANCEL_BTN_H, ok ? red : C2D_Color32(0x50, 0x50, 0x50, 0xFF));
+        p_text(DIPLO_CANCEL_BTN_X + 6, DIPLO_CANCEL_BTN_Y + 5, 0.5f, ok ? white : dim,
+               state->cancel_state == DIPLO_STATE_WAR ? "Declare war" : "End alliance");
     }
 
     // Fixed add-clause menu (no sub-picker beyond
@@ -1735,16 +2051,16 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     static const char *labels[4] = { "Peace", "Ceasefire", "Embassy", "+50 Gold" };
     for (int i = 0; i < 4; i++) {
         float bx = i * (DIPLO_ADDCLAUSE_BTN_W + DIPLO_ADDCLAUSE_GAP);
-        C2D_DrawRectSolid(bx, DIPLO_ADDCLAUSE_Y, 0.0f, DIPLO_ADDCLAUSE_BTN_W, DIPLO_ADDCLAUSE_H,
-                          C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-        draw_text(bx + 4, DIPLO_ADDCLAUSE_Y + 5, 0.4f, white, labels[i]);
+        p_rect(bx, DIPLO_ADDCLAUSE_Y, 0.0f, DIPLO_ADDCLAUSE_BTN_W, DIPLO_ADDCLAUSE_H,
+               C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+        p_text(bx + 4, DIPLO_ADDCLAUSE_Y + 5, 0.4f, white, labels[i]);
     }
 
     snprintf(line, sizeof(line), "You: %s   Them: %s",
              diplo->accept_self ? "Accepted" : "Pending",
              diplo->accept_other ? "Accepted" : "Pending");
-    draw_text(8, DIPLO_ADDCLAUSE_Y + DIPLO_ADDCLAUSE_H + 8, 0.5f,
-              (diplo->accept_self && diplo->accept_other) ? accent : dim, line);
+    p_text(8, DIPLO_ADDCLAUSE_Y + DIPLO_ADDCLAUSE_H + 8, 0.5f,
+           (diplo->accept_self && diplo->accept_other) ? accent : dim, line);
 
     // Clause list - not independently scrollable (only the first
     // PANEL_ROWS_VISIBLE proposed clauses show), same simplification as
@@ -1758,63 +2074,118 @@ void render_diplomacy_panel(int stage, const char *counterpart_name,
     }
     draw_scroll_list(8, rows, visible);
     if (diplo->clause_count == 0) {
-        C2D_DrawText(&s_txt_no_clauses_hint, C2D_WithColor, 8, PANEL_LIST_Y + 2, 0.0f, 0.45f, 0.45f, dim);
+        p_c2d_text(&s_txt_no_clauses_hint, 8, PANEL_LIST_Y + 2, 0.45f, dim);
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    C2D_DrawText(&s_txt_accept, C2D_WithColor, 8, PANEL_FOOTER_Y + 6, 0.0f, 0.5f, 0.5f, accent);
-    C2D_DrawText(&s_txt_cancel, C2D_WithColor, DIPLO_FOOTER_SPLIT1 + 8, PANEL_FOOTER_Y + 6, 0.0f, 0.5f, 0.5f, white);
-    C2D_DrawText(&s_txt_close, C2D_WithColor, DIPLO_FOOTER_SPLIT2 + 8, PANEL_FOOTER_Y + 6, 0.0f, 0.5f, 0.5f, white);
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_c2d_text(&s_txt_accept, 8, PANEL_FOOTER_Y + 6, 0.5f, accent);
+    p_c2d_text(&s_txt_cancel, DIPLO_FOOTER_SPLIT1 + 8, PANEL_FOOTER_Y + 6, 0.5f, white);
+    p_c2d_text(&s_txt_close, DIPLO_FOOTER_SPLIT2 + 8, PANEL_FOOTER_Y + 6, 0.5f, white);
+}
+
+void render_start_menu_anim(uint32_t start_frame, bool animate, int pressed_btn)
+{
+    C2D_TextBufClear(g_textBuf);
+    menu_scene_draw_bottom(animate);
+
+    const float Z = 0.75f;
+    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 dim    = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
+    u32 bg     = C2D_Color32(0x2C, 0x50, 0x80, 0xF0);
+    u32 bg_hi  = C2D_Color32(0x1E, 0x38, 0x5A, 0xF8);
+    u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+    u32 gold   = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 shadow = C2D_Color32(0x0A, 0x0E, 0x16, 0xA0);
+
+    // Subtle top header bar echoing the atlas style.
+    C2D_DrawRectSolid(0, 0, Z, 320, 34, C2D_Color32(0x14, 0x1C, 0x28, 0xDC));
+    C2D_DrawRectSolid(0, 34, Z, 320, 2, border);
+    C2D_DrawText(&s_txt_title, C2D_WithColor, 12, 6, Z, 0.72f, 0.72f, white);
+
+    static const int BTN_Y[3] = { STARTMENU_NEW_Y, STARTMENU_LOAD_Y, STARTMENU_OPT_Y };
+    static const char *const BTN_LABELS[3] = { "New Game", "Load Game", "Options" };
+    for (int i = 0; i < 3; i++) {
+        uint32_t btn_start = start_frame + (uint32_t)(i * UI_ANIM_MENU_STAGGER);
+        float dx = ui_anim_slide_offset(btn_start, UI_ANIM_MENU_BTN_FRAMES,
+                                        UI_ANIM_MENU_SLIDE_PX, animate);
+        bool pressed = (i == pressed_btn);
+        float bx = (float)STARTMENU_BTN_X + dx;
+        float by = (float)BTN_Y[i] + (pressed ? 2.0f : 0.0f);
+
+        if (!pressed) {
+            C2D_DrawRectSolid(bx + 2, by + 3, Z, STARTMENU_BTN_W, STARTMENU_BTN_H, shadow);
+        }
+        C2D_DrawRectSolid(bx, by, Z, STARTMENU_BTN_W, STARTMENU_BTN_H, pressed ? bg_hi : bg);
+        C2D_DrawRectSolid(bx, by, Z, STARTMENU_BTN_W, 2, pressed ? gold : border);
+        C2D_DrawRectSolid(bx, by + STARTMENU_BTN_H - 1, Z, STARTMENU_BTN_W, 1,
+                          pressed ? gold : C2D_Color32(0x14, 0x1C, 0x28, 0xFF));
+        C2D_DrawRectSolid(bx, by + 2, Z, 3, STARTMENU_BTN_H - 3, pressed ? gold : border);
+        C2D_DrawRectSolid(bx + STARTMENU_BTN_W - (pressed ? 2 : 1), by + 2, Z,
+                          pressed ? 2 : 1, STARTMENU_BTN_H - 3,
+                          pressed ? gold : C2D_Color32(0x14, 0x1C, 0x28, 0xFF));
+
+        C2D_Text lbl;
+        float lw = 0.0f;
+        C2D_TextParse(&lbl, g_textBuf, BTN_LABELS[i]);
+        C2D_TextOptimize(&lbl);
+        C2D_TextGetDimensions(&lbl, 0.65f, 0.65f, &lw, NULL);
+        C2D_DrawText(&lbl, C2D_WithColor,
+                     bx + (STARTMENU_BTN_W - lw) * 0.5f, by + 10, Z, 0.65f, 0.65f,
+                     pressed ? gold : white);
+    }
+
+    C2D_DrawRectSolid(0, 218, Z, 320, 22, C2D_Color32(0x14, 0x1C, 0x28, 0xC8));
+    C2D_DrawText(&s_txt_tap_choose, C2D_WithColor, 12, 222, Z, 0.45f, 0.45f, dim);
 }
 
 void render_start_menu(void)
 {
-    C2D_TextBufClear(g_textBuf);
-
-    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
-    u32 dim    = C2D_Color32(0xA0, 0xA8, 0xB4, 0xFF);
-    u32 bg     = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
-    u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
-
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x10, 0x10, 0xFF));
-    draw_text(8, 20, 0.8f, white, "Freeciv 3DS");
-
-    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_NEW_Y, 0.0f, STARTMENU_BTN_W, STARTMENU_BTN_H, bg);
-    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_NEW_Y, 0.0f, STARTMENU_BTN_W, 2, border);
-    draw_text(STARTMENU_BTN_X + 16, STARTMENU_NEW_Y + 12, 0.6f, white, "New Game");
-
-    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_LOAD_Y, 0.0f, STARTMENU_BTN_W, STARTMENU_BTN_H, bg);
-    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_LOAD_Y, 0.0f, STARTMENU_BTN_W, 2, border);
-    draw_text(STARTMENU_BTN_X + 16, STARTMENU_LOAD_Y + 12, 0.6f, white, "Load Game");
-
-    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_OPT_Y, 0.0f, STARTMENU_BTN_W, STARTMENU_BTN_H, bg);
-    C2D_DrawRectSolid(STARTMENU_BTN_X, STARTMENU_OPT_Y, 0.0f, STARTMENU_BTN_W, 2, border);
-    draw_text(STARTMENU_BTN_X + 16, STARTMENU_OPT_Y + 12, 0.6f, white, "Options");
-
-    draw_text(8, 220, 0.45f, dim, "Tap to choose");
+    render_start_menu_anim(0, false, -1);
 }
 
 void render_start_top(AudioStatus audio)
 {
     C2D_TextBufClear(g_textBuf);
+    menu_scene_draw_top(g_options.anim_on);
+
+    const float Z = 0.75f;
+    u32 white  = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+    u32 yellow = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
+    u32 dim    = C2D_Color32(0xC0, 0xCE, 0xDC, 0xFF);
+    u32 band   = C2D_Color32(0x14, 0x1C, 0x28, 0xF0);
+    u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
+
+    // Title band: slightly higher when the sound hint plate is visible.
+    float band_y = (audio == AUDIO_OK) ? 14.0f : 8.0f;
+    float band_h = 46.0f;
+    C2D_DrawRectSolid(0, band_y, Z, 400, band_h, band);
+    C2D_DrawRectSolid(0, band_y, Z, 400, 2, yellow);
+    C2D_DrawRectSolid(0, band_y + band_h - 2, Z, 400, 2, yellow);
+
+    float tw = 0.0f;
+    C2D_TextGetDimensions(&s_txt_title, 1.05f, 1.05f, &tw, NULL);
+    C2D_DrawText(&s_txt_title, C2D_WithColor, (400.0f - tw) * 0.5f, band_y + 6.0f, Z,
+                 1.05f, 1.05f, white);
+
     if (audio == AUDIO_OK) {
         return;
     }
 
-    u32 yellow = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
-    u32 dim    = C2D_Color32(0xA0, 0xA8, 0xB4, 0xFF);
-
     if (audio == AUDIO_FAILED) {
-        draw_text(8, 80, 0.55f, yellow, "No sound: the 3DS sound system didn't start");
-        draw_text(8, 102, 0.5f, dim, "Details are in sdmc:/freeciv_out.log");
+        C2D_DrawRectSolid(18, 72, Z, 364, 58, C2D_Color32(0x14, 0x1C, 0x28, 0xE8));
+        C2D_DrawRectSolid(18, 72, Z, 364, 2, border);
+        draw_text_z(28, 82, Z, 0.52f, yellow, "No sound: the 3DS sound system didn't start");
+        draw_text_z(28, 104, Z, 0.48f, dim, "Details are in sdmc:/freeciv_out.log");
         return;
     }
-    draw_text(8, 64, 0.55f, yellow, "No sound: sdmc:/3ds/dspfirm.cdc is missing");
-    draw_text(8, 90, 0.5f, dim, "To create it with Luma3DS:");
-    draw_text(8, 108, 0.5f, dim, "1. Press L + Down + SELECT");
-    draw_text(8, 126, 0.5f, dim, "2. Open Miscellaneous options");
-    draw_text(8, 144, 0.5f, dim, "3. Choose Dump DSP firmware");
-    draw_text(8, 162, 0.5f, dim, "4. Restart Freeciv");
+    C2D_DrawRectSolid(18, 66, Z, 364, 122, C2D_Color32(0x14, 0x1C, 0x28, 0xE8));
+    C2D_DrawRectSolid(18, 66, Z, 364, 2, border);
+    draw_text_z(28, 74, Z, 0.52f, yellow, "No sound: sdmc:/3ds/dspfirm.cdc is missing");
+    draw_text_z(28, 98, Z, 0.48f, dim, "To create it with Luma3DS:");
+    draw_text_z(28, 116, Z, 0.48f, dim, "1. Press L + Down + SELECT");
+    draw_text_z(28, 134, Z, 0.48f, dim, "2. Open Miscellaneous options");
+    draw_text_z(28, 152, Z, 0.48f, dim, "3. Choose Dump DSP firmware");
+    draw_text_z(28, 170, Z, 0.48f, dim, "4. Restart Freeciv");
 }
 
 void render_load_picker(const SaveFile *files, int n, int scroll)
@@ -1824,11 +2195,14 @@ void render_load_picker(const SaveFile *files, int n, int scroll)
     u32 white = C2D_Color32(0xE8, 0xE8, 0xE8, 0xFF);
     u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, "Load Game");
+    if (s_panel_z > 0.0f) {
+        p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
+    }
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_text(8, 5, 0.6f, white, "Load Game");
 
     if (n == 0) {
-        draw_text(8, PANEL_LIST_Y + 2, 0.5f, dim, "No saves found.");
+        p_text(8, PANEL_LIST_Y + 2, 0.5f, dim, "No saves found.");
     } else {
         ScrollRow rows[PANEL_ROWS_VISIBLE];
         int visible = 0;
@@ -1842,8 +2216,8 @@ void render_load_picker(const SaveFile *files, int n, int scroll)
         draw_scroll_list(8, rows, visible);
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
 }
 
 void render_newgame_top(const NewGameConfig *cfg, int row)
@@ -1886,17 +2260,20 @@ void render_newgame_setup(const NewGameConfig *cfg, int selected_row)
     u32 row_bg = C2D_Color32(0x20, 0x30, 0x44, 0xFF);
     u32 border = C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
-    draw_text(8, 5, 0.6f, white, "New Game");
+    if (s_panel_z > 0.0f) {
+        p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
+    }
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    p_text(8, 5, 0.6f, white, "New Game");
 
     for (int i = 0; i < NEWGAME_ROW_START; i++) {
         float y = NEWGAME_LIST_Y + i * NEWGAME_ROW_H;
         bool is_sel = (i == selected_row);
-        C2D_DrawRectSolid(6, y, 0.0f, 308, NEWGAME_ROW_H - 2, is_sel ? steel : row_bg);
+        p_rect(6, y, 0.0f, 308, NEWGAME_ROW_H - 2, is_sel ? steel : row_bg);
         if (is_sel) {
-            C2D_DrawRectSolid(6, y, 0.0f, 3, NEWGAME_ROW_H - 2, accent);
+            p_rect(6, y, 0.0f, 3, NEWGAME_ROW_H - 2, accent);
         }
-        draw_text(14, y + 3, 0.48f, is_sel ? accent : white, newgame_row_label((NewGameRow)i));
+        p_text(14, y + 3, 0.48f, is_sel ? accent : white, newgame_row_label((NewGameRow)i));
 
         char val[64];
         newgame_row_value(cfg, (NewGameRow)i, val, sizeof(val));
@@ -1910,33 +2287,30 @@ void render_newgame_setup(const NewGameConfig *cfg, int selected_row)
             scale *= 170.0f / w;
             w = 170.0f;
         }
-        C2D_DrawText(&txt, C2D_WithColor, 306.0f - w, y + 3, 0.0f, scale, scale,
-                     is_sel ? accent : dim);
+        p_c2d_text(&txt, 306.0f - w, y + 3, scale, is_sel ? accent : dim);
     }
 
     bool start_sel = (selected_row == NEWGAME_ROW_START);
-    C2D_DrawRectSolid(NEWGAME_START_X, NEWGAME_START_Y, 0.0f,
-                      NEWGAME_START_W, NEWGAME_START_H,
-                      start_sel ? C2D_Color32(0x36, 0x6E, 0xA8, 0xFF) : steel);
-    C2D_DrawRectSolid(NEWGAME_START_X, NEWGAME_START_Y, 0.0f,
-                      NEWGAME_START_W, 2, start_sel ? accent : border);
+    p_rect(NEWGAME_START_X, NEWGAME_START_Y, 0.0f,
+           NEWGAME_START_W, NEWGAME_START_H,
+           start_sel ? C2D_Color32(0x36, 0x6E, 0xA8, 0xFF) : steel);
+    p_rect(NEWGAME_START_X, NEWGAME_START_Y, 0.0f,
+           NEWGAME_START_W, 2, start_sel ? accent : border);
     if (start_sel) {
-        C2D_DrawRectSolid(NEWGAME_START_X, NEWGAME_START_Y + NEWGAME_START_H - 2, 0.0f,
-                          NEWGAME_START_W, 2, accent);
+        p_rect(NEWGAME_START_X, NEWGAME_START_Y + NEWGAME_START_H - 2, 0.0f,
+               NEWGAME_START_W, 2, accent);
     }
     C2D_Text stxt;
     float sw = 0.0f;
     C2D_TextParse(&stxt, g_textBuf, "Start");
     C2D_TextOptimize(&stxt);
     C2D_TextGetDimensions(&stxt, 0.65f, 0.65f, &sw, NULL);
-    C2D_DrawText(&stxt, C2D_WithColor,
-                 NEWGAME_START_X + (NEWGAME_START_W - sw) * 0.5f,
-                 NEWGAME_START_Y + 10, 0.0f, 0.65f, 0.65f,
-                 start_sel ? accent : white);
+    p_c2d_text(&stxt, NEWGAME_START_X + (NEWGAME_START_W - sw) * 0.5f,
+               NEWGAME_START_Y + 10, 0.65f, start_sel ? accent : white);
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(10, PANEL_FOOTER_Y + 8, 0.40f, dim, "D-Pad/tap, A: Start, B: Back");
-    draw_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(10, PANEL_FOOTER_Y + 8, 0.40f, dim, "D-Pad/tap, A: Start, B: Back");
+    p_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
 }
 
 void render_nation_picker(int selected, int scroll, int total)
@@ -1948,16 +2322,19 @@ void render_nation_picker(int selected, int scroll, int total)
     u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
     u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
-    draw_text(8, 5, 0.6f, white, "Choose Nation");
-    draw_text(8, 42, 0.45f, dim, "Tap a nation, or D-Pad + A. L/R: page");
+    if (s_panel_z > 0.0f) {
+        p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
+    }
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    p_text(8, 5, 0.6f, white, "Choose Nation");
+    p_text(8, 42, 0.45f, dim, "Tap a nation, or D-Pad + A. L/R: page");
 
     if (total > PANEL_ROWS_VISIBLE) {
         int last = scroll + PANEL_ROWS_VISIBLE;
         if (last > total) last = total;
         char range[48];
         snprintf(range, sizeof(range), "Rows %d-%d of %d", scroll + 1, last, total);
-        draw_text(8, 68, 0.42f, dim, range);
+        p_text(8, 68, 0.42f, dim, range);
     }
 
     bool has_bar = total > PANEL_ROWS_VISIBLE;
@@ -1968,11 +2345,11 @@ void render_nation_picker(int selected, int scroll, int total)
         float y = PANEL_LIST_Y + i * PANEL_ROW_H;
         bool is_sel = (idx == selected);
         if (is_sel) {
-            C2D_DrawRectSolid(4, y, 0.0f, row_w, PANEL_ROW_H - 2, steel);
-            C2D_DrawRectSolid(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
+            p_rect(4, y, 0.0f, row_w, PANEL_ROW_H - 2, steel);
+            p_rect(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
         }
-        draw_text_fit(12, y + 2, 0.48f, row_w - 16.0f, is_sel ? accent : white,
-                      newgame_nation_name(idx));
+        p_text_fit(12, y + 2, 0.48f, row_w - 16.0f, is_sel ? accent : white,
+                   newgame_nation_name(idx));
     }
 
     if (has_bar) {
@@ -1981,13 +2358,13 @@ void render_nation_picker(int selected, int scroll, int total)
         if (thumb_h < 12.0f) thumb_h = 12.0f;
         float max_scroll = total - PANEL_ROWS_VISIBLE;
         float thumb_y = PANEL_LIST_Y + (track_h - thumb_h) * (scroll / max_scroll);
-        C2D_DrawRectSolid(312, PANEL_LIST_Y, 0.0f, 4, track_h, C2D_Color32(0x28, 0x28, 0x28, 0xFF));
-        C2D_DrawRectSolid(312, thumb_y, 0.0f, 4, thumb_h, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+        p_rect(312, PANEL_LIST_Y, 0.0f, 4, track_h, C2D_Color32(0x28, 0x28, 0x28, 0xFF));
+        p_rect(312, thumb_y, 0.0f, 4, thumb_h, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Back");
-    draw_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Back");
+    p_text(250, PANEL_FOOTER_Y + 6, 0.55f, white, "Back");
 }
 
 void render_options_top(void)
@@ -2012,21 +2389,24 @@ void render_options_panel(const OptionLine *lines, int n)
     u32 dim   = C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF);
     u32 grey  = C2D_Color32(0x60, 0x60, 0x60, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, "Options");
+    if (s_panel_z > 0.0f) {
+        p_rect(0, 0, 0.0f, 320, 240, C2D_Color32(0x10, 0x16, 0x20, 0xE8));
+    }
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_text(8, 5, 0.6f, white, "Options");
 
     for (int i = 0; i < n && i < PANEL_ROWS_VISIBLE; i++) {
         float y = PANEL_LIST_Y + i * PANEL_ROW_H;
         if (lines[i].available) { // looks like a button, because it is one
-            C2D_DrawRectSolid(4, y, 0.0f, 312, PANEL_ROW_H - 2, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-            draw_text(250, y + 2, 0.45f, white, "Change");
+            p_rect(4, y, 0.0f, 312, PANEL_ROW_H - 2, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+            p_text(250, y + 2, 0.45f, white, "Change");
         }
-        draw_text(10, y + 2, 0.45f, lines[i].available ? white : grey, lines[i].text);
+        p_text(10, y + 2, 0.45f, lines[i].available ? white : grey, lines[i].text);
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(12, PANEL_FOOTER_Y + 8, 0.38f, dim, "Grey: not available. B: back");
-    draw_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(12, PANEL_FOOTER_Y + 8, 0.38f, dim, "Grey: not available. B: back");
+    p_text(200, PANEL_FOOTER_Y + 6, 0.55f, white, "Close");
 }
 
 void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n,
@@ -2041,16 +2421,16 @@ void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n
     u32 accent = C2D_Color32(0xFF, 0xE0, 0x60, 0xFF);
     u32 steel  = C2D_Color32(0x2C, 0x50, 0x80, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
-    draw_text_fit(8, 5, 0.6f, 304.0f, white, header && header[0] ? header : "Actions");
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, steel);
+    p_text_fit(8, 5, 0.6f, 304.0f, white, header && header[0] ? header : "Actions");
 
-    draw_text(8, 42, 0.45f, dim, "Tap a row, or D-Pad + X/A");
+    p_text(8, 42, 0.45f, dim, "Tap a row, or D-Pad + X/A");
     if (n > PANEL_ROWS_VISIBLE) {
         int last = scroll + PANEL_ROWS_VISIBLE;
         if (last > n) last = n;
         char range[48];
         snprintf(range, sizeof(range), "Rows %d-%d of %d", scroll + 1, last, n);
-        draw_text(8, 68, 0.42f, dim, range);
+        p_text(8, 68, 0.42f, dim, range);
     }
 
     bool has_bar = n > PANEL_ROWS_VISIBLE;
@@ -2065,8 +2445,8 @@ void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n
         bool is_sel = (idx == selected);
 
         if (is_sel) {
-            C2D_DrawRectSolid(4, y, 0.0f, right_x, PANEL_ROW_H - 2, steel);
-            C2D_DrawRectSolid(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
+            p_rect(4, y, 0.0f, right_x, PANEL_ROW_H - 2, steel);
+            p_rect(4, y, 0.0f, 3, PANEL_ROW_H - 2, accent);
         }
 
         u32 text_color = item->confirm ? warn : (is_sel ? accent : white);
@@ -2087,10 +2467,9 @@ void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n
             }
             float note_x = right_x - note_w;
             text_max_w = note_x - 8.0f - left_x;
-            C2D_DrawText(&note_txt, C2D_WithColor, note_x, y + 3, 0.0f,
-                         note_scale, note_scale, note_color);
+            p_c2d_text(&note_txt, note_x, y + 3, note_scale, note_color);
         }
-        draw_text_fit(left_x, y + 2, 0.45f, text_max_w, text_color, item->text);
+        p_text_fit(left_x, y + 2, 0.45f, text_max_w, text_color, item->text);
     }
 
     if (has_bar) {
@@ -2099,13 +2478,13 @@ void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n
         if (thumb_h < 12.0f) thumb_h = 12.0f;
         float max_scroll = n - PANEL_ROWS_VISIBLE;
         float thumb_y = PANEL_LIST_Y + (track_h - thumb_h) * (scroll / max_scroll);
-        C2D_DrawRectSolid(313, PANEL_LIST_Y, 0.0f, 4, track_h, C2D_Color32(0x28, 0x28, 0x28, 0xFF));
-        C2D_DrawRectSolid(313, thumb_y, 0.0f, 4, thumb_h, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
+        p_rect(313, PANEL_LIST_Y, 0.0f, 4, track_h, C2D_Color32(0x28, 0x28, 0x28, 0xFF));
+        p_rect(313, thumb_y, 0.0f, 4, thumb_h, C2D_Color32(0x6C, 0xA8, 0xE0, 0xFF));
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
-    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
+    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
 }
 
 void render_unit_menu_ask(const char *question, const char *note)
@@ -2210,27 +2589,27 @@ void render_scores_panel(const GameResult *res)
     u32 row_me = C2D_Color32(0x20, 0x38, 0x58, 0xFF);
     u32 row_bg = C2D_Color32(0x18, 0x1C, 0x24, 0xFF);
 
-    C2D_DrawRectSolid(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
-    draw_text(8, 5, 0.6f, white, "Scores");
-    C2D_DrawRectSolid(SCORES_SHIP_BTN_X, 3, 0.0f, SCORES_SHIP_BTN_W, PANEL_HEADER_H - 6,
-                      C2D_Color32(0x1C, 0x36, 0x5C, 0xFF));
-    draw_text_fit(SCORES_SHIP_BTN_X + 14, 6, 0.44f, SCORES_SHIP_BTN_W - 22, white, "Spaceship");
+    p_rect(0, 0, 0.0f, 320, PANEL_HEADER_H, C2D_Color32(0x2C, 0x50, 0x80, 0xFF));
+    p_text(8, 5, 0.6f, white, "Scores");
+    p_rect(SCORES_SHIP_BTN_X, 3, 0.0f, SCORES_SHIP_BTN_W, PANEL_HEADER_H - 6,
+           C2D_Color32(0x1C, 0x36, 0x5C, 0xFF));
+    p_text_fit(SCORES_SHIP_BTN_X + 14, 6, 0.44f, SCORES_SHIP_BTN_W - 22, white, "Spaceship");
 
-    draw_text(12, 33, 0.36f, dim, "Player / Nation");
-    draw_text(210, 33, 0.36f, dim, "Score");
-    draw_text(258, 33, 0.36f, dim, "Status");
+    p_text(12, 33, 0.36f, dim, "Player / Nation");
+    p_text(210, 33, 0.36f, dim, "Score");
+    p_text(258, 33, 0.36f, dim, "Status");
 
     int count = res->player_count;
     if (count > GAME_RESULT_MAX_PLAYERS) count = GAME_RESULT_MAX_PLAYERS;
     for (int i = 0; i < count; i++) {
         const ScoreLine *p = &res->players[i];
         float ry = 48.0f + i * 26.0f;
-        C2D_DrawRectSolid(2, ry, 0.0f, 316, 24, p->is_human ? row_me : row_bg);
-        C2D_DrawRectSolid(4, ry + 3, 0.0f, 4, 18, owner_color(p->player_id));
+        p_rect(2, ry, 0.0f, 316, 24, p->is_human ? row_me : row_bg);
+        p_rect(4, ry + 3, 0.0f, 4, 18, owner_color(p->player_id));
 
         u32 name_col = p->winner ? gold : (p->alive ? white : grey);
-        draw_text_fit(12, ry + 1, 0.42f, 188.0f, name_col, p->name);
-        draw_text_fit(12, ry + 13, 0.34f, 188.0f, p->alive ? dim : grey, p->nation);
+        p_text_fit(12, ry + 1, 0.42f, 188.0f, name_col, p->name);
+        p_text_fit(12, ry + 13, 0.34f, 188.0f, p->alive ? dim : grey, p->nation);
 
         char score_buf[24];
         if (p->score_known) {
@@ -2239,30 +2618,30 @@ void render_scores_panel(const GameResult *res)
             snprintf(score_buf, sizeof(score_buf), "?");
         }
         u32 score_col = !p->score_known ? grey : (p->winner ? gold : (p->alive ? white : grey));
-        draw_text_fit(210, ry + 5, 0.46f, 44.0f, score_col, score_buf);
+        p_text_fit(210, ry + 5, 0.46f, 44.0f, score_col, score_buf);
 
         if (p->winner) {
-            draw_text_fit(258, ry + 1, 0.38f, 56.0f, gold, "WIN");
+            p_text_fit(258, ry + 1, 0.38f, 56.0f, gold, "WIN");
             if (!p->alive) {
-                draw_text_fit(258, ry + 12, 0.32f, 56.0f, grey, "DEAD");
+                p_text_fit(258, ry + 12, 0.32f, 56.0f, grey, "DEAD");
             } else if (p->is_human) {
-                draw_text_fit(258, ry + 12, 0.32f, 56.0f, cyan, "YOU");
+                p_text_fit(258, ry + 12, 0.32f, 56.0f, cyan, "YOU");
             }
         } else if (!p->alive) {
-            draw_text_fit(258, ry + 1, 0.38f, 56.0f, grey, "DEAD");
+            p_text_fit(258, ry + 1, 0.38f, 56.0f, grey, "DEAD");
             if (p->is_human) {
-                draw_text_fit(258, ry + 12, 0.32f, 56.0f, cyan, "YOU");
+                p_text_fit(258, ry + 12, 0.32f, 56.0f, cyan, "YOU");
             }
         } else if (p->is_human) {
-            draw_text_fit(258, ry + 6, 0.36f, 56.0f, cyan, "YOU");
+            p_text_fit(258, ry + 6, 0.36f, 56.0f, cyan, "YOU");
         }
     }
 
-    C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
+    p_rect(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
     if (res->state == GAME_WON || res->state == GAME_LOST) {
-        draw_text(12, PANEL_FOOTER_Y + 6, 0.55f, gold, "Main menu");
+        p_text(12, PANEL_FOOTER_Y + 6, 0.55f, gold, "Main menu");
     } else {
-        draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
+        p_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
     }
-    C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
+    p_c2d_text(&s_txt_close, 200, PANEL_FOOTER_Y + 6, 0.55f, white);
 }

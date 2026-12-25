@@ -45,6 +45,8 @@ void map_ignore_touch(void); // until the stylus goes down again
 void map_refresh(void);
 void map_draw_top(void);
 void map_draw_bottom(void);
+void map_draw_top_cached(void);
+void map_draw_bottom_cached(void);
 void map_reset(void); // forget the last game
 
 // --- ui_city.c: city panel (UI_CITY) ---
@@ -79,6 +81,7 @@ void panel_touch(void); // call only on the frame the stylus goes down
 void panel_refresh(void);
 void panel_draw_top(void);
 void panel_draw_bottom(void);
+void panel_mark_opened(void); // resets slide animation timer for external panel openers
 
 // --- Lists, shared by the panels and the load list (PANEL_* in render.h) ---
 int clamp_scroll(int scroll, int n, int visible);
