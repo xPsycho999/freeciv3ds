@@ -32,7 +32,9 @@ gcc -g -O1 -Wall -Itests/preview -I3ds_port/source tests/test_map_anim.c 3ds_por
 gcc -g -O1 -Wall -Wextra -Werror=frame-larger-than=8192 -fsanitize=address,undefined -I3ds_port/source tests/test_net_dgram.c \
     3ds_port/source/net_dgram.c -o "$OUT/test_net_dgram"
 gcc -g -O1 -Wall -Wextra -fsanitize=address,undefined -I3ds_port/source tests/test_net_link.c \
-    3ds_port/source/net_link.c -o "$OUT/test_net_link"
+    3ds_port/source/net_link.c 3ds_port/source/net_dgram.c -o "$OUT/test_net_link"
+gcc -g -O1 -Wall -Wextra -Werror=frame-larger-than=8192 -fsanitize=address,undefined -I3ds_port/source \
+    tests/test_net_link_radio.c 3ds_port/source/net_link.c 3ds_port/source/net_dgram.c -o "$OUT/test_net_link_radio"
 gcc -g -O1 -Wall -I3ds_port/source tests/test_perf.c 3ds_port/source/perf_log.c -o "$OUT/test_perf"
 gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I3ds_port/source tests/test_ui_map.c \
     3ds_port/source/map_anim.c 3ds_port/source/ui_map.c tests/stub_hotseat.c tests/stub_advice.c 3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_ui_map"
@@ -109,6 +111,8 @@ echo "== net dgram: $("$OUT/test_net_dgram" 2>&1 | tail -1)"
 "$OUT/test_net_dgram" > /dev/null 2>&1 || status=1
 echo "== net link: $("$OUT/test_net_link" 2>&1 | tail -3 | tr '\n' ' ')"
 "$OUT/test_net_link" > /dev/null 2>&1 || status=1
+echo "== net link radio: $("$OUT/test_net_link_radio" 2>&1 | tail -1)"
+"$OUT/test_net_link_radio" > /dev/null 2>&1 || status=1
 echo "== hotseat ui: $("$OUT/test_hotseat_ui" | tail -3 | tr '\n' ' ')"
 "$OUT/test_hotseat_ui" > /dev/null || status=1
 echo "== advice ui: $("$OUT/test_advice_ui" | tail -3 | tr '\n' ' ')"
