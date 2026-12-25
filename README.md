@@ -80,6 +80,7 @@ On Debian or Ubuntu (x86-64), one command builds everything from a fresh checkou
 ```sh
 scripts/setup.sh     # builds 3ds_port/3ds_port.3dsx; about ten minutes the first time
 scripts/check.sh     # plays short games through the client's code on your PC, no 3DS needed
+scripts/preview.sh   # draws the client's screens into tests/build/preview/*.png (--help for options)
 ```
 
 After changing the client, `scripts/setup.sh` again only rebuilds what changed. Elsewhere, install

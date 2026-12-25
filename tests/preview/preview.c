@@ -1,0 +1,405 @@
+// Draws the client's real screens into PNG files, on a PC. scripts/preview.sh
+// builds and runs it. It plays a game like tests/test_client.c and then calls
+// the client's own drawing functions, with citro2d replaced by soft2d.c.
+#include "fc_config.h"
+#include <getopt.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "city.h"
+#include "game.h"
+#include "map.h"
+#include "player.h"
+#include "srv_main.h"
+#include "tile.h"
+
+#include "maphand.h"
+
+#include "audio.h"
+#include "game_loop.h"
+#include "render.h"
+#include "render_iso.h"
+#include "ui.h"
+#include "view.h"
+
+#include "showcase.h"
+#include "soft2d.h"
+
+extern void client_process_pending_actions(void);
+extern struct player *get_pov_player(void);
+
+#define MAX_PANELS 16
+
+static struct {
+    int turns, scale, seed, tile_x, tile_y;
+    bool reveal, showcase, found_city, has_tile;
+    const char *prefix, *panels[MAX_PANELS];
+    int n_panels;
+} opt = { .turns = -1, .scale = 1, .seed = 1, .found_city = true };
+
+static C3D_RenderTarget *s_top, *s_bottom;
+static bool s_loaded; // from a save
+
+// --- What the client expects from the rest of the app and from libctru --------
+
+UiState ui = { .mode = UI_MAP, .sel_x = -1, .sel_y = -1, .unit_id = -1 }; // as in main.c
+static touchPosition s_touch;
+void hidTouchRead(touchPosition *pos) { *pos = s_touch; }
+void hidCircleRead(circlePosition *pos) { *pos = (circlePosition){ 0, 0 }; }
+u32 hidKeysDownRepeat(void) { return 0; }
+void audio_play(SoundID id) {}
+void fc3ds_server_start(bool is_new_3ds) {}
+void fc3ds_server_mark_work_pending(void) {}
+void fc3ds_server_request_end_turn(void) {}
+void fc3ds_server_begin_new_game(bool dev) {}
+void fc3ds_server_begin_load_game(const char *filename) {}
+bool fc3ds_server_is_busy(void) { return false; }
+
+// --- Drawing ----------------------------------------------------------------
+
+typedef void (*DrawFn)(void);
+static void start_top(void) { menu_draw_top(AUDIO_OK); }
+
+// The frame, as draw_game() in main.c draws it.
+static void frame(DrawFn top, DrawFn bottom)
+{
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C2D_TargetClear(s_top, C2D_Color32(0x18, 0x24, 0x38, 0xFF));
+    C2D_SceneBegin(s_top);
+    top();
+    C2D_TargetClear(s_bottom, C2D_Color32(0x10, 0x10, 0x10, 0xFF));
+    C2D_SceneBegin(s_bottom);
+    bottom();
+    C3D_FrameEnd(0);
+}
+
+static int write_picture(const C3D_RenderTarget *target, const char *name, const char *screen)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s%s-%s.png", opt.prefix, name, screen);
+    if (!soft2d_write_png(target, path, opt.scale)) {
+        exit(1);
+    }
+    DrawCount n = soft2d_count(target);
+    int total = n.images + n.rects + n.glyphs + n.lost;
+    printf("%s: %d sprites, %d rects, %d glyphs\n", path, n.images, n.rects, n.glyphs);
+    return total;
+}
+
+static void picture(const char *name, DrawFn top, DrawFn bottom)
+{
+    frame(top, bottom);
+    int total = write_picture(s_top, name, "top") + write_picture(s_bottom, name, "bottom");
+    if (total > C2D_DEFAULT_MAX_OBJECTS) {
+        printf("WARNING: %s needs %d objects in one frame, the console stops at %d\n",
+               name, total, C2D_DEFAULT_MAX_OBJECTS);
+    }
+}
+
+// The top screen's minimap reads only a few rows of the map each frame.
+static void map_picture(const char *name)
+{
+    int w, h;
+    get_map_dimensions(&w, &h);
+    for (int i = 0; i <= h; i++) {
+        frame(map_draw_top, map_draw_bottom);
+    }
+    picture(name, map_draw_top, map_draw_bottom);
+}
+
+static const char *view_name(void)
+{
+    return g_view == VIEW_ISO ? "iso" : "overhead";
+}
+
+static struct city *first_city(void)
+{
+    struct player *pov = get_pov_player();
+    return city_list_size(pov->cities) ? city_list_get(pov->cities, 0) : NULL;
+}
+
+static bool panel_picture(const char *panel)
+{
+    static const struct { const char *name; UiMode mode; } PANELS[] = {
+        { "research", UI_RESEARCH }, { "techtree", UI_RESEARCH }, { "rates", UI_RATES },
+        { "government", UI_GOVERNMENT }, { "diplomacy", UI_DIPLOMACY },
+        { "messages", UI_MESSAGES },
+    };
+    if (!strcmp(panel, "menu") || !strcmp(panel, "load")) {
+        menu_input(KEY_B, 0); // leave the load list
+        if (!strcmp(panel, "load")) {
+            s_touch = (touchPosition){ STARTMENU_BTN_X + 1, STARTMENU_LOAD_Y + 1 };
+            menu_input(KEY_TOUCH, 0);
+        }
+        picture(panel, start_top, menu_draw_bottom);
+        return true;
+    }
+
+    if (!strcmp(panel, "city")) {
+        if (!first_city()) {
+            fprintf(stderr, "preview: no city to open\n");
+            return false;
+        }
+        open_city(first_city()->id);
+    } else {
+        int i = 0, n = sizeof(PANELS) / sizeof(PANELS[0]);
+        while (i < n && strcmp(panel, PANELS[i].name)) i++;
+        if (i == n) {
+            fprintf(stderr, "preview: no panel \"%s\"\n", panel);
+            return false;
+        }
+        open_panel(PANELS[i].mode);
+        if (!strcmp(panel, "techtree")) {
+            panel_keys(KEY_Y);
+        }
+    }
+    panel_refresh();
+    picture(panel, panel_draw_top, panel_draw_bottom);
+    ui.mode = UI_MAP;
+    return true;
+}
+
+static void center_on(int x, int y)
+{
+    view_center_camera(x, y, &ui.cam_x, &ui.cam_y);
+}
+
+static void draw_everything(void)
+{
+    char name[64];
+    map_refresh(); // once: centres on the first unit and selects it
+
+    if (opt.showcase) {
+        Scene scenes[SHOWCASE_SCENES];
+        if (!showcase_setup(scenes)) {
+            exit(1);
+        }
+        if (opt.reveal) {
+            map_show_all(get_pov_player());
+        }
+        for (int i = 0; i < SHOWCASE_SCENES; i++) {
+            center_on(scenes[i].x, scenes[i].y);
+            ui.unit_id = scenes[i].unit_id;
+            ui.sel_x = ui.sel_y = -1;
+            map_refresh();
+            snprintf(name, sizeof(name), "%s-show%d-%s", view_name(), i + 1, scenes[i].name);
+            map_picture(name);
+        }
+    } else {
+        if (opt.reveal) {
+            map_show_all(get_pov_player());
+        }
+        int x, y;
+        if (opt.has_tile) {
+            center_on(opt.tile_x, opt.tile_y);
+        } else if (!find_pov_unit_tile(&x, &y) && first_city()) {
+            index_to_native_pos(&x, &y, tile_index(city_tile(first_city())));
+            center_on(x, y);
+        }
+        map_refresh();
+        map_picture(view_name());
+    }
+
+    for (int i = 0; i < opt.n_panels; i++) {
+        if (!panel_picture(opt.panels[i])) {
+            exit(1);
+        }
+    }
+}
+
+// --- The game ---------------------------------------------------------------
+
+void freeciv3ds_process_pending_actions(void)
+{
+    static int first_turn = -1, last_turn = -1;
+
+    if (server_state() != S_S_RUNNING || map_is_empty() || !get_pov_player()) {
+        return;
+    }
+    client_process_pending_actions();
+    if (game.info.turn == last_turn) {
+        return;
+    }
+    last_turn = game.info.turn;
+
+    if (first_turn < 0) {
+        first_turn = last_turn;
+        // Nobody else founds the human player's cities.
+        int x, y;
+        if (opt.found_city && !s_loaded && find_pov_unit_tile(&x, &y)) {
+            freeciv_request_unit_action(select_founder_on_tile(x, y), UNIT_ACTION_CONTEXT);
+            client_process_pending_actions();
+        }
+    }
+    if (last_turn - first_turn >= opt.turns) {
+        printf("turn %d, %dx%d map\n", last_turn, wld.map.xsize, wld.map.ysize);
+        draw_everything();
+        fflush(stdout);
+        _exit(0);
+    }
+    force_end_of_sniff = TRUE; // what the A button does
+}
+
+// Writes the .serv script the server runs, changed for this run.
+static void write_script(const char *from, const char *to)
+{
+    FILE *in = fopen(from, "r"), *out = fopen(to, "w");
+    if (!in || !out) {
+        perror(!in ? from : to);
+        exit(1);
+    }
+    char line[1024];
+    while (fgets(line, sizeof(line), in)) {
+        if (!s_loaded && !strncmp(line, "start", 5)) {
+            // The 3DS build only has gzip. rulesetdir resets this, so set it here.
+            fprintf(out, "set compresstype LIBZ\n");
+            if (opt.seed) {
+                fprintf(out, "set mapseed %d\nset gameseed %d\n", opt.seed, opt.seed);
+            }
+            if (opt.showcase) {
+                fprintf(out, "set mapsize XYSIZE\nset xsize 48\nset ysize 32\n");
+            }
+        }
+        fputs(line, out);
+    }
+    fclose(in);
+    fclose(out);
+}
+
+static void usage(void)
+{
+    puts("Usage: scripts/preview.sh [options]\n"
+         "  --serv FILE      .serv script for a new game (start.serv; dev.serv is small)\n"
+         "  --load SAVE      continue a saved game instead\n"
+         "  --turns N        turns to play first (5, with --showcase 0)\n"
+         "  --view V         overhead or iso (iso if its sprites exist)\n"
+         "  --tile X,Y       centre the map here (default: first unit or city)\n"
+         "  --reveal         reveal the whole map (still fogged outside your sight)\n"
+         "  --showcase       edit the game so that three screens show nearly everything\n"
+         "  --panel NAME     also draw city, research, techtree, rates, government,\n"
+         "                   diplomacy, messages, menu or load; can be repeated\n"
+         "  --out PREFIX     start of the file names, in tests/build/preview/\n"
+         "  --scale N        enlarge the PNGs N times\n"
+         "  --seed N         map and game seed (1; 0 picks a random one)\n"
+         "  --no-city        don't found a city on the first turn");
+}
+
+int main(int argc, char **argv)
+{
+    static const struct option LONG[] = {
+        { "serv", 1, 0, 's' }, { "load", 1, 0, 'l' }, { "turns", 1, 0, 't' },
+        { "view", 1, 0, 'v' }, { "tile", 1, 0, 'c' }, { "reveal", 0, 0, 'r' },
+        { "showcase", 0, 0, 'S' }, { "panel", 1, 0, 'p' }, { "out", 1, 0, 'o' },
+        { "scale", 1, 0, 'x' }, { "seed", 1, 0, 'e' }, { "no-city", 0, 0, 'n' },
+        { "help", 0, 0, 'h' }, { 0 }
+    };
+    // Set by preview.sh: where to work, and where the .serv files are.
+    const char *run_dir = getenv("PREVIEW_RUN_DIR"), *romfs = getenv("PREVIEW_ROMFS");
+    const char *out_dir = getenv("PREVIEW_OUT"), *serv = NULL, *load = NULL, *view = NULL;
+    const char *prefix = "";
+    int c;
+    while ((c = getopt_long(argc, argv, "", LONG, NULL)) != -1) {
+        switch (c) {
+        case 's': serv = optarg; break;
+        case 'l': load = optarg; break;
+        case 't': opt.turns = atoi(optarg); break;
+        case 'v': view = optarg; break;
+        case 'c':
+            if (sscanf(optarg, "%d,%d", &opt.tile_x, &opt.tile_y) != 2) {
+                usage();
+                return 2;
+            }
+            opt.has_tile = true;
+            break;
+        case 'r': opt.reveal = true; break;
+        case 'S': opt.showcase = true; break;
+        case 'p':
+            if (opt.n_panels < MAX_PANELS) opt.panels[opt.n_panels++] = optarg;
+            break;
+        case 'o': prefix = optarg; break;
+        case 'x': opt.scale = atoi(optarg) > 1 ? atoi(optarg) : 1; break;
+        case 'e': opt.seed = atoi(optarg); break;
+        case 'n': opt.found_city = false; break;
+        case 'h': usage(); return 0;
+        default: usage(); return 2;
+        }
+    }
+    if (optind < argc || !run_dir || !romfs || !out_dir
+        || (view && strcmp(view, "iso") && strcmp(view, "overhead"))) {
+        usage();
+        return 2;
+    }
+    if (opt.turns < 0) {
+        opt.turns = opt.showcase ? 0 : 5;
+    }
+    s_loaded = load != NULL;
+
+    static char out_prefix[PATH_MAX], script[PATH_MAX], source[PATH_MAX], save[PATH_MAX];
+    snprintf(out_prefix, sizeof(out_prefix), "%s%s%s%s", prefix[0] == '/' ? "" : out_dir,
+             prefix[0] == '/' ? "" : "/", prefix,
+             prefix[0] && prefix[strlen(prefix) - 1] != '/' ? "-" : "");
+    opt.prefix = out_prefix;
+
+    // Files are named relative to the caller's directory, but the server has to
+    // run in the run directory.
+    if (serv && access(serv, R_OK) != 0) {
+        snprintf(source, sizeof(source), "%s/%s", romfs, serv);
+    } else if (!serv) {
+        snprintf(source, sizeof(source), "%s/%s", romfs, load ? "load.serv" : "start.serv");
+    } else if (!realpath(serv, source)) {
+        perror(serv);
+        return 1;
+    }
+    snprintf(script, sizeof(script), "%s/preview.serv", run_dir);
+    write_script(source, script);
+    if (load && !realpath(load, save)) {
+        perror(load);
+        return 1;
+    }
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    s_top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+    s_bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+    render_init();
+    g_spriteSheet = C2D_SpriteSheetLoad("romfs:/gfx/sprites.t3x");
+    if (!g_spriteSheet) {
+        fprintf(stderr, "preview: can't load the sprites in 3ds_port/gfx\n");
+        return 1;
+    }
+    bool iso = render_iso_init();
+    if (!iso || (view && !strcmp(view, "overhead"))) {
+        if (view && !strcmp(view, "iso")) {
+            printf("No isometric sprites, drawing the overhead view\n");
+        }
+        g_view = VIEW_OVERHEAD;
+    }
+
+    if (chdir(run_dir) != 0) {
+        perror(run_dir);
+        return 1;
+    }
+    srv_init();
+    // Seeds the random numbers now; the script's "set gameseed" comes too late
+    // for the nations of the AI players. 0 takes the time, as the client does.
+    game.server.seed_setting = opt.seed;
+    init_game_seed();
+    srvarg.script_filename = script;
+    srvarg.port = 5600 + getpid() % 4000;
+    if (load) {
+        // The server loads saves by name, from its current directory.
+        const char *base = strrchr(save, '/') + 1;
+        unlink(base);
+        if (symlink(save, base) != 0) {
+            perror(base);
+            return 1;
+        }
+        snprintf(srvarg.load_filename, sizeof(srvarg.load_filename), "%s", base);
+    } else {
+        srvarg.ruleset = "classic"; // as in fc3ds_server.c
+    }
+    srv_main();
+    return 1;
+}
