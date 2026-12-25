@@ -60,18 +60,20 @@ echo "== scores: $("$OUT/test_scores" | tail -3 | tr '\n' ' ')"
 run() { # <name> <serv file> <turns> [mode]
   # The 3DS build only has gzip. rulesetdir resets this, so set it afterwards.
   sed 's/^start$/set compresstype LIBZ\nstart/' "3ds_port/romfs/$2" > "$OUT/$1.serv"
-  (cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 120 "$OUT/test_client" "$OUT/$1.serv" "$3" ${4:+"$4"} \
+  (cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 60 "$OUT/test_client" "$OUT/$1.serv" "$3" ${4:+"$4"} \
      < /dev/null > "$OUT/$1.log" 2>&1) || { status=1; tail -5 "$OUT/$1.log"; }
   echo "== $1: $(grep -aE '^(OK|FAILED|FAIL) ?|: .* checks' "$OUT/$1.log" | tr '\n' ' ')"
 }
 run dev-game dev.serv 25
 run new-game start.serv 12
 run newgame-custom start.serv 3 newgame
+export FC3DS_ROOT=$ROOT
+run again start.serv 0 again
 run end-win dev.serv 5 end-win
 run end-lose dev.serv 5 end-lose
 sed 's/^set aifill 2/set aifill 3/' 3ds_port/romfs/dev.serv > "$OUT/dev3.serv"
 sed 's/^start$/set compresstype LIBZ\nstart/' "$OUT/dev3.serv" > "$OUT/end-defeat.serv"
-(cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 120 "$OUT/test_client" "$OUT/end-defeat.serv" 5 end-defeat \
+(cd "$OUT/sdmc:/3ds/freeciv/saves" && timeout 60 "$OUT/test_client" "$OUT/end-defeat.serv" 5 end-defeat \
    < /dev/null > "$OUT/end-defeat.log" 2>&1) || { status=1; tail -5 "$OUT/end-defeat.log"; }
 echo "== end-defeat: $(grep -aE '^(OK|FAILED|FAIL) ?|: .* checks' "$OUT/end-defeat.log" | tr '\n' ' ')"
 echo "Full output: tests/build/*.log"

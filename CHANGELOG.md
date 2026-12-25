@@ -13,6 +13,8 @@ New:
   of land. The defaults are the game of before.
 - **End of the game:** a screen for victory or defeat with the reason and the scores of all players. The Scores
   button in the messages shows them during the game. You see an opponent's score only with an embassy.
+- **Main menu:** OPT and the end screen lead back to it. So you can load a save or start another game without
+  starting the app again.
 - **Unit menu:** X lists everything a unit can do, and X again does the first of it. New are every job of
   Workers by choice, automatic Workers and Explorers, trade routes and wonders for Caravans, embassies,
   sabotage and more for Diplomats and Spies, upgrades, and a new home city. A Diplomat or a Caravan that moves

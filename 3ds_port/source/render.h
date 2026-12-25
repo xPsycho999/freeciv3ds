@@ -14,6 +14,8 @@ u32 owner_color(int idx);
 // Must be called once after C2D_Prepare().
 void render_init(void);
 void render_deinit(void);
+// The next map can have another size.
+void render_forget_map(void);
 
 // sel is the info for the currently selected tile (may be NULL if none selected).
 // armed_unit_id is the unit D-Pad/B/X/Y currently act on, or -1 if none - the
@@ -295,6 +297,7 @@ void render_unit_menu_panel(const char *header, const UnitMenuItem *items, int n
 void render_unit_menu_ask(const char *question, const char *note);
 
 // ---- Scores / game end panel ----
+#define SCORES_MENU_W 180 // left part of the footer, after the end: to the main menu
 void render_scores_top(const GameResult *res);
 void render_scores_panel(const GameResult *res);
 

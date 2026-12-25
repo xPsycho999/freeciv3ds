@@ -374,6 +374,11 @@ static void diplomacy_touch_treaty(int px, int py)
     }
 }
 
+// Frames in which a new question takes no answer. The row that opened it can lie
+// under the Yes button, so a double tap would confirm.
+#define QUESTION_DELAY 20
+static int s_question_wait = 0;
+
 // Returns 1 for Yes, -1 for No, 0 outside both buttons.
 static int hit_test_yesno(int px, int py)
 {
@@ -560,32 +565,68 @@ static void dpad_tap(void)
     save_options();
 }
 
+static bool s_options_ask = false; // asking whether to leave the game
+
+static void menu_label(char *out, size_t n)
+{
+    snprintf(out, n, "Go to the main menu");
+}
+
+static bool always(void)
+{
+    return true;
+}
+
+static void menu_tap(void)
+{
+    s_options_ask = true;
+    s_question_wait = QUESTION_DELAY;
+}
+
 static const OptionRow OPTION_ROWS[] = {
     { view_label, view_available, view_tap },
     { dpad_label, dpad_available, dpad_tap },
+    { menu_label, always, menu_tap }, // last: not in the start menu itself
 };
 #define OPTION_ROW_COUNT ((int)(sizeof(OPTION_ROWS) / sizeof(OPTION_ROWS[0])))
+
+static int option_rows(void)
+{
+    return s_options_in_game ? OPTION_ROW_COUNT : OPTION_ROW_COUNT - 1;
+}
 
 void panel_open_options(bool in_game)
 {
     ui.mode = UI_OPTIONS;
     ui.scroll = 0;
     s_options_in_game = in_game;
+    s_options_ask = false;
 }
 
 static void options_keys(u32 kDown)
 {
-    if (kDown & KEY_B) close_panel();
+    if (!(kDown & KEY_B)) return;
+    if (s_options_ask) {
+        s_options_ask = false;
+    } else {
+        close_panel();
+    }
 }
 
 static void options_touch(int px, int py)
 {
-    (void)px; // every row takes the whole width
+    if (s_options_ask) {
+        if (s_question_wait > 0) return;
+        int hit = hit_test_yesno(px, py);
+        if (hit > 0) ui.leave = true;
+        if (hit < 0) s_options_ask = false;
+        return;
+    }
     if (py >= PANEL_FOOTER_Y) {
         close_panel();
         return;
     }
-    int row = hit_test_scroll_list(py, 0, OPTION_ROW_COUNT);
+    int row = hit_test_scroll_list(py, 0, option_rows());
     if (row >= 0 && OPTION_ROWS[row].available()) {
         OPTION_ROWS[row].tap();
     }
@@ -594,6 +635,7 @@ static void options_touch(int px, int py)
 static void options_refresh(void)
 {
     // Nothing here comes from the game, so the start menu can use the panel.
+    if (s_question_wait > 0) s_question_wait--;
 }
 
 static void options_draw_top(void)
@@ -603,12 +645,16 @@ static void options_draw_top(void)
 
 static void options_draw_bottom(void)
 {
+    if (s_options_ask) {
+        render_unit_menu_ask("Leave this game?", "You can load the autosave of this turn later.");
+        return;
+    }
     OptionLine lines[OPTION_ROW_COUNT];
-    for (int i = 0; i < OPTION_ROW_COUNT; i++) {
+    for (int i = 0; i < option_rows(); i++) {
         OPTION_ROWS[i].label(lines[i].text, sizeof(lines[i].text));
         lines[i].available = OPTION_ROWS[i].available();
     }
-    render_options_panel(lines, OPTION_ROW_COUNT);
+    render_options_panel(lines, option_rows());
 }
 
 // --- Unit menu --------------------------------------------------------------
@@ -708,6 +754,7 @@ static void unit_menu_choose_row(int row, const UnitMenuItem *items, int count)
     const UnitMenuItem *item = &items[row];
     if (item->confirm) {
         s_menu_ask = true;
+        s_question_wait = QUESTION_DELAY;
         s_menu_ask_direct = false;
         s_menu_ask_item = *item;
         s_menu_ask_disband = !s_menu_from_request && row == count - 1;
@@ -770,6 +817,7 @@ void open_unit_disband(int unit_id, int x, int y)
     memcpy(s_menu_items, items, (size_t)n * sizeof(items[0]));
     s_menu_sel = n - 1;
     s_menu_ask = true;
+    s_question_wait = QUESTION_DELAY;
     s_menu_ask_direct = true;
     s_menu_ask_disband = true;
     s_menu_ask_item = items[n - 1];
@@ -801,6 +849,7 @@ static void unit_menu_keys(u32 kDown)
 
 static void unit_menu_touch_question(int px, int py)
 {
+    if (s_question_wait > 0) return;
     int hit = hit_test_yesno(px, py);
     if (hit < 0) {
         unit_menu_leave_question();
@@ -844,6 +893,7 @@ static void unit_menu_touch(int px, int py)
 
 static void unit_menu_refresh(void)
 {
+    if (s_question_wait > 0) s_question_wait--;
     int ux, uy;
     if (!find_unit_tile_by_id(s_menu_unit_id, &ux, &uy)) {
         close_panel();
@@ -909,8 +959,13 @@ static void scores_keys(u32 kDown)
 
 static void scores_touch(int px, int py)
 {
-    (void)px;
-    if (py >= PANEL_FOOTER_Y) close_panel();
+    if (py < PANEL_FOOTER_Y) return;
+    bool over = s_scores.state == GAME_WON || s_scores.state == GAME_LOST;
+    if (over && px < SCORES_MENU_W) {
+        ui.leave = true; // nothing left to lose, so no question
+    } else {
+        close_panel();
+    }
 }
 
 static void scores_refresh(void)

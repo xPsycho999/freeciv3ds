@@ -1723,6 +1723,18 @@ bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
     return true;
 }
 
+static int s_message_total; // lines ever added; the newest is at (total - 1)
+
+void freeciv3ds_forget_game(void)
+{
+    s_cmd_tail = s_cmd_head;
+    s_action_notice[0] = '\0';
+    s_menu_req = false;
+    s_message_total = 0;
+    s_game_end_reason[0] = '\0';
+    s_game_over = false;
+}
+
 void freeciv3ds_process_pending_actions(void)
 {
     if (map_is_empty()) {
@@ -2151,7 +2163,6 @@ void get_tile_details(int x, int y, TileDetails *out)
 // Written on the server thread by the hook below, read by get_message_lines()
 // only while the server is parked.
 static MessageLine s_messages[MESSAGE_LOG_LINES];
-static int s_message_total = 0; // lines ever added; the newest is at (total - 1)
 
 static void add_message_line(const char *text, int len)
 {

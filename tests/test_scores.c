@@ -336,8 +336,51 @@ static void test_defeated_and_loaded_dead_save(void)
     CHECK(ui.mode == UI_MAP, "lost scores reopened after close");
 }
 
+static void wait_frames(int n)
+{
+    for (int i = 0; i < n; i++) frame(0, 0);
+}
+
+static void test_main_menu(void)
+{
+    const int row = PANEL_LIST_Y + 2 * PANEL_ROW_H + 5; // the third option
+    s_busy = false;
+    reset_running();
+    s_stub_result.state = GAME_RUNNING;
+    panel_open_options(true);
+    tap(60, row);
+    tap(60, row); // a double tap: Yes is under the same place
+    CHECK(!ui.leave, "a double tap leaves the game");
+    wait_frames(30);
+    tap(DIPLO_NO_X + 10, DIPLO_YESNO_Y + 10);
+    CHECK(!ui.leave && ui.mode == UI_OPTIONS, "No doesn't go back to the options");
+    tap(60, row);
+    wait_frames(30);
+    tap(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
+    CHECK(ui.leave, "Yes doesn't leave the game");
+
+    reset_running();
+    panel_open_options(false); // from the start menu
+    tap(60, row);
+    wait_frames(30);
+    tap(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
+    CHECK(!ui.leave, "the start menu offers to leave a game");
+
+    reset_running();
+    open_panel(UI_SCORES);
+    frame(0, 0);
+    tap(20, PANEL_FOOTER_Y + 5);
+    CHECK(!ui.leave && ui.mode == UI_MAP, "the scores of a running game leave it");
+    s_stub_result.state = GAME_WON;
+    wait_frames(2);
+    CHECK(ui.mode == UI_SCORES, "no end screen");
+    tap(20, PANEL_FOOTER_Y + 5);
+    CHECK(ui.leave, "Main menu on the end screen does nothing");
+}
+
 int main(void)
 {
+    test_main_menu();
     test_opens_once_over_panel_and_stays_closed();
     test_buttons_after_game_over();
     test_defeated_and_loaded_dead_save();

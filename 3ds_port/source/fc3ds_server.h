@@ -53,6 +53,12 @@ void fc3ds_server_begin_load_game(const char *filename);
 // UI once this is true.
 bool fc3ds_server_is_ready(void);
 
+// Leave the current game for the start menu. Call only while the server is
+// parked. The server frees the game in the background, and a choice made
+// meanwhile waits for it. The main thread may not read the game any more.
+void fc3ds_server_return_to_menu(void);
+
+
 // Deterministic quit: mark the game over, drive the coroutine to consume
 // it, and join the thread (bounded). Safe to call whether the server is
 // currently parked or mid-step. Must be called before the main thread

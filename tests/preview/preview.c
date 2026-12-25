@@ -395,6 +395,10 @@ void freeciv3ds_game_over(void)
     exit(1);
 }
 
+void freeciv3ds_next_game(void)
+{
+}
+
 void freeciv3ds_process_pending_actions(void)
 {
     static int first_turn = -1, last_turn = -1;

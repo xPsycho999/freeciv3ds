@@ -7,7 +7,10 @@
 #include "fc_config.h"
 #include "fc_types.h"
 #include "srv_main.h"
+#include "game.h"
 #include "map.h"
+#include "game_loop.h"
+#include <stdlib.h>
 #include <string.h>
 
 // `go` is signalled by the main thread to release the server for one step.
@@ -23,12 +26,13 @@ static volatile bool s_paused       = false;
 static volatile bool s_quitting     = false;
 static volatile bool s_ready        = false;
 static volatile bool s_work_pending = false;
+static volatile bool s_to_menu      = false; // leaving a game, until it is freed
+static volatile bool s_choosing     = false; // no game: waiting for the start menu
 
-// Start-choice gate: the server thread parks here,
-// before touching anything Freeciv-specific, until the main thread calls
-// fc3ds_server_begin_new_game()/_begin_load_game(). RESET_ONESHOT since it
-// only ever fires once per app run - unlike s_ev_go, nothing needs to
-// re-arm it.
+// Start-choice gate: the server thread waits here, before the first game and
+// between two games, until the main thread calls fc3ds_server_begin_new_game()/
+// _begin_load_game(). RESET_ONESHOT: a choice made while the server still frees
+// the old game stays signalled until it gets here.
 static LightEvent s_ev_start_chosen;
 static char s_pending_load_filename[512];
 static const char *s_pending_script = "romfs:/start.serv";
@@ -51,6 +55,9 @@ static void fc3ds_apt_hook(APT_HookType hook, void *param)
     case APTHOOK_ONSUSPEND:
     case APTHOOK_ONSLEEP:
         fc3ds_server_pause();
+        if (s_choosing) {
+            break; // idle in the start menu, and never parked there
+        }
         if (LightEvent_WaitTimeout(&s_ev_parked, 5ULL * 1000 * 1000 * 1000) != 0) {
             // Timed out with the server still mid-step - a stuck step is a
             // separate bug class; don't hang APT suspend forever over it.
@@ -66,39 +73,43 @@ static void fc3ds_apt_hook(APT_HookType hook, void *param)
     }
 }
 
+// Blocks until the start menu picks New Game or Load Game, see
+// fc3ds_server_begin_new_game()/_begin_load_game() below.
+static void wait_for_choice(void)
+{
+    s_choosing = true;
+    LightEvent_Wait(&s_ev_start_chosen);
+    s_choosing = false;
+    if (s_quitting) {
+        exit(0); // __wrap_exit() (main.c) ends only this thread
+    }
+}
+
+// Puts the choice into srvarg. srv_main() runs the script for a loaded game too.
+// start.serv must not run then: its `aitoggle Human` would hand the human player
+// back to the AI. See load.serv.
+static void apply_choice(void)
+{
+    // The ruleset start.serv and dev.serv ask for. Without this the engine first
+    // loads its own default, civ2civ3, only to replace it, which is nearly half
+    // the wait for a new game. A saved game brings its own.
+    srvarg.ruleset = "classic";
+    // Bare filename, same contract save_game() itself uses - resolved against the
+    // saves-dir cwd (init_freeciv(), game_loop.c).
+    snprintf(srvarg.load_filename, sizeof(srvarg.load_filename), "%s",
+             s_pending_has_load ? s_pending_load_filename : "");
+    srvarg.script_filename = (char *)(s_pending_has_load ? "romfs:/load.serv" : s_pending_script);
+    init_game_seed();
+}
+
 static void fc3ds_server_coro(void *arg)
 {
-    // Block until the main thread's start menu picks New Game or Load Game
-    // - see fc3ds_server_begin_new_game()/_begin_load_game() below. Nothing
-    // Freeciv-specific has run yet (srv_init() hasn't even been called), so
-    // this costs nothing beyond the wait itself.
-    LightEvent_Wait(&s_ev_start_chosen);
-
-    srv_init(); // resets srvarg, including load_filename - must run first
-
-    if (s_pending_has_load) {
-        // Bare filename, same contract save_game() itself uses - resolved
-        // against the saves-dir cwd (init_freeciv(), game_loop.c).
-        strncpy(srvarg.load_filename, s_pending_load_filename,
-                sizeof(srvarg.load_filename) - 1);
-        srvarg.load_filename[sizeof(srvarg.load_filename) - 1] = '\0';
-    } else {
-        // The ruleset start.serv and dev.serv ask for. Without this the engine
-        // first loads its own default, civ2civ3, only to replace it, which is
-        // nearly half the wait for a new game.
-        srvarg.ruleset = "classic";
-    }
-
-    init_game_seed();
-
-    // srv_main() runs this script on every launch, also for a loaded game.
-    // start.serv must not run then: its `aitoggle Human` would hand the human
-    // player back to the AI. See load.serv.
-    srvarg.script_filename = (char *)(s_pending_has_load ? "romfs:/load.serv" : s_pending_script);
-
-    // Never returns: falls out via server_quit() -> exit(), which
-    // __wrap_exit() (main.c) turns into threadExit() for this thread while
-    // fc3ds_server_is_quitting() is true.
+    // Nothing Freeciv-specific has run yet, so this costs nothing beyond the wait.
+    wait_for_choice();
+    srv_init(); // resets srvarg - must run first
+    apply_choice();
+    // Never returns: falls out via server_quit() -> exit(), which __wrap_exit()
+    // turns into threadExit() for this thread while fc3ds_server_is_quitting().
     srv_main();
 }
 
@@ -238,8 +249,24 @@ void fc3ds_server_shutdown(void)
         LightEvent_Signal(&s_ev_go);
     }
 
+    // If it waits for the start menu, or gets there: quit instead of a game.
+    LightEvent_Signal(&s_ev_start_chosen);
+
     threadJoin(s_srv_thread, 5ULL * 1000 * 1000 * 1000);
     s_quitting = false;
+}
+
+void fc3ds_server_return_to_menu(void)
+{
+    s_to_menu = true;
+    s_ready = false;
+    s_work_pending = false;
+    // No "-final" save: it shows the whole map and would be the newest one to load.
+    game.server.autosaves &= ~(1 << AS_GAME_OVER);
+    set_server_state(S_S_OVER); // ends srv_running() like a finished game
+    force_end_of_sniff = TRUE;
+    LightEvent_Clear(&s_ev_parked);
+    LightEvent_Signal(&s_ev_go);
 }
 
 // Called from freeciv/server/sernet.c's server_sniff_all_input(), on the
@@ -265,15 +292,27 @@ void fc3ds_server_yield(void)
     LightEvent_Wait(&s_ev_go); // PARK - zero CPU until the main loop ticks us
 }
 
-// Called from freeciv/server/srv_main.c on the server thread, after a victory
-// or a defeat ended the game and before the server would free it (see
-// port-patches/freeciv-core.patch). Keeps parking, so that the main thread can
-// still read the map and the scores. fc3ds_server_shutdown() ends it: srv_main()
-// then quits, because exit_on_end is set. Commands sent meanwhile do nothing.
+// The next two are called from freeciv/server/srv_main.c on the server thread, see
+// port-patches/freeciv-core.patch.
+
+// After a victory or a defeat, before the server would free the game. Keeps
+// parking, so that the main thread can still read the map and the scores. Ends
+// when the player goes to the start menu or quits. Commands sent meanwhile do
+// nothing.
 void freeciv3ds_game_over(void)
 {
-    while (!s_quitting) {
+    while (!s_quitting && !s_to_menu) {
         LightEvent_Signal(&s_ev_parked);
         LightEvent_Wait(&s_ev_go);
     }
+}
+
+// When the old game is freed. Never parks: the start menu must not read a game.
+void freeciv3ds_next_game(void)
+{
+    freeciv3ds_forget_game();
+    s_to_menu = false;
+    force_end_of_sniff = FALSE; // left over from leaving the old game
+    wait_for_choice();
+    apply_choice();
 }

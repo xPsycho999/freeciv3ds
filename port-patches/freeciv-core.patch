@@ -284,34 +284,59 @@ index a8530f8..91a28b4 100644
  
    fc_sockaddr_list_destroy(list);
 diff --git a/server/srv_main.c b/server/srv_main.c
-index 6eae94b..df590d9 100644
+index 6eae94b..fc69b41 100644
 --- a/server/srv_main.c
 +++ b/server/srv_main.c
-@@ -3607,6 +3607,11 @@ void server_game_free(void)
+@@ -3607,6 +3607,12 @@ void server_game_free(void)
    game_free();
  }
  
 +#if defined(__3DS__) || defined(FC3DS_TEST)
-+/* 3DS: see the call in srv_main(). */
++/* 3DS: see the calls in srv_main(). */
 +extern void freeciv3ds_game_over(void);
++extern void freeciv3ds_next_game(void);
 +#endif
 +
  /**********************************************************************//**
    Server main loop.
  **************************************************************************/
-@@ -3643,6 +3648,12 @@ void fc__noreturn srv_main(void)
+@@ -3643,6 +3649,12 @@ void fc__noreturn srv_main(void)
        srv_ready(); /* srv_ready() sets server state to S_S_RUNNING. */
        srv_running();
        srv_scores();
 +#if defined(__3DS__) || defined(FC3DS_TEST)
 +      /* 3DS: no connection keeps the finished game alive, so the code below
 +       * would free it at once and wait for new clients forever. This returns
-+       * when the player quits. See 3ds_port/source/fc3ds_server.c. */
++       * when the player leaves it. See 3ds_port/source/fc3ds_server.c. */
 +      freeciv3ds_game_over();
 +#endif
      }
  
      /* Remain in S_S_OVER until players log out */
+@@ -3664,8 +3676,23 @@ void fc__noreturn srv_main(void)
+     server_game_init(FALSE);
+     mapimg_reset();
+     sz_strlcpy(game.server.orig_game_version, freeciv_datafile_version());
++#if defined(__3DS__) || defined(FC3DS_TEST)
++    /* 3DS: as in srv_prepare(). Loading the default ruleset first is slow. */
++    if (srvarg.ruleset != nullptr) {
++      sz_strlcpy(game.server.rulesetdir, srvarg.ruleset);
++    }
++#endif
+     load_rulesets(nullptr, nullptr, FALSE, nullptr, TRUE, FALSE, TRUE);
+     game.info.is_new_game = TRUE;
++#if defined(__3DS__) || defined(FC3DS_TEST)
++    /* 3DS: the player is in the start menu. This returns when the next game is
++     * chosen, with its script and saved game in srvarg. */
++    freeciv3ds_next_game();
++    if (srvarg.load_filename[0] != '\0') {
++      set_server_state(S_S_INITIAL); /* else it refuses to load */
++      (void) load_command(nullptr, srvarg.load_filename, FALSE, TRUE);
++    }
++#endif
+   } while (TRUE);
+ 
+   /* Technically, we won't ever get here. We exit via server_quit(). */
 diff --git a/server/unithand.c b/server/unithand.c
 index 015749b..6594bbe 100644
 --- a/server/unithand.c

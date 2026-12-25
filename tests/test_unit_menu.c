@@ -284,6 +284,13 @@ static void tap(int px, int py)
     frame(0, 0);
 }
 
+// A question takes no answer in its first moments, so wait like a reader does.
+static void answer(int px, int py)
+{
+    for (int i = 0; i < 30; i++) frame(0, 0);
+    tap(px, py);
+}
+
 // --- Tests -------------------------------------------------------------------
 static void test_open_when_parked_and_x_twice(void)
 {
@@ -428,9 +435,11 @@ static void test_confirm_and_y_disband(void)
     CHECK(ui.mode == UI_UNIT_MENU && s_drew_ask, "tap on Disband did not ask");
     CHECK(strcmp(s_last_question, "Disband Warriors?") == 0, "question='%s'", s_last_question);
     CHECK(s_sent_n == 0, "opening tap answered confirm");
+    tap(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
+    CHECK(s_sent_n == 0 && ui.mode == UI_UNIT_MENU, "a double tap answers the question");
 
     // Tap No -> back to list, nothing sent.
-    tap(DIPLO_NO_X + 10, DIPLO_YESNO_Y + 10);
+    answer(DIPLO_NO_X + 10, DIPLO_YESNO_Y + 10);
     CHECK(ui.mode == UI_UNIT_MENU && s_drew_list && s_sent_n == 0, "No did not return to list");
 
     // Y on the map asks for Disband; never disbands without Yes.
@@ -446,7 +455,7 @@ static void test_confirm_and_y_disband(void)
 
     // Y then Yes disbands.
     frame(KEY_Y, KEY_Y);
-    tap(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
+    answer(DIPLO_YES_X + 10, DIPLO_YESNO_Y + 10);
     CHECK(ui.mode == UI_MAP && s_sent_n == 1 && s_sent_item.command == 9, "Yes did not disband");
 }
 

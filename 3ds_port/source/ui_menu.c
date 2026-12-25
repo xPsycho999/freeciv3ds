@@ -213,6 +213,11 @@ bool menu_input(u32 kDown, u32 kHeld)
     return false;
 }
 
+void menu_reset(void)
+{
+    s_screen = MENU_START;
+}
+
 void menu_draw_top(AudioStatus audio)
 {
     if (ui.mode == UI_OPTIONS) {

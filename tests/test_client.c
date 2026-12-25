@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <time.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -76,6 +77,13 @@ static struct unit *find_unit(struct tile *ptile, const char *name, int not_id)
         }
     } unit_list_iterate_end;
     return NULL;
+}
+
+static int select_founder_on_tile_of(struct player *pov)
+{
+    int x, y;
+    index_to_native_pos(&x, &y, tile_index(unit_tile(unit_list_get(pov->units, 0))));
+    return select_founder_on_tile(x, y);
 }
 
 static const char *press_x(int unit_id)
@@ -2114,7 +2122,8 @@ static void finish(void)
 }
 
 // The engine calls this when a victory or a defeat ends the game.
-static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_END_LOSE } s_mode = MODE_NORMAL;
+static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN,
+    MODE_END_LOSE } s_mode = MODE_NORMAL;
 
 static void check_end_win_result(void)
 {
@@ -2174,6 +2183,9 @@ void freeciv3ds_game_over(void)
     if (s_mode == MODE_END_LOSE) {
         check_end_lose_result();
         finish();
+    }
+    if (s_mode == MODE_AGAIN) {
+        return; // the server frees this game and asks for the next one
     }
     CHECK(false, "the game ended in the middle of the tests");
     finish();
@@ -2268,6 +2280,87 @@ static void test_newgame_engine_state(struct player *pov)
            wld.map.xsize, wld.map.ysize, got_tiles, target, NATION_COUNT);
 }
 
+// --- Several games in one run: new game, another one, a saved one, and so on -
+#define AGAIN_GAMES 7
+static int s_game_no = 1;
+static const char *s_first_script;
+static size_t s_heap[AGAIN_GAMES + 1];
+
+static void leave_game(void) // what fc3ds_server_return_to_menu() does
+{
+    game.server.autosaves &= ~(1 << AS_GAME_OVER);
+    set_server_state(S_S_OVER);
+    force_end_of_sniff = TRUE;
+}
+
+// The engine calls this between two games, when the old one is gone.
+void freeciv3ds_next_game(void)
+{
+    freeciv3ds_forget_game();
+    s_heap[s_game_no] = mallinfo2().uordblks;
+    printf("  game %d is gone, %zu KB in use\n", s_game_no, s_heap[s_game_no] / 1024);
+    CHECK(map_is_empty() && player_count() == 0, "the old game is still there");
+    static SaveFile saves[1];
+    CHECK(get_save_files(saves, 1) == 1 && !strstr(saves[0].filename, "final"),
+          "leaving a game makes the save %s", saves[0].filename);
+    MessageLine line;
+    CHECK(get_message_lines(&line, 1) == 0, "the messages of the old game are still there");
+    if (s_game_no == AGAIN_GAMES) {
+        // Game 1 also loads what every game needs. Later ones must not add much.
+        long grown = (long)(s_heap[AGAIN_GAMES] - s_heap[AGAIN_GAMES - 3]) / 3 / 1024;
+        CHECK(grown < 200, "every game leaves %ld KB behind", grown);
+        printf("  every game leaves %ld KB behind\n", grown);
+        finish();
+    }
+    s_game_no++;
+    static char custom[] = "/tmp/fc3ds_again.serv", load[600];
+    force_end_of_sniff = FALSE;
+    srvarg.load_filename[0] = '\0';
+    if (s_game_no % 3 == 2) {
+        make_newgame_test_cfg(&s_newgame_cfg);
+        CHECK(newgame_write_script(&s_newgame_cfg, s_first_script, custom), "no script");
+        srvarg.script_filename = custom;
+    } else if (s_game_no % 3 == 0) {
+        snprintf(load, sizeof(load), "%s/3ds_port/romfs/load.serv", getenv("FC3DS_ROOT"));
+        srvarg.script_filename = load;
+        fc_strlcpy(srvarg.load_filename, "again.sav.gz", sizeof(srvarg.load_filename));
+    } else {
+        srvarg.script_filename = (char *)s_first_script;
+    }
+    init_game_seed();
+}
+
+static void run_again_turn(struct player *pov)
+{
+    static int game_seen = 0, first_turn = 0;
+    if (game_seen != s_game_no) {
+        game_seen = s_game_no;
+        first_turn = game.info.turn;
+        CHECK(!is_ai(pov) && unit_list_size(pov->units) > 0, "game %d: no human with units", s_game_no);
+        GameResult r;
+        get_game_result(&r);
+        CHECK(r.state == GAME_RUNNING && !r.reason[0], "game %d starts with an end", s_game_no);
+        if (s_game_no % 3 == 2) {
+            test_newgame_engine_state(pov);
+        } else if (s_game_no % 3 == 0) {
+            CHECK(game.info.turn == 3 && city_list_size(pov->cities) == 1,
+                  "the saved game has turn %d and %d cities", game.info.turn,
+                  city_list_size(pov->cities));
+        } else {
+            CHECK(game.info.turn == 1, "game %d starts on turn %d", s_game_no, game.info.turn);
+            press_x(select_founder_on_tile_of(pov));
+            CHECK(city_list_size(pov->cities) == 1, "game %d: no city", s_game_no);
+        }
+    } else if (game.info.turn == first_turn + 2) {
+        if (s_game_no == 1) {
+            save_as("again");
+        }
+        leave_game();
+        return;
+    }
+    force_end_of_sniff = TRUE;
+}
+
 static void run_end_mode_turn(struct player *pov, int turn)
 {
     if (turn == 1) {
@@ -2334,6 +2427,15 @@ void freeciv3ds_process_pending_actions(void)
     struct player *pov = get_pov_player();
 
     if (server_state() != S_S_RUNNING || map_is_empty() || !pov) {
+        return;
+    }
+    if (s_mode == MODE_AGAIN) {
+        static int last_game = 0; // two games can be on the same turn
+        if (s_game_no != last_game || game.info.turn != last_turn) {
+            last_game = s_game_no;
+            last_turn = game.info.turn;
+            run_again_turn(pov);
+        }
         return;
     }
     if (game.info.turn == last_turn) {
@@ -2404,7 +2506,9 @@ int main(int argc, char **argv)
         if (strcmp(argv[3], "end-win") == 0)         s_mode = MODE_END_WIN;
         else if (strcmp(argv[3], "end-defeat") == 0) s_mode = MODE_END_DEFEAT;
         else if (strcmp(argv[3], "end-lose") == 0)   s_mode = MODE_END_LOSE;
+        else if (strcmp(argv[3], "again") == 0)      s_mode = MODE_AGAIN;
     }
+    s_first_script = argv[1];
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (s_mode == MODE_NORMAL) {
         test_options();

@@ -309,6 +309,10 @@ bool map_wraps_y(void);
 // Current game turn (0 before the map/game exists).
 int get_game_turn(void);
 
+// Forget everything the client keeps about a game: messages, how it ended, queued
+// commands and notices. Called on the server thread, between two games.
+void freeciv3ds_forget_game(void);
+
 // Game-end state and scoreboard snapshot (filled by get_game_result()).
 typedef enum {
     GAME_RUNNING,

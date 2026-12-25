@@ -22,6 +22,7 @@ typedef struct {
     int  unit_id;      // own unit the D-Pad and buttons control, -1 if none
     bool goto_armed;   // the next map tap is unit_id's destination
     bool saving;       // the server's current step is a save
+    bool leave;        // go back to the start menu
 } UiState;
 extern UiState ui;
 
@@ -30,6 +31,7 @@ extern UiState ui;
 bool menu_input(u32 kDown, u32 kHeld);
 void menu_draw_top(AudioStatus audio);
 void menu_draw_bottom(void);
+void menu_reset(void); // back to its first screen, after a game
 
 // --- ui_map.c: the map and unit control (UI_MAP) ---
 void map_shortcuts(u32 kDown); // buttons that end the turn or open a panel
@@ -42,6 +44,7 @@ void map_ignore_touch(void); // until the stylus goes down again
 void map_refresh(void);
 void map_draw_top(void);
 void map_draw_bottom(void);
+void map_reset(void); // forget the last game
 
 // --- ui_panels.c: every other mode ---
 void open_city(int city_id);

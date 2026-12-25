@@ -278,8 +278,8 @@ static void draw_text(float x, float y, float scale, u32 color, const char *str)
 //
 // Drawn as rects, one per run of same-coloured tiles in a row, not as a texture:
 // real hardware sampled our dynamically built RGBA8 texture rotated by 90 degrees
-// and stretched, and Azahar showed it differently again. A default map has at most
-// 2904 tiles, so this stays under C2D_DEFAULT_MAX_OBJECTS (4096).
+// and stretched, and Azahar showed it differently again. A Large map has about
+// 5000 tiles, see C2D_Init() in main.c.
 static u32 *s_minimap_colors = NULL;   // [s_map_w * s_map_h], row-major C2D_Color32
 static int s_map_w = 0, s_map_h = 0;
 static bool s_minimap_initialized = false;
@@ -388,7 +388,7 @@ static void init_minimap_if_needed(void)
 static void update_minimap_slice(int rows_per_frame)
 {
     if (get_game_turn() <= 0) {
-        if (s_minimap_initialized) render_deinit();
+        render_forget_map();
         return;
     }
 
@@ -419,15 +419,16 @@ static void update_minimap_slice(int rows_per_frame)
     }
 }
 
+void render_forget_map(void)
+{
+    free(s_minimap_colors);
+    s_minimap_colors = NULL;
+    s_minimap_initialized = false;
+}
+
 void render_deinit(void)
 {
-    if (s_minimap_initialized) {
-        if (s_minimap_colors) {
-            free(s_minimap_colors);
-            s_minimap_colors = NULL;
-        }
-        s_minimap_initialized = false;
-    }
+    render_forget_map();
     if (s_staticTextBuf) {
         C2D_TextBufDelete(s_staticTextBuf);
         s_staticTextBuf = NULL;
@@ -2353,6 +2354,10 @@ void render_scores_panel(const GameResult *res)
     }
 
     C2D_DrawRectSolid(0, PANEL_FOOTER_Y, 0.0f, 320, 240 - PANEL_FOOTER_Y, C2D_Color32(0x20, 0x20, 0x20, 0xFF));
-    draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
+    if (res->state == GAME_WON || res->state == GAME_LOST) {
+        draw_text(12, PANEL_FOOTER_Y + 6, 0.55f, gold, "Main menu");
+    } else {
+        draw_text(12, PANEL_FOOTER_Y + 8, 0.42f, dim, "B: Close");
+    }
     C2D_DrawText(&s_txt_close, C2D_WithColor, 200, PANEL_FOOTER_Y + 6, 0.0f, 0.55f, 0.55f, white);
 }

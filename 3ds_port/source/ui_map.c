@@ -337,25 +337,25 @@ void map_touch(u32 kDown)
 
 // Once, as soon as your units exist: they are placed a little after the map is
 // generated, and not necessarily before the other players' units.
+static bool s_centered = false;
 static void center_on_first_unit(void)
 {
-    static bool done = false;
     int x, y;
-    if (done || !find_pov_unit_tile(&x, &y)) {
+    if (s_centered || !find_pov_unit_tile(&x, &y)) {
         return;
     }
     center_camera(x, y);
     ui.sel_x = x;
     ui.sel_y = y;
     ui.unit_id = select_founder_on_tile(x, y);
-    done = true;
+    s_centered = true;
 }
 
 // For the "thin strip of map after world generation" bug in STATUS.md.
+static bool s_pov_logged = false;
 static void log_pov_once(void)
 {
-    static bool done = false;
-    if (done || get_game_turn() <= 0) {
+    if (s_pov_logged || get_game_turn() <= 0) {
         return;
     }
     char name[48];
@@ -367,7 +367,17 @@ static void log_pov_once(void)
            "found_unit_tile=%d (%d,%d) cam=(%d,%d)\n",
            name, idx, (int)ai, units, (int)found, x, y, ui.cam_x, ui.cam_y);
     fflush(stdout);
-    done = true;
+    s_pov_logged = true;
+}
+
+void map_reset(void)
+{
+    s_centered = s_pov_logged = s_have_sel = s_touch_used = false;
+    s_toast_frames = 0;
+    s_want_action = WANT_NONE;
+    s_goto_x = s_goto_y = -1;
+    s_shown_result = GAME_RUNNING;
+    s_result.state = GAME_RUNNING;
 }
 
 void map_refresh(void)

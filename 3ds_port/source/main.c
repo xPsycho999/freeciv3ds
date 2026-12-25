@@ -65,7 +65,9 @@ void __wrap_abort(void) {
     }
 }
 
-UiState ui = { .mode = UI_MAP, .sel_x = -1, .sel_y = -1, .unit_id = -1 };
+#define UI_START { .mode = UI_MAP, .sel_x = -1, .sel_y = -1, .unit_id = -1 }
+UiState ui = UI_START;
+static bool s_fanfare_played = false;
 
 // C2D_SceneSize() wants the framebuffer's own portrait size (240 wide) plus
 // tilt=true. The landscape size gives a wrongly scaled picture on hardware.
@@ -116,7 +118,6 @@ static void draw_game(C3D_RenderTarget *top, C3D_RenderTarget *bottom, bool busy
 // Everything but drawing. Returns whether the server is in the middle of a step.
 static bool run_game_frame(u32 kDown, u32 kHeld)
 {
-    static bool fanfare_played = false;
     // Before any input: the tap that opens a city must not also count as a tap
     // inside its panel.
     UiMode mode_at_start = ui.mode;
@@ -136,8 +137,8 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
         ui.saving = false;
         audio_pump();
     }
-    if (!fanfare_played && fc3ds_server_is_ready()) {
-        fanfare_played = true;
+    if (!s_fanfare_played && fc3ds_server_is_ready()) {
+        s_fanfare_played = true;
         audio_play(SOUND_FANFARE);
     }
     map_tick(busy);
@@ -153,6 +154,18 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
         if (ui.mode != UI_MAP) panel_refresh();
     }
     return busy;
+}
+
+// Back to the start menu. The server frees the game in the background, so nothing
+// here or later may read it.
+static void leave_game(void)
+{
+    fc3ds_server_return_to_menu();
+    ui = (UiState)UI_START;
+    map_reset();
+    render_forget_map();
+    menu_reset();
+    s_fanfare_played = false;
 }
 
 int main(int argc, char* argv[])
@@ -182,7 +195,8 @@ int main(int argc, char* argv[])
     gfxInitDefault();
     romfsInit();
     C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
-    C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+    // Twice the default: the minimap of a Large map can take up to 5000.
+    C2D_Init(2 * C2D_DEFAULT_MAX_OBJECTS);
     C2D_Prepare();
     render_init();
     AudioStatus audio_status = audio_init();
@@ -234,6 +248,11 @@ int main(int argc, char* argv[])
             draw_menu(top, bottom, audio_status);
         } else {
             bool busy = run_game_frame(kDown, kHeld);
+            if (ui.leave && !busy) {
+                leave_game();
+                in_game = false;
+                continue; // drawing would read the game
+            }
             draw_game(top, bottom, busy);
         }
     }

@@ -31,7 +31,7 @@ This page describes the current source. The latest release is v0.3.0. What is ne
   human civ and one to five AI opponents, and turn advancement (**A** = End Turn) with the AI taking its
   turns, founding cities and waging war.
 - **Your game** — choose the nation, the opponents and their skill, the map size and the kind of land. At the
-  end, a screen shows who won, why, and the scores.
+  end, a screen shows who won, why, and the scores. **OPT** leads back to the main menu at any time.
 - **Two map views** — an isometric map with Freeciv's `amplio2` art, and an overhead map with its
   `trident` art. **OPT** on the action bar or Options in the start menu switches between them, also in
   a running game. Both show coastlines, rivers, roads, resources, borders and fog of war. The
@@ -66,7 +66,7 @@ These parts of Freeciv have no controls in this client yet:
   building to sabotage or which technology to steal.
 - **Cities:** selling buildings, and choosing which tiles the citizens work.
 - **Diplomacy:** treaties about technologies, maps or alliances.
-- **Game:** the spaceship, loading a save or starting another game without a restart, and multiplayer.
+- **Game:** the spaceship, and multiplayer.
 
 ## How it works
 
