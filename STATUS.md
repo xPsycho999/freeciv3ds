@@ -5,7 +5,7 @@ long-form docs are in the history of the archived private repo `freeciv3ds-dev`.
 
 The port is a complete single-player game: new/load game, map and unit control with multi-turn goto,
 city management, research, government, diplomacy, save/load, sound, and AI turns. All of it is
-confirmed on a New 3DS XL except where noted below. The latest release is v0.5.0.
+confirmed on a New 3DS XL except where noted below. The latest release is v0.6.0.
 
 The v0.3.0 hardware test on 2026-12-25 covered the X button and stacks (#1), terrain info
 (#2), the top screen, message history, named saves, sound, HOME suspend/resume, and a game

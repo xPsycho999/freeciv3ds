@@ -22,7 +22,7 @@ tested on a New 3DS — see [Hardware](#hardware)).
   <img src="docs/screenshots/diplomacy.png" width="24%" alt="A ceasefire treaty with another nation">
 </p>
 
-The latest release is v0.5.0. What is new: [CHANGELOG.md](CHANGELOG.md)
+The latest release is v0.6.0. What is new: [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
 
