@@ -355,6 +355,7 @@ int main(int argc, char* argv[])
     perf_printf("end");
     perf_save();
     fc3ds_server_shutdown();
+    deinit_freeciv();
 
     render_deinit();
     render_iso_deinit();
