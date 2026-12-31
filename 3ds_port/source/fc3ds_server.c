@@ -301,23 +301,21 @@ bool fc3ds_server_is_quitting(void)
 void fc3ds_server_shutdown(void)
 {
     s_quitting = true;
-    srvarg.exit_on_end = TRUE;
-    set_server_state(S_S_OVER);
-    force_end_of_sniff = TRUE;
 
     // Unconditionally allow ticking so a suspend that arrived just before
     // quit doesn't deadlock the join below.
     s_paused = false;
 
-    // If the server is currently parked (waiting on s_ev_go), wake it so it
-    // can observe S_S_OVER and unwind to server_quit(). If it's already
-    // busy (mid-step), it's already running free and will reach the same
-    // outcome on its own - server_state() != S_S_RUNNING now, so the next
-    // fc3ds_server_yield() call returns immediately instead of parking.
-    if (!fc3ds_server_is_busy()) {
-        LightEvent_Clear(&s_ev_parked);
-        LightEvent_Signal(&s_ev_go);
+    // In a turn: srv_running() then stops at its end, without playing the next one.
+    if (s_ready) {
+        set_server_state(S_S_OVER);
     }
+
+    // Wakes the server if it is parked. If it is busy, the signal stays until it
+    // would park. Either way fc3ds_server_yield() then ends the game. Not all from
+    // here, because the engine sets its state and flags itself while it runs.
+    LightEvent_Clear(&s_ev_parked);
+    LightEvent_Signal(&s_ev_go);
 
     // If it waits for the start menu, or gets there: quit instead of a game.
     LightEvent_Signal(&s_ev_start_chosen);
@@ -342,15 +340,31 @@ void fc3ds_server_return_to_menu(void)
     LightEvent_Signal(&s_ev_go);
 }
 
+// Server thread. Makes srv_main() leave its loops and call server_quit().
+static void end_for_quit(void)
+{
+    if (!s_ready) {
+        // The player has not seen this game, so there is nothing to save.
+        game.server.autosaves &= ~(1 << AS_GAME_OVER);
+    }
+    srvarg.exit_on_end = TRUE;
+    set_server_state(S_S_OVER);
+    force_end_of_sniff = TRUE;
+}
+
 // Called from freeciv/server/sernet.c's server_sniff_all_input(), on the
 // server thread, once per sniff loop iteration (see
 // port-patches/freeciv-core.patch). This is the ONE yield/park point: it
 // only blocks during the interactive S_S_RUNNING turn loop, so setup
 // (srv_prepare, pregame, srv_ready's map generation) and the postgame/quit
 // tail run through untouched, exactly as they did in the free-running
-// model.
+// model. When the app quits, it ends the game instead, also during the setup.
 void fc3ds_server_yield(void)
 {
+    if (s_quitting) {
+        end_for_quit();
+        return;
+    }
     if (server_state() != S_S_RUNNING) {
         return;
     }
@@ -365,6 +379,9 @@ void fc3ds_server_yield(void)
     LightEvent_Signal(&s_ev_parked);
 
     LightEvent_Wait(&s_ev_go); // PARK - zero CPU until the main loop ticks us
+    if (s_quitting) {
+        end_for_quit();
+    }
 }
 
 // The next two are called from freeciv/server/srv_main.c on the server thread, see
@@ -379,6 +396,9 @@ void freeciv3ds_game_over(void)
     while (!s_quitting && !s_to_menu) {
         LightEvent_Signal(&s_ev_parked);
         LightEvent_Wait(&s_ev_go);
+    }
+    if (s_quitting) {
+        srvarg.exit_on_end = TRUE;
     }
 }
 
