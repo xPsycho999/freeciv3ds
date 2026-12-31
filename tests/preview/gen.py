@@ -27,9 +27,11 @@ def font_header(ttf, out):
     height = 60
     widths, offsets, pixels = [], [], []
     for code in range(32, 256):  # Latin-1, for the names of rulers and cities
-        width = round(font.getlength(chr(code)))
+        # Control characters are never drawn, and Pillow 13 fails on U+0085.
+        char = " " if 0x7F <= code < 0xA0 else chr(code)
+        width = round(font.getlength(char))
         im = Image.new("L", (max(width, 1), height))
-        ImageDraw.Draw(im).text((0, 0), chr(code), font=font, fill=255)
+        ImageDraw.Draw(im).text((0, 0), char, font=font, fill=255)
         widths.append(width)
         offsets.append(len(pixels))
         pixels += im.crop((0, 0, width, height)).tobytes()

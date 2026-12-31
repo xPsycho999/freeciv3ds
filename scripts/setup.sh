@@ -9,8 +9,13 @@ ROOT=$PWD
 FREECIV_COMMIT=691fe4de54ab3c2594a241a4954067b5c6913400 # what port-patches/ is made against
 
 if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then
-  apt-get install -y -qq build-essential autoconf automake libtool pkg-config gettext autopoint \
-    libltdl-dev libcurl4-openssl-dev zlib1g-dev python3 curl git ffmpeg >/dev/null
+  PACKAGES="build-essential autoconf automake libtool pkg-config gettext autopoint
+    libltdl-dev libcurl4-openssl-dev zlib1g-dev python3 curl git ffmpeg"
+  # A fresh container has no package lists. Only then, because it needs the network.
+  apt-get install -y -qq $PACKAGES >/dev/null 2>&1 || {
+    apt-get update -qq
+    apt-get install -y -qq $PACKAGES >/dev/null
+  }
 fi
 
 # devkitPro's download servers refuse some networks (cloud containers among
