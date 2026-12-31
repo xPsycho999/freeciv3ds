@@ -12,6 +12,10 @@
 #include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -2261,6 +2265,67 @@ static void test_save_names(void)
           files[0].filename, files[1].filename, files[2].filename);
 }
 
+static void save_with_room_for(int bytes, const char *name)
+{
+    // The limit is for all files, so the log goes elsewhere meanwhile.
+    fflush(NULL);
+    int out = dup(1), err = dup(2), null = open("/dev/null", O_WRONLY);
+    dup2(null, 1);
+    dup2(null, 2);
+    struct rlimit old, small;
+    getrlimit(RLIMIT_FSIZE, &old);
+    small = old;
+    small.rlim_cur = bytes;
+    signal(SIGXFSZ, SIG_IGN); // so that write() returns an error
+    setrlimit(RLIMIT_FSIZE, &small);
+    save_as(name);
+    setrlimit(RLIMIT_FSIZE, &old);
+    signal(SIGXFSZ, SIG_DFL);
+    fflush(NULL);
+    dup2(out, 1);
+    dup2(err, 2);
+    close(out);
+    close(err);
+    close(null);
+}
+
+// The player is told whether the save is on the card, and only after it was written.
+static void test_save_notice(void)
+{
+    char notice[64] = "";
+    freeciv_take_action_notice(notice, sizeof(notice)); // drops an old one
+    freeciv_request_save_game("notice");
+    CHECK(!freeciv_take_action_notice(notice, sizeof(notice)), "says '%s' before the save", notice);
+    client_process_pending_actions();
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, sizeof(notice));
+    CHECK(save_exists("notice.sav.gz") && !strcmp(notice, "Saved"), "a good save says '%s'", notice);
+
+    // A full card: the file opens, but only its start can be written.
+    save_with_room_for(8192, "full");
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, sizeof(notice));
+    struct stat st;
+    CHECK(stat("full.sav.gz", &st) == 0 && st.st_size == 8192, "the save did not break off");
+    CHECK(!strncmp(notice, "Save failed", 11), "a save on a full card says '%s'", notice);
+    unlink("full.sav.gz");
+
+    // A file that can't be opened.
+    CHECK(mkdir("folder.sav.gz", 0777) == 0, "no folder");
+    save_as("folder");
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, sizeof(notice));
+    CHECK(!strncmp(notice, "Save failed", 11), "a save that can't be opened says '%s'", notice);
+    rmdir("folder.sav.gz");
+
+    // The failure doesn't stick.
+    save_as("notice");
+    notice[0] = '\0';
+    freeciv_take_action_notice(notice, sizeof(notice));
+    CHECK(!strcmp(notice, "Saved"), "a good save after a failed one says '%s'", notice);
+    unlink("notice.sav.gz");
+}
+
 static void write_text(const char *path, const char *text);
 
 static const char *fake_autosave(int i)
@@ -3190,6 +3255,7 @@ void freeciv3ds_process_pending_actions(void)
         test_unit_menu(pov);
         test_water();
         test_save_names();
+        test_save_notice();
         test_autosave_cleanup();
     } else {
         check_messages();

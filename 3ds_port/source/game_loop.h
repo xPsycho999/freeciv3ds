@@ -276,7 +276,8 @@ void deinit_freeciv(void);
 // Queue an on-demand save of the current game under the given name.
 // Characters Freeciv doesn't accept in a filename become '_'; a name with
 // nothing usable in it falls back to "3ds-T<turn>". An existing save of the
-// same name is overwritten. Runs on the server thread via save_game().
+// same name is overwritten. Runs on the server thread via save_game(), and then
+// leaves a message for freeciv_take_action_notice(): saved, or not.
 // Call only while !fc3ds_server_is_busy(): the name is passed outside the ring.
 void freeciv_request_save_game(const char *name);
 

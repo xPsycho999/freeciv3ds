@@ -1921,6 +1921,10 @@ bool freeciv_take_menu_request(int *unit_id, int *x, int *y)
 
 static int s_message_total; // lines ever added; the newest is at (total - 1)
 
+// save_game() returns nothing. This is set by the message it sends if the file
+// could not be written, see freeciv3ds_on_message(). Server thread only.
+static bool s_save_failed;
+
 void freeciv3ds_forget_game(void)
 {
     s_cmd_tail = s_cmd_head;
@@ -2247,7 +2251,10 @@ void freeciv3ds_process_pending_actions(void)
             save_job_wait();
             SaveFile newest;
             get_save_files(&newest, 1);
+            s_save_failed = false;
             save_game(name, "User request", FALSE);
+            fc_strlcpy(s_action_notice, s_save_failed ? "Save failed. Is the SD card full?" : "Saved",
+                       sizeof(s_action_notice));
             get_save_files(&newest, 1);
             break;
         }
@@ -2561,10 +2568,16 @@ void freeciv3ds_on_message(enum event_type event, const char *message)
     case E_CHAT_ERROR:
     case E_MESSAGE_WALL:
     case E_AI_DEBUG:
-    case E_LOG_ERROR:
     case E_LOG_FATAL:
     case E_DEPRECATION_WARNING:
     case E_BEGINNER_HELP:
+        return;
+    case E_LOG_ERROR:
+        // From save_thread_run() in savemain.c, inside the markup of its color.
+        // Other errors don't stop a save.
+        if (strstr(message, "Failed saving game.")) {
+            s_save_failed = true;
+        }
         return;
     default:
         break;

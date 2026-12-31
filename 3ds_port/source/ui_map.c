@@ -308,9 +308,7 @@ static void action_bar_tap(int py)
         char name[SAVE_NAME_BUF];
         if (ask_save_name(name, sizeof(name))) {
             freeciv_request_save_game(name);
-            snprintf(s_toast_text, sizeof(s_toast_text), "Saved");
-            s_toast_frames = TOAST_FRAMES;
-            ui.saving = true;
+            ui.saving = true; // map_tick() shows whether it worked
         }
         break;
     }
