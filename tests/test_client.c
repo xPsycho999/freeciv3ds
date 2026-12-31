@@ -60,6 +60,7 @@
 #include "nations.h"
 #include "newgame.h"
 #include "options.h"
+#include "save_file.h"
 #include "view.h"
 
 extern void client_process_pending_actions(void);
@@ -2235,6 +2236,13 @@ static void test_water(void)
 
 void save_job_wait(void) {} // saves here are complete at once
 
+// As in engine_times.c, without the times.
+bool __wrap_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method);
+bool __wrap_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method)
+{
+    return save_file_write(sf, file, level, method);
+}
+
 static bool save_exists(const char *file)
 {
     return access(file, F_OK) == 0;
@@ -2305,10 +2313,21 @@ static void test_save_notice(void)
     save_with_room_for(8192, "full");
     notice[0] = '\0';
     freeciv_take_action_notice(notice, sizeof(notice));
-    struct stat st;
-    CHECK(stat("full.sav.gz", &st) == 0 && st.st_size == 8192, "the save did not break off");
     CHECK(!strncmp(notice, "Save failed", 11), "a save on a full card says '%s'", notice);
-    unlink("full.sav.gz");
+    CHECK(!save_exists("full.sav.gz") && !save_exists("full.sav.gz.tmp"), "a broken save is left");
+
+    // The same over an older save: that one stays. With room, the new one replaces it.
+    struct stat old, now;
+    CHECK(stat("notice.sav.gz", &old) == 0 && old.st_size > 8192, "no older save");
+    save_with_room_for(8192, "notice");
+    CHECK(stat("notice.sav.gz", &now) == 0 && now.st_size == old.st_size && now.st_ino == old.st_ino,
+          "a failed save replaced the older one");
+    save_as("notice");
+    CHECK(stat("notice.sav.gz", &now) == 0 && now.st_ino != old.st_ino && now.st_size > 8192
+          && !save_exists("notice.sav.gz.tmp"), "a good save did not replace the older one");
+    struct section_file *whole = secfile_load("notice.sav.gz", FALSE);
+    CHECK(whole != NULL, "the save can't be read");
+    if (whole) secfile_destroy(whole);
 
     // A file that can't be opened.
     CHECK(mkdir("folder.sav.gz", 0777) == 0, "no folder");

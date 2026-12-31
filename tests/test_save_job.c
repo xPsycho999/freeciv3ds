@@ -56,6 +56,8 @@ int saves_after_autosave(const char *name)
     return 1;
 }
 
+static void fail_save(void *arg) { save_job_set_failed(); }
+
 int main(void)
 {
     save_job_init();
@@ -86,6 +88,13 @@ int main(void)
     save_job_start(write_save, "D", "auto-4");
     CHECK(!strcmp(s_log, "write D, clean auto-4, "), "without a thread: %s", s_log);
     save_job_wait();
+
+    // A job that fails says so once.
+    CHECK(!save_job_take_failed(), "a failure without one");
+    s_no_threads = false;
+    save_job_start(fail_save, NULL, "auto-5");
+    save_job_wait();
+    CHECK(save_job_take_failed() && !save_job_take_failed(), "the failure isn't given once");
 
     printf("%s: %d checks, %d failed\n", s_failures ? "FAILED" : "OK", s_checks, s_failures);
     return s_failures != 0;

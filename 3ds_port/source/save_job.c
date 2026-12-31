@@ -17,6 +17,7 @@ static void (*s_write)(void *arg);
 static void *s_arg;
 static char s_name[80];
 static volatile float s_ms; // written before s_idle is signalled
+static volatile bool s_failed;
 
 void save_job_init(void)
 {
@@ -63,6 +64,20 @@ void save_job_wait(void)
 bool save_job_is_here(void)
 {
     return s_here;
+}
+
+void save_job_set_failed(void)
+{
+    s_failed = true;
+}
+
+bool save_job_take_failed(void)
+{
+    bool failed = s_failed;
+    if (failed) {
+        s_failed = false;
+    }
+    return failed;
 }
 
 float save_job_take_ms(void)

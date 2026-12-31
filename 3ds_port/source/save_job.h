@@ -24,6 +24,12 @@ void save_job_wait(void);
 // True inside the job.
 bool save_job_is_here(void);
 
+// The job calls it if the save could not be written.
+void save_job_set_failed(void);
+
+// True once after a job that failed. Any thread.
+bool save_job_take_failed(void);
+
 // How long the last job took in ms, once, or 0. Any thread.
 float save_job_take_ms(void);
 

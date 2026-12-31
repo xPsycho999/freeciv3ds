@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "perf_log.h"
+#include "save_file.h"
 #include "save_job.h"
 
 #include "fc_config.h"
@@ -120,20 +121,20 @@ struct tile;
 
 TIMED_RESULT(PART_READ, struct section_file *, secfile_load, (const char *file, bool dup), (file, dup))
 
-bool __real_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method);
 bool __wrap_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method);
 bool __wrap_secfile_save(const struct section_file *sf, const char *file, int level, enum fz_method method)
 {
     if (save_job_is_here()) {
         // The parts belong to the server thread. So do the messages of the game,
         // which Freeciv writes to if this returns false.
-        if (!__real_secfile_save(sf, file, level, method)) {
+        if (!save_file_write(sf, file, level, method)) {
             printf("The autosave %s failed: %s\n", file, secfile_error());
+            save_job_set_failed();
         }
         return true;
     }
     int before = enter(PART_SAVE_WRITE);
-    bool ok = __real_secfile_save(sf, file, level, method);
+    bool ok = save_file_write(sf, file, level, method);
     leave(before);
     return ok;
 }

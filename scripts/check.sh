@@ -55,6 +55,7 @@ gcc -g -O1 -Wall -Wno-unused-result -Itests/preview -I"$OUT" -I3ds_port/source t
 $CC -c 3ds_port/source/view.c -o "$OUT/view.o"
 $CC -c 3ds_port/source/options.c -o "$OUT/options.o"
 $CC -c 3ds_port/source/newgame.c -o "$OUT/newgame.o"
+$CC -c 3ds_port/source/save_file.c -o "$OUT/save_file.o"
 $CC -c tests/test_client.c -o "$OUT/test_client.o"
 # These replace the library's copies, which were built without the hooks.
 $CC -c "$FC/server/sernet.c" -o "$OUT/sernet.o"
@@ -63,7 +64,7 @@ $CC -c "$FC/server/unittools.c" -o "$OUT/unittools.o"
 $CC -c "$FC/server/unithand.c" -o "$OUT/unithand.o"
 $CC -c "$FC/server/srv_main.c" -o "$OUT/srv_main.o"
 # libtool adds whatever libraries this machine's Freeciv was configured with.
-(cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -o "$OUT/test_client" "$OUT"/*.o \
+(cd "$NB/server" && ../libtool --silent --tag=CC --mode=link gcc -Wl,--wrap=secfile_save -o "$OUT/test_client" "$OUT"/*.o \
    ./libfreeciv-srv.la ../common/libfreeciv.la ../dependencies/cvercmp/libcvercmp.la -lm)
 
 # The same data as on the console, with the core nations only.

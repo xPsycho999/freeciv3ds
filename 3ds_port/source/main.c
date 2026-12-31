@@ -195,6 +195,9 @@ static bool run_game_frame(u32 kDown, u32 kHeld)
     if (!busy) {
         ui.saving = false;
         audio_pump();
+        if (save_job_take_failed()) {
+            map_toast("Autosave failed. Is the SD card full?");
+        }
     }
     if (!s_fanfare_played && fc3ds_server_is_ready()) {
         s_fanfare_played = true;
@@ -221,6 +224,7 @@ static void leave_game(void)
 {
     fc3ds_server_return_to_menu();
     ui = (UiState)UI_START;
+    save_job_take_failed(); // of the old game
     map_reset();
     render_forget_map();
     menu_reset();
