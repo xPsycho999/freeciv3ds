@@ -26,6 +26,7 @@ $CC -Werror=frame-larger-than=8192 -Dfreeciv3ds_process_pending_actions=client_p
     -c 3ds_port/source/game_loop.c -o "$OUT/game_loop.o"
 $CC tests/test_view.c 3ds_port/source/view.c -o "$OUT/test_view"
 gcc -g -O1 -Wall -Itests -I3ds_port/source tests/test_save_job.c 3ds_port/source/save_job.c -o "$OUT/test_save_job"
+$CC tests/test_server.c 3ds_port/source/fc3ds_server.c -o "$OUT/test_server"
 gcc -g -O1 -Wall -Itests/preview -I3ds_port/source tests/test_map_anim.c 3ds_port/source/map_anim.c \
     3ds_port/source/ui_anim.c 3ds_port/source/view.c -o "$OUT/test_map_anim"
 gcc -g -O1 -Wall -I3ds_port/source tests/test_perf.c 3ds_port/source/perf_log.c -o "$OUT/test_perf"
@@ -79,6 +80,8 @@ echo "== perf log: $("$OUT/test_perf" "$OUT" | tail -3 | tr '\n' ' ')"
 "$OUT/test_perf" "$OUT" > /dev/null || status=1
 echo "== save job: $("$OUT/test_save_job" | tail -3 | tr '\n' ' ')"
 "$OUT/test_save_job" > /dev/null || status=1
+echo "== server: $("$OUT/test_server" | tail -3 | tr '\n' ' ')"
+"$OUT/test_server" > /dev/null || status=1
 echo "== map input: $("$OUT/test_ui_map" | tail -3 | tr '\n' ' ')"
 "$OUT/test_ui_map" > /dev/null || status=1
 echo "== unit menu: $("$OUT/test_unit_menu" | tail -3 | tr '\n' ' ')"

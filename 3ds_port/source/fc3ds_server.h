@@ -85,7 +85,8 @@ bool fc3ds_server_is_busy(void);
 
 // ---- work submission ----
 
-// Ends the current phase/turn.
+// Ends the current phase/turn. Does nothing while the server is busy or before
+// there is a map.
 void fc3ds_server_request_end_turn(void);
 
 // Marks that a step should run on the next pump - called by

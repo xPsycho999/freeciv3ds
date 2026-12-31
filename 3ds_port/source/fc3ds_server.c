@@ -258,12 +258,13 @@ void fc3ds_server_mark_work_pending(void)
 
 void fc3ds_server_request_end_turn(void)
 {
-    // Guard matches the pre-refactor freeciv_end_turn(): no game yet, no
-    // turn to end.
-    if (!map_is_empty()) {
-        force_end_of_sniff = TRUE;
-        s_work_pending = true;
+    // Not while the engine runs: it looks at the flag once more before it parks,
+    // after the autosave, and would end the next turn before the player sees it.
+    if (fc3ds_server_is_busy() || map_is_empty()) {
+        return;
     }
+    force_end_of_sniff = TRUE;
+    s_work_pending = true;
 }
 
 void fc3ds_server_pump(void)

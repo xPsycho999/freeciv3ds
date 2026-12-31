@@ -29,11 +29,22 @@ typedef u32 Handle;
 typedef struct Thread_tag *Thread;
 typedef void (*ThreadFunc)(void *);
 typedef int LightEvent;
+#define RESET_ONESHOT 0
 #define RESET_STICKY 1
 Thread threadCreate(ThreadFunc entry, void *arg, size_t stack, int prio, int core, bool detached);
 void LightEvent_Init(LightEvent *e, int reset);
 void LightEvent_Signal(LightEvent *e);
 void LightEvent_Clear(LightEvent *e);
 void LightEvent_Wait(LightEvent *e);
+int LightEvent_TryWait(LightEvent *e);
+int LightEvent_WaitTimeout(LightEvent *e, s64 ns);
+Result threadJoin(Thread thread, u64 ns);
 Result svcGetThreadPriority(s32 *out, Handle h);
 u64 svcGetSystemTick(void);
+
+// HOME and sleep. A test that uses fc3ds_server.c defines the function.
+typedef enum { APTHOOK_ONSUSPEND, APTHOOK_ONRESTORE, APTHOOK_ONSLEEP, APTHOOK_ONWAKEUP,
+               APTHOOK_ONEXIT } APT_HookType;
+typedef void (*aptHookFn)(APT_HookType hook, void *param);
+typedef struct { aptHookFn callback; } aptHookCookie;
+void aptHook(aptHookCookie *cookie, aptHookFn callback, void *param);
