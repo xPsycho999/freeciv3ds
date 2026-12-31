@@ -2367,6 +2367,21 @@ static int count_autosaves(void)
 
 // Every turn makes an autosave. Only the newest ones stay, and never a save of
 // the player's own is deleted.
+// While the other players move, orders wait in a queue that can get full.
+static void test_too_many_orders(void)
+{
+    char notice[40];
+    while (freeciv_take_action_notice(notice, sizeof(notice))) {}
+    for (int orders = 7; orders <= 8; orders++) {
+        for (int i = 0; i < orders; i++) freeciv_request_city_buy(-1);
+        client_process_pending_actions();
+        bool said = freeciv_take_action_notice(notice, sizeof(notice));
+        CHECK(said == (orders == 8) && (!said || !strncmp(notice, "Too many orders", 15)),
+              "%d orders say '%s'", orders, said ? notice : "");
+        CHECK(!freeciv_take_action_notice(notice, sizeof(notice)), "a second message: '%s'", notice);
+    }
+}
+
 static void test_autosave_cleanup(void)
 {
     static const char *OWN[] = {
@@ -3321,6 +3336,7 @@ void freeciv3ds_process_pending_actions(void)
         test_water();
         test_save_names();
         test_save_notice();
+        test_too_many_orders();
         test_autosave_cleanup();
     } else {
         check_messages();

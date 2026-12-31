@@ -584,6 +584,7 @@ static PendingCmd s_cmd_ring[CMD_RING_SIZE];
 // ordering there, hence the __sync_synchronize() around each slot access.
 static volatile int s_cmd_head = 0;
 static volatile int s_cmd_tail = 0;
+static volatile bool s_orders_lost; // main thread, for freeciv_take_action_notice()
 
 static void enqueue_cmd(PendingCmdKind kind, int a, int b, int c, int d)
 {
@@ -593,8 +594,8 @@ static void enqueue_cmd(PendingCmdKind kind, int a, int b, int c, int d)
     int head = s_cmd_head;
     int next = (head + 1) % CMD_RING_SIZE;
     if (next == s_cmd_tail) {
-        // Ring full - drop. With one command queued per button press/tap and
-        // CMD_RING_SIZE=8, this is not expected to trigger in practice.
+        // Full: the player pressed many buttons while the other players move.
+        s_orders_lost = true;
         return;
     }
     __sync_synchronize(); // the slot was read before s_cmd_tail freed it
@@ -1716,6 +1717,13 @@ static void do_context_action(struct player *pov, struct unit *punit)
 
 bool freeciv_take_action_notice(char *buf, size_t bufsz)
 {
+    if (s_orders_lost) {
+        // Instead of the result of the last order that did fit.
+        s_orders_lost = false;
+        s_action_notice[0] = '\0';
+        fc_strlcpy(buf, "Too many orders at once, some are lost", bufsz);
+        return true;
+    }
     if (s_action_notice[0] == '\0') {
         return false;
     }
@@ -1932,6 +1940,7 @@ void freeciv3ds_forget_game(void)
 {
     s_drawn_extras_known = false;
     s_cmd_tail = s_cmd_head;
+    s_orders_lost = false;
     s_action_notice[0] = '\0';
     s_menu_req = false;
     s_message_total = 0;
