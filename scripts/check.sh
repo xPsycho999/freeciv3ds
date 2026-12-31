@@ -69,7 +69,7 @@ $CC -c "$FC/server/srv_main.c" -o "$OUT/srv_main.o"
 
 # The same data as on the console, with the core nations only.
 mkdir "$OUT/data"
-(cd "$FC/data" && cp -r classic default nation override *.serv "$OUT/data/")
+(cd "$FC/data" && cp -r classic civ2civ3 default nation override *.serv "$OUT/data/")
 python3 scripts/trim_nations.py "$OUT/data"
 export FREECIV_DATA_PATH=$OUT/data HOME=$OUT
 status=0
@@ -109,6 +109,7 @@ run new-game start.serv 12
 run newgame-custom start.serv 3 newgame
 export FC3DS_ROOT=$ROOT
 run again start.serv 0 again
+run rulesets start.serv 0 rulesets
 run end-win dev.serv 5 end-win
 run end-lose dev.serv 5 end-lose
 run spaceship-win dev.serv 5 spaceship-win

@@ -2640,7 +2640,7 @@ static void finish(void)
 }
 
 // The engine calls this when a victory or a defeat ends the game.
-static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN,
+static enum { MODE_NORMAL, MODE_END_WIN, MODE_END_DEFEAT, MODE_AGAIN, MODE_RULESETS,
     MODE_END_LOSE, MODE_SPACESHIP_WIN, MODE_SPACESHIP_AI_WIN } s_mode = MODE_NORMAL;
 
 static void check_spaceship_end_result(bool expect_win)
@@ -2951,7 +2951,7 @@ void freeciv3ds_game_over(void)
         check_spaceship_end_result(false);
         finish();
     }
-    if (s_mode == MODE_AGAIN) {
+    if (s_mode == MODE_AGAIN || s_mode == MODE_RULESETS) {
         return; // the server frees this game and asks for the next one
     }
     CHECK(false, "the game ended in the middle of the tests");
@@ -3060,10 +3060,47 @@ static void leave_game(void) // what fc3ds_server_return_to_menu() does
     force_end_of_sniff = TRUE;
 }
 
+// The map draws what the tiles have. Every ruleset numbers its extras differently.
+static void test_drawn_extras(struct player *pov)
+{
+    static const struct { const char *name; bool (*drawn)(int x, int y); } EXTRAS[] = {
+        { "Road", has_road_at }, { "Railroad", has_rail_at },
+        { "Maglev", has_maglev_at }, { "River", has_river_at },
+    };
+    const char *ruleset = game.server.rulesetdir;
+    struct tile *home = unit_tile(unit_list_get(pov->units, 0));
+    for (int i = 0; i < 4; i++) {
+        struct extra_type *extra = extra_type_by_rule_name(EXTRAS[i].name);
+        if (extra) tile_add_extra(home, extra);
+        int wrong = 0, count = 0;
+        whole_map_iterate(&(wld.map), ptile) {
+            int x, y;
+            index_to_native_pos(&x, &y, tile_index(ptile));
+            bool has = extra && tile_has_extra(ptile, extra);
+            count += has;
+            wrong += EXTRAS[i].drawn(x, y) != has;
+        } whole_map_iterate_end;
+        CHECK(wrong == 0, "%s: %s is wrong on %d tiles", ruleset, EXTRAS[i].name, wrong);
+        CHECK(!extra || count > 0, "%s: no tile with %s", ruleset, EXTRAS[i].name);
+    }
+}
+
 // The engine calls this between two games, when the old one is gone.
 void freeciv3ds_next_game(void)
 {
     freeciv3ds_forget_game();
+    if (s_mode == MODE_RULESETS) {
+        s_game_no++;
+        // start.serv chooses the classic ruleset. On the console a save can bring another.
+        static char script[] = "/tmp/fc3ds_rulesets.serv";
+        FILE *f = fopen(script, "w");
+        fputs("rulesetdir civ2civ3\nset topology \"\"\nset compresstype LIBZ\ncreate Human\n"
+              "set aifill 2\nset minplayers 0\naitoggle Human\nstart\n", f);
+        fclose(f);
+        srvarg.script_filename = script;
+        force_end_of_sniff = FALSE;
+        return;
+    }
     s_heap[s_game_no] = mallinfo2().uordblks;
     printf("  game %d is gone, %zu KB in use\n", s_game_no, s_heap[s_game_no] / 1024);
     CHECK(map_is_empty() && player_count() == 0, "the old game is still there");
@@ -3218,6 +3255,15 @@ void freeciv3ds_process_pending_actions(void)
     if (server_state() != S_S_RUNNING || map_is_empty() || !pov) {
         return;
     }
+    if (s_mode == MODE_RULESETS) {
+        test_drawn_extras(pov);
+        if (s_game_no == 2) {
+            CHECK(!strcmp(game.server.rulesetdir, "civ2civ3"), "still %s", game.server.rulesetdir);
+            finish();
+        }
+        leave_game();
+        return;
+    }
     if (s_mode == MODE_AGAIN) {
         static int last_game = 0; // two games can be on the same turn
         if (s_game_no != last_game || game.info.turn != last_turn) {
@@ -3303,6 +3349,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[3], "spaceship-win") == 0)    s_mode = MODE_SPACESHIP_WIN;
         else if (strcmp(argv[3], "spaceship-ai-win") == 0) s_mode = MODE_SPACESHIP_AI_WIN;
         else if (strcmp(argv[3], "again") == 0)      s_mode = MODE_AGAIN;
+        else if (strcmp(argv[3], "rulesets") == 0)   s_mode = MODE_RULESETS;
     }
     s_first_script = argv[1];
     setvbuf(stdout, NULL, _IOLBF, 0);

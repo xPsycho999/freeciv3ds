@@ -1925,8 +1925,12 @@ static int s_message_total; // lines ever added; the newest is at (total - 1)
 // could not be written, see freeciv3ds_on_message(). Server thread only.
 static bool s_save_failed;
 
+// The next game can have another ruleset, with other extras. See tile_has_drawn_extra().
+static bool s_drawn_extras_known;
+
 void freeciv3ds_forget_game(void)
 {
+    s_drawn_extras_known = false;
     s_cmd_tail = s_cmd_head;
     s_action_notice[0] = '\0';
     s_menu_req = false;
@@ -3580,39 +3584,28 @@ int saves_after_autosave(const char *name)
     return deleted;
 }
 
-bool has_road_at(int x, int y)
+// The extras that the map draws. Looked up once per game, because it asks for every
+// tile, and a ruleset without one of them would be searched each time.
+typedef enum { DRAWN_ROAD, DRAWN_RAIL, DRAWN_MAGLEV, DRAWN_RIVER, DRAWN_COUNT } DrawnExtra;
+
+static bool tile_has_drawn_extra(int x, int y, DrawnExtra which)
 {
+    static const char *const NAMES[DRAWN_COUNT] = { "Road", "Railroad", "Maglev", "River" };
+    static struct extra_type *extras[DRAWN_COUNT];
+
     struct tile *ptile = port_native_tile(x, y);
     if (!ptile) return false;
-    static struct extra_type *road_extra = NULL;
-    if (!road_extra) road_extra = extra_type_by_rule_name("Road");
-    return road_extra && tile_has_extra(ptile, road_extra);
+    if (!s_drawn_extras_known) {
+        for (int i = 0; i < DRAWN_COUNT; i++) {
+            extras[i] = extra_type_by_rule_name(NAMES[i]);
+        }
+        s_drawn_extras_known = true;
+    }
+    return extras[which] && tile_has_extra(ptile, extras[which]);
 }
 
-bool has_rail_at(int x, int y)
-{
-    struct tile *ptile = port_native_tile(x, y);
-    if (!ptile) return false;
-    static struct extra_type *rail_extra = NULL;
-    if (!rail_extra) rail_extra = extra_type_by_rule_name("Railroad");
-    return rail_extra && tile_has_extra(ptile, rail_extra);
-}
-
-bool has_maglev_at(int x, int y)
-{
-    struct tile *ptile = port_native_tile(x, y);
-    if (!ptile) return false;
-    static struct extra_type *maglev_extra = NULL;
-    if (!maglev_extra) maglev_extra = extra_type_by_rule_name("Maglev");
-    return maglev_extra && tile_has_extra(ptile, maglev_extra);
-}
-
-bool has_river_at(int x, int y)
-{
-    struct tile *ptile = port_native_tile(x, y);
-    if (!ptile) return false;
-    static struct extra_type *river_extra = NULL;
-    if (!river_extra) river_extra = extra_type_by_rule_name("River");
-    return river_extra && tile_has_extra(ptile, river_extra);
-}
+bool has_road_at(int x, int y)   { return tile_has_drawn_extra(x, y, DRAWN_ROAD); }
+bool has_rail_at(int x, int y)   { return tile_has_drawn_extra(x, y, DRAWN_RAIL); }
+bool has_maglev_at(int x, int y) { return tile_has_drawn_extra(x, y, DRAWN_MAGLEV); }
+bool has_river_at(int x, int y)  { return tile_has_drawn_extra(x, y, DRAWN_RIVER); }
 
